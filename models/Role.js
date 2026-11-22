@@ -38,6 +38,10 @@ Role.init(
       allowNull: false,
       defaultValue: [],
     },
+    product_key: { type: DataTypes.STRING(40), allowNull: false, defaultValue: "hr", validate: { isIn: [["hr"]] } },
+    template_key: { type: DataTypes.STRING(64), allowNull: true },
+    template_version: { type: DataTypes.INTEGER, allowNull: true },
+    permissions_managed: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     created_at: {
       type: DataTypes.DATE,
       defaultValue: DataTypes.NOW,
@@ -65,7 +69,7 @@ Role.init(
         }
         if (typeof role.name === "string") role.name = role.name.trim();
         if (typeof role.description === "string") role.description = role.description.trim() || null;
-        if (role.changed("permission_keys")) role.permission_keys = require("../utils/permissions").normalizeGrants(role.permission_keys);
+        if (role.changed("permission_keys")) role.permission_keys = (role.permissions_managed ? require("../services/hrProductPermissions").normalizeProductPermissions : require("../utils/permissions").normalizeGrants)(role.permission_keys);
       },
     },
   },
