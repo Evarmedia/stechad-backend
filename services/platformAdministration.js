@@ -121,7 +121,7 @@ async function audits(query) {
   const paging = pagination(query); const where = { action: { [Op.like]: 'platform.%' } };
   if (query.action) { if (typeof query.action !== 'string' || !/^platform\.[a-z_.]{1,100}$/.test(query.action)) throw fail(400, 'INVALID_AUDIT_ACTION'); where.action = query.action; }
   const fields = ['audit_log_id', 'actor_user_id', 'actor_name', 'action', 'target_type', 'target_id', 'outcome', 'occurred_at'];
-  const safeChanges = ['reason', 'user_id', 'role_key', 'status', 'previous_status', 'is_active', 'previous_is_active', 'replacement', 'method', 'code'];
+  const safeChanges = ['reason', 'user_id', 'role_key', 'status', 'previous_status', 'is_active', 'previous_is_active', 'replacement', 'method', 'code', 'organization_id', 'product_key', 'source', 'version', 'self_service'];
   const { count, rows } = await IdentityAuditLog.findAndCountAll({ where, limit: paging.limit, offset: paging.offset, order: [['occurred_at', 'DESC'], ['audit_log_id', 'ASC']] });
   return { entries: rows.map((row) => ({ ...pick(row, fields), changes: Object.fromEntries(safeChanges.filter((field) => Object.hasOwn(row.changes || {}, field)).map((field) => [field, row.changes[field]])) })), pagination: pageResult(count, paging) };
 }

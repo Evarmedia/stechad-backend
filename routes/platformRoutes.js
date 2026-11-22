@@ -27,6 +27,14 @@ protectedRoute('get', '/grants', 'platform.grants.read', (req) => admin.grants(r
 protectedRoute('post', '/grants', 'platform.grants.manage', admin.grantRole, 201);
 protectedRoute('delete', '/grants/:grantId', 'platform.grants.manage', admin.revokeGrant);
 protectedRoute('get', '/audit-log', 'platform.audit.read', (req) => admin.audits(req.query));
+const products = require('../services/productAccess');
+const productPlatform = require('../services/productPlatform');
+protectedRoute('get', '/products', 'platform.products.read', async () => ({ products: await products.listCatalog(), permissions: require('../services/hrProductPermissions').catalog }));
+protectedRoute('patch', '/products/:productKey', 'platform.products.manage', productPlatform.update);
+protectedRoute('get', '/products/:productKey/templates', 'platform.products.read', productPlatform.templates);
+protectedRoute('post', '/products/:productKey/templates', 'platform.products.manage', productPlatform.publish);
+protectedRoute('get', '/organizations/:organizationId/products', 'platform.products.read', (req) => products.listOrganization(req.identity.user_id, req.params.organizationId, { platformRead: true }));
+protectedRoute('put', '/organizations/:organizationId/products/:productKey', 'platform.products.provision', productPlatform.provision);
 router.use(async (error, req, res, next) => {
   if (error.status && req.identity && !req.platformDenialAudited) {
     try { await audit(req.identity, 'platform.access.denied', 'Platform', null, { code: error.code || 'PLATFORM_REQUEST_FAILED' }, undefined, 'denied'); } catch { /* Preserve the denial even if the audit store is unavailable. */ }
