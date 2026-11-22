@@ -1,6 +1,7 @@
 require('dotenv').config();
 // Runtime HR access is always tenant-bound; legacy compatibility is test-only.
 process.env.TENANCY_ENFORCED = 'true';
+process.env.PRODUCT_ACCESS_ENFORCED = 'true';
 process.env.AUTH_SESSIONS_ENFORCED = 'true';
 const path = require('path');
 const express = require('express');

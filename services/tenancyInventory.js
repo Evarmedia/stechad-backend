@@ -15,7 +15,7 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'auth_security_state', 'auth_oauth_attempts', 'platform_roles',
   'platform_role_grants', 'platform_mfa_credentials',
   'platform_recovery_codes', 'platform_session_assurances',
-  'products', 'product_role_templates',
+  'products', 'product_role_templates', 'product_access_migration_state',
 ]);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',

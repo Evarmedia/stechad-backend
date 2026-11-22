@@ -918,7 +918,7 @@ const submitInvoice = async (req, res) => {
 
 const getProjectInvoices = async (req, res) => {
   try {
-    if (getRoleKey(req.user) !== "project_manager")
+    if (!await require('../utils/permissions').hasHRCapability(req.user, 'hr.project_manager', ['project_manager']))
       return res
         .status(403)
         .json({
@@ -982,7 +982,7 @@ const getProjectInvoices = async (req, res) => {
 
 const getCompletedProjectsForInvoice = async (req, res) => {
   try {
-    if (getRoleKey(req.user) !== "project_manager") {
+    if (!await require('../utils/permissions').hasHRCapability(req.user, 'hr.project_manager', ['project_manager'])) {
       return res
         .status(403)
         .json({
@@ -1031,7 +1031,7 @@ const getCompletedProjectsForInvoice = async (req, res) => {
 
 const submitProjectInvoice = async (req, res) => {
   try {
-    if (getRoleKey(req.user) !== "project_manager")
+    if (!await require('../utils/permissions').hasHRCapability(req.user, 'hr.project_manager', ['project_manager']))
       return res
         .status(403)
         .json({

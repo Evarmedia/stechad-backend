@@ -17,7 +17,7 @@ const {
 const router = express.Router();
 
 // All routes require authentication and admin role
-router.use(authenticate, authorize('admin'));
+router.use(authenticate, (req,res,next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.analytics') : authorize('admin'))(req,res,next));
 
 /**
  * @swagger

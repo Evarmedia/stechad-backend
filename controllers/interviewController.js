@@ -3,23 +3,21 @@ const path = require('path');
 const { Interview, Talent, ProjectManager, Job, User } = require('../services/hrModels');
 const notificationUtil = require('../utils/notificationUtil'); // assumes sendNotification()
 const sendEmail = require('../utils/sendEmail');
+const { hasHRCapability } = require('../utils/permissions');
 const { getRoleKey } = require('../utils/roleUtils');
 
 // helpers
 function asJSON(modelInstance) {
   return modelInstance ? modelInstance.toJSON() : null;
 }
-function ensureRole(user, roles = []) {
-  const roleKey = getRoleKey(user);
-  return roles.includes(roleKey) || (roleKey === 'super_admin' && roles.includes('admin'));
-}
+async function ensureRole(user, roles = []) { return hasHRCapability(user, 'hr.recruitment', [...roles, ...(roles.includes('admin') ? ['super_admin'] : [])]); }
 
 // POST /api/interviews
 // PM/Admin schedules an interview for a talent on a job
 // Body: { talent_id, job_id, date_time, duration?, zoom_link?, phone_number?, notes? }
 async function scheduleInterview(req, res) {
   try {
-    if (!ensureRole(req.user, ['project_manager', 'admin'])) {
+    if (!await ensureRole(req.user, ['project_manager', 'admin'])) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
@@ -33,7 +31,7 @@ async function scheduleInterview(req, res) {
     if (!talent) return res.status(404).json({ success: false, message: 'Talent not found' });
 
     const pm = await ProjectManager.findOne({ where: { user_id: req.user.user_id }, include: [{ model: User, as: 'user' }] });
-    if (!pm && !['admin', 'super_admin'].includes(getRoleKey(req.user))) {
+    if (!pm && !await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin'])) {
       return res.status(403).json({ success: false, message: 'Only a PM or Admin can schedule' });
     }
 
@@ -138,7 +136,7 @@ async function scheduleInterview(req, res) {
 // Admin/PM: fetch all interviews (optionally filter by status or date range)
 async function getAllInterviews(req, res) {
   try {
-    if (!ensureRole(req.user, ['project_manager', 'admin'])) {
+    if (!await ensureRole(req.user, ['project_manager', 'admin'])) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
@@ -184,9 +182,9 @@ async function getInterviewById(req, res) {
 
     // authZ
     const roleKey = getRoleKey(req.user);
-    const isAdmin = ['admin', 'super_admin'].includes(roleKey);
-    const isPM    = roleKey === 'project_manager' && interview.interviewer?.user_id === req.user.user_id;
-    const isTalent = roleKey === 'talent' && interview.candidate_id === interview.candidate?.talent_id && interview.candidate?.user_id === req.user.user_id;
+    const isAdmin = await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin']);
+    const isPM    = await hasHRCapability(req.user, 'hr.project_manager', ['project_manager']) && interview.interviewer?.user_id === req.user.user_id;
+    const isTalent = await hasHRCapability(req.user, 'hr.talent', ['talent']) && interview.candidate_id === interview.candidate?.talent_id && interview.candidate?.user_id === req.user.user_id;
     if (!(isAdmin || isPM || isTalent)) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
@@ -201,7 +199,7 @@ async function getInterviewById(req, res) {
 // For any logged-in user: return interviews where they are PM interviewer or Talent candidate
 async function getMyInterviews(req, res) {
   try {
-    if (getRoleKey(req.user) === 'talent') {
+    if (await hasHRCapability(req.user, 'hr.talent', ['talent'])) {
       const talentProfile = await Talent.findOne({ where: { user_id: req.user.user_id } });
       if (!talentProfile) return res.json({ success: true, data: [] });
 
@@ -212,7 +210,7 @@ async function getMyInterviews(req, res) {
       return res.json({ success: true, data: rows });
     }
 
-    if (getRoleKey(req.user) === 'project_manager') {
+    if (await hasHRCapability(req.user, 'hr.project_manager', ['project_manager'])) {
       const pm = await ProjectManager.findOne({ where: { user_id: req.user.user_id } });
       if (!pm) return res.json({ success: true, data: [] });
 
@@ -224,7 +222,7 @@ async function getMyInterviews(req, res) {
     }
 
     // Admin gets all
-    if (['admin', 'super_admin'].includes(getRoleKey(req.user))) {
+    if (await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin'])) {
       const rows = await Interview.findAll({ order: [['date_time', 'DESC']] });
       return res.json({ success: true, data: rows });
     }
@@ -253,12 +251,12 @@ async function updateInterview(req, res) {
     });
     if (!interview) return res.status(404).json({ success: false, message: 'Interview not found' });
 
-    const isAdmin = ['admin', 'super_admin'].includes(getRoleKey(req.user));
+    const isAdmin = await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin']);
     const pm = await ProjectManager.findOne({ where: { user_id: req.user.user_id } });
-    const isPM = getRoleKey(req.user) === 'project_manager' && pm && interview.interviewer_id === pm.project_managers_id;
+    const isPM = await hasHRCapability(req.user, 'hr.project_manager', ['project_manager']) && pm && interview.interviewer_id === pm.project_managers_id;
 
     const talentProfile = await Talent.findOne({ where: { user_id: req.user.user_id } });
-    const isTalent = getRoleKey(req.user) === 'talent' && talentProfile && interview.candidate_id === talentProfile.talent_id;
+    const isTalent = await hasHRCapability(req.user, 'hr.talent', ['talent']) && talentProfile && interview.candidate_id === talentProfile.talent_id;
 
     const { status, date_time, duration, zoom_link, phone_number, notes } = req.body;
     const wasRescheduled = date_time !== undefined || status === 'rescheduled';

@@ -135,7 +135,7 @@ router.get('/rewards/claim', claimReward);
  *       200:
  *         description: Leaderboard retrieved successfully
  */
-router.get('/leaderboard', authorize('admin'), getReferralLeaderboard);
+router.get('/leaderboard', (req,res,next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.referrals.manage') : authorize('admin'))(req,res,next), getReferralLeaderboard);
 
 /**
  * @swagger
@@ -154,6 +154,6 @@ router.get('/leaderboard', authorize('admin'), getReferralLeaderboard);
  *       200:
  *         description: Analytics retrieved successfully
  */
-router.get('/analytics', authorize('admin'), getReferralAnalytics);
+router.get('/analytics', (req,res,next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.referrals.manage') : authorize('admin'))(req,res,next), getReferralAnalytics);
 
 module.exports = router;

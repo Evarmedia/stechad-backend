@@ -275,8 +275,8 @@ const getWorkforce = async (req, res) => {
         ],
         order: [["created_at", "DESC"]],
       }),
-      RolePermission.findAll({ order: [["name", "ASC"]] }),
-      Role.findAll({ where: { role_key: { [Op.notIn]: ["talent", "super_admin"] } }, order: [["name", "ASC"]] }),
+      process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../services/legacyHRPolicy').matrixRows() : RolePermission.findAll({ order: [["name", "ASC"]] }),
+      Role.findAll({ where: { role_key: { [Op.notIn]: process.env.PRODUCT_ACCESS_ENFORCED === "true" ? ["talent"] : ["talent", "super_admin"] } }, order: [["name", "ASC"]] }),
     ]);
 
     const today = new Date().toISOString().slice(0, 10);
@@ -427,7 +427,7 @@ const getWorkforce = async (req, res) => {
           id: permission.role_permission_id,
           key: permission.permission_key,
           name: permission.name,
-          super_admin: true,
+          super_admin: permission.super_admin,
           admin: permission.admin,
           project_manager: permission.project_manager,
           staff: permission.staff,
@@ -540,7 +540,7 @@ const updateWorkforceUser = async (req, res) => {
       await transaction.rollback();
       return res.status(400).json({ success: false, message: "Select an eligible workforce role" });
     }
-    if ((nextRoleKey === "super_admin" || currentRoleKey === "super_admin") && getRoleKey(req.user) !== "super_admin") {
+    if ((nextRoleKey === "super_admin" || currentRoleKey === "super_admin") && !await require('../utils/permissions').hasHRCapability(req.user, 'hr.users.manage_protected', ['super_admin'], { transaction })) {
       await transaction.rollback();
       return res.status(403).json({ success: false, message: "Only a super admin can manage super admin access" });
     }
@@ -564,7 +564,6 @@ const updateWorkforceUser = async (req, res) => {
     if (req.body.is_active !== undefined && typeof req.body.is_active !== "boolean") throw Object.assign(new Error("is_active must be a boolean"), { status: 400 });
     updates.role_id = nextRole.role_id;
     if (req.body.is_active !== undefined) updates.is_active = Boolean(req.body.is_active);
-    await user.update(updates, { transaction });
     if (nextRoleKey === "project_manager") {
       await ProjectManager.findOrCreate({ where: { user_id: user.user_id }, defaults: { user_id: user.user_id, status: "active" }, transaction });
     }
@@ -572,6 +571,7 @@ const updateWorkforceUser = async (req, res) => {
       const [admin] = await Admin.findOrCreate({ where: { user_id: user.user_id }, defaults: { user_id: user.user_id, is_super_admin: nextRoleKey === "super_admin" }, transaction });
       await admin.update({ is_super_admin: nextRoleKey === "super_admin" }, { transaction });
     }
+    await user.update(updates, { transaction });
     await user.reload({ transaction, include: [ROLE_INCLUDE] });
     await transaction.commit();
     return res.json({ success: true, message: "Workforce user updated successfully", data: user });
@@ -785,6 +785,7 @@ const deleteKpi = async (req, res) => {
 
 const updateRolePermission = async (req, res) => {
   try {
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') return res.json({ success: true, data: await require('../services/legacyHRPolicy').setMatrix(req.params.role_permission_id, req.body) });
     const permission = await RolePermission.findByPk(req.params.role_permission_id);
     if (!permission) return res.status(404).json({ success: false, message: "Permission not found" });
     const updates = { super_admin: true };
@@ -792,7 +793,7 @@ const updateRolePermission = async (req, res) => {
     await permission.update(updates);
     return res.json({ success: true, message: "Role permission updated successfully", data: permission });
   } catch (error) {
-    return res.status(500).json({ success: false, message: "Failed to update role permission", error: error.message });
+    return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "Failed to update role permission" });
   }
 };
 
@@ -808,9 +809,9 @@ const getRoles = async (req, res) => {
   try {
     const roles = await Role.findAll({
       order: [["is_system", "DESC"], ["name", "ASC"]],
-      attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys", "created_at", "updated_at"],
+      attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys", "permissions_managed", "product_key", "template_key", "template_version", "created_at", "updated_at"],
     });
-    return res.json({ success: true, data: roles, permission_catalog: require("../utils/permissions").catalog });
+    return res.json({ success: true, data: roles, permission_catalog: process.env.PRODUCT_ACCESS_ENFORCED === "true" ? require("../services/hrProductPermissions").catalog : require("../utils/permissions").catalog });
   } catch (error) {
     return res.status(500).json({ success: false, message: "Failed to get roles", error: error.message });
   }
@@ -818,6 +819,7 @@ const getRoles = async (req, res) => {
 
 const createRole = async (req, res) => {
   try {
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') return res.status(201).json({ success: true, data: await require('../services/legacyHRPolicy').editRole(req.user, null, req.body) });
     const name = String(req.body.name || "").trim();
     const roleKey = normalizeRoleKey(req.body.role_key || name);
     const description = String(req.body.description || "").trim() || null;
@@ -846,6 +848,7 @@ const createRole = async (req, res) => {
 
 const updateRole = async (req, res) => {
   try {
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') return res.json({ success: true, data: await require('../services/legacyHRPolicy').editRole(req.user, req.params.role_id, req.body) });
     const role = await Role.findByPk(req.params.role_id);
     if (!role) return res.status(404).json({ success: false, message: "Role not found" });
     if (role.is_system) return res.status(409).json({ success: false, message: "System roles cannot be edited" });
@@ -884,6 +887,7 @@ const updateRole = async (req, res) => {
 
 const deleteRole = async (req, res) => {
   try {
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') { await require('../services/legacyHRPolicy').deleteRole(req.params.role_id); return res.json({ success: true, message: 'Role deleted successfully' }); }
     const role = await Role.findByPk(req.params.role_id);
     if (!role) return res.status(404).json({ success: false, message: "Role not found" });
     if (role.is_system) return res.status(409).json({ success: false, message: "System roles cannot be deleted" });

@@ -26,7 +26,7 @@ async function fileOwner(objectName, context) {
 async function assertFileOwnership(objectName, { write = false } = {}) {
   let context = peekTenantContext();
   if (!context) {
-    if (process.env.TENANCY_ENFORCED === 'true') throw denied();
+    if ((process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true')) throw denied();
     return null;
   }
   if (typeof objectName !== 'string' || !objectName || objectName.includes('..') || objectName.includes('://')) throw denied();
@@ -44,7 +44,7 @@ async function assertFileOwnership(objectName, { write = false } = {}) {
   }
   // Recruiting roles retain their existing candidate-CV access independently of
   // staff-management permissions. All permission keys use the shared resolver.
-  if (file.purpose === 'resumes' && ['admin', 'super_admin', 'project_manager'].includes(role)) return file;
+  if (file.purpose === 'resumes' && await runWithTenant(context, () => require('../utils/permissions').hasHRCapability(getHRIdentity({ user_id: context.userId }, context), 'hr.files.recruitment.read', ['admin', 'super_admin', 'project_manager']))) return file;
   const keys = file.purpose.includes('receipt') ? ['approve_expenses', 'verify_receipts'] : ['manage_staff'];
   const permissions = await runWithTenant(context, () => require('../utils/permissions').effectivePermissions(getHRIdentity({ user_id: context.userId }, context)));
   if (permissions.includes('*') || keys.some((key) => permissions.includes(key))) return file;
@@ -54,7 +54,7 @@ async function assertFileOwnership(objectName, { write = false } = {}) {
 async function registerFile(objectName, ownerUserId, purpose) {
   const context = peekTenantContext();
   if (!context) {
-    if (process.env.TENANCY_ENFORCED === 'true') throw denied();
+    if ((process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true')) throw denied();
     return;
   }
   await revalidateTenantContext(context);

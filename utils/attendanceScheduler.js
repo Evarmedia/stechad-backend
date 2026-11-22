@@ -20,13 +20,18 @@ const isAttendanceDayClosed = (value) => {
 async function jobOrganizations() {
   const context = peekTenantContext();
   if (context) await revalidateTenantContext(context);
-  return Organization.findAll({ where: { status: "active", ...(context ? { organization_id: context.organizationId } : {}) } });
+  const activeProducts = process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? await require('../models').OrganizationProduct.findAll({ where: { product_key: 'hr', status: 'active' }, attributes: ['organization_id'] }) : null;
+  return Organization.findAll({ where: { status: "active", ...(activeProducts ? { organization_id: { [Op.in]: activeProducts.map((p) => p.organization_id) } } : {}), ...(context ? { organization_id: context.organizationId } : {}) } });
 }
 async function lockJobMember(organizationId, userId, transaction) {
   const organization = await Organization.findOne({ where: { organization_id: organizationId, status: "active" }, transaction, lock: transaction.LOCK.SHARE });
   if (!organization) return null;
   const membership = await OrganizationMembership.findOne({ where: { organization_id: organizationId, user_id: userId, status: "active" }, transaction, lock: transaction.LOCK.UPDATE });
   if (!membership) return null;
+  if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
+    try { const access = await require('../services/productAccess').requireHRAccess({ userId, organizationId, membershipId: membership.membership_id, transaction }); return { user_id: userId, role: access.role }; }
+    catch (error) { if (error.status === 403 && ['MEMBERSHIP_UNAVAILABLE','PRODUCT_ACTIVATION_REQUIRED','PRODUCT_ASSIGNMENT_REQUIRED','PRODUCT_ROLE_UNAVAILABLE','PRODUCT_PROFILE_UNAVAILABLE'].includes(error.code)) return null; throw error; }
+  }
   const profile = await HRProfile.findOne({ where: { organization_id: organizationId, user_id: userId, membership_id: membership.membership_id, archived_at: null }, transaction, lock: transaction.LOCK.UPDATE });
   if (!profile) return null;
   const user = await User.unscoped().findOne({ where: { user_id: userId, is_active: true }, transaction, lock: transaction.LOCK.SHARE });
@@ -70,7 +75,7 @@ async function reconcileTenantAttendance(value) {
   return absent;
 }
 async function reconcileUnclosedAttendance(value) {
-  if (peekTenantContext() || process.env.TENANCY_ENFORCED === "true") return reconcileTenantAttendance(value);
+  if (peekTenantContext() || (process.env.TENANCY_ENFORCED === "true" || process.env.PRODUCT_ACCESS_ENFORCED === "true")) return reconcileTenantAttendance(value);
   const now = getWorkforceMoment(value);
   const closedThrough = now.clone().subtract(isAttendanceDayClosed(now) ? 0 : 1, "day").format("YYYY-MM-DD");
   const eligible = { clock_out: null, status: { [Op.notIn]: ["absent", "cancelled"] }, [Op.or]: [{ auto_clock_out_at: { [Op.lte]: now.toDate() } }, { work_date: { [Op.lte]: closedThrough } }] };

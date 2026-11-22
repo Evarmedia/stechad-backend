@@ -6,7 +6,7 @@ const userRoom = (id, organizationId = peekTenantContext()?.organizationId) => o
 const identityRoom = (id) => `identity_${id}`;
 const chatRoom = (id, organizationId = peekTenantContext()?.organizationId) => organizationId ? `organization_${organizationId}_chat_${id}` : `chat_${id}`;
 async function canDeliver(id, organizationId) {
-  if (!organizationId) return process.env.TENANCY_ENFORCED !== 'true';
+  if (!organizationId) return (process.env.TENANCY_ENFORCED !== 'true' && process.env.PRODUCT_ACCESS_ENFORCED !== 'true');
   try {
     await runWithoutTenant(() => resolveTenantContext({ userId: id, organizationId }));
     return true;
@@ -14,7 +14,7 @@ async function canDeliver(id, organizationId) {
 }
 async function emitToUser(realtime, id, event, payload = {}, organizationId = peekTenantContext()?.organizationId) {
   if (!realtime) return false;
-  if (!organizationId && process.env.TENANCY_ENFORCED === 'true') {
+  if (!organizationId && (process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true')) {
     // Global identity updates carry no tenant business data.
     if (event === 'account_updated') { realtime.to(identityRoom(id)).emit(event, {}); return true; }
     throw Object.assign(new Error('Organization context is required for realtime delivery'), { status: 403 });

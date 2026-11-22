@@ -34,6 +34,11 @@ else {
     assert.equal((await health()).status, 503);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const first = await models.AuthSecurityState.findByPk('sessions');
+    assert.equal((await health()).status, 503, 'product cutover is explicitly required');
+    await require('../migrations/20261122120000-product-access').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122130000-hr-product-access-cutover').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await health()).status, 503, 'schema migration does not backfill application authority');
+    await execute(process.execPath, ['scripts/migrate-product-access.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');
@@ -42,7 +47,7 @@ else {
     assert.equal((await health()).status, 200);
   });
   test('the application mounts platform authorization separately from global sign-in and organization access', async () => {
-    const role = await models.Role.create({ role_key: 'super_admin', name: 'HR super admin', is_system: true, organization_id: require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID });
+    const role = await models.Role.create({ role_key: 'super_admin', name: 'HR super admin', is_system: true, permissions_managed: true, permission_keys: require('../services/hrProductPermissions').legacyRolePermissions('super_admin'), organization_id: require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID });
     const user = await models.User.create({ email: 'global-only@example.test', password: 'Readiness-password-123', is_verified: true, role_id: role.role_id });
     const signed = await fetch(`${origin}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: user.email, password: 'Readiness-password-123' }) });
     assert.equal(signed.status, 200);
