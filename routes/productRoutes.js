@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const service = require('../services/productAccess');
-router.use(require('../middleware/auth').authenticateIdentity);
+router.use(['/products', '/organizations/:organizationId/products'], require('../middleware/auth').authenticateIdentity);
 const wrap = (handler) => async (req, res) => {
   try {
     const org = req.params.organizationId;
