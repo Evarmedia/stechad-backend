@@ -92,6 +92,8 @@ For a detailed code-level architecture, data model, startup sequence, and permis
 
 ## Local Setup
 
+For an isolated Phase 3 demo of both customer and platform apps, use the exact commands and generated `.test` accounts in [the local testing runbook](docs/phase3-implementation.md#isolated-local-human-testing). That launcher creates a fresh disposable schema and avoids application environment files.
+
 1. Enter the backend directory:
 
    ```bash
