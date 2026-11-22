@@ -19,7 +19,7 @@ const initializeChatSocket = (io) => {
       socket.sessionVersion = user.session_version;
       socket.userId = user.user_id;
       const organizationId = socket.handshake.auth?.organization_id;
-      if (process.env.TENANCY_ENFORCED === 'true' || organizationId) {
+      if ((process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true') || organizationId) {
         socket.tenant = await runWithoutTenant(() => resolveTenantContext({ userId: user.user_id, organizationId }));
       }
       socket.user = {

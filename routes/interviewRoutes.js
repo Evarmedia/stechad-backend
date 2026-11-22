@@ -9,6 +9,7 @@ const {
 } = require('../controllers/interviewController');
 
 const router = express.Router();
+const productRecruitment = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.recruitment') : require('../middleware/auth').authorize('admin', 'project_manager'))(req, res, next);
 
 router.use(authenticate)
 
@@ -73,7 +74,7 @@ router.use(authenticate)
  *       500:
  *         description: Failed to schedule interview
  */
-router.post('/', authorize('admin', 'project_manager'), scheduleInterview);
+router.post('/', productRecruitment, scheduleInterview);
 
 /**
  * @swagger
@@ -112,7 +113,7 @@ router.post('/', authorize('admin', 'project_manager'), scheduleInterview);
  *       500:
  *         description: Failed to fetch interviews
  */
-router.get('/', authorize('admin', 'project_manager'), getAllInterviews);
+router.get('/', productRecruitment, getAllInterviews);
 
 /**
  * @swagger

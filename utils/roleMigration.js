@@ -97,6 +97,13 @@ const migrateRoleColumn = async ({ queryInterface, tableName, transaction }) => 
 
 const migrateRoleStorage = async () => {
   const queryInterface = sequelize.getQueryInterface();
+  // Legacy startup runs before Umzug; allow the current Role model to read the
+  // additive metadata without performing any product assignment backfill.
+  if (await tableExists(queryInterface, 'roles')) {
+    const columns = await queryInterface.describeTable(tableReference('roles'));
+    const fields = { product_key: { type: DataTypes.STRING(40), allowNull: false, defaultValue: 'hr' }, template_key: { type: DataTypes.STRING(64), allowNull: true }, template_version: { type: DataTypes.INTEGER, allowNull: true }, permissions_managed: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false } };
+    for (const [field, definition] of Object.entries(fields)) if (!columns[field]) await queryInterface.addColumn(tableReference('roles'), field, definition);
+  }
   // The tenancy command owns role uniqueness and same-org foreign keys after
   // cutover. Legacy bootstrap must not recreate global uniqueness or drop them.
   if (await tableExists(queryInterface, 'tenancy_migration_state')) {

@@ -215,7 +215,7 @@ const formatChat = async (chat, userId, details, snapshot) => {
       chat.participants.includes(userId),
     can_manage:
       !hasLeft &&
-      policy.canManage(
+      await policy.canManage(
         chat,
         userId,
         snapshot ? snapshot.role : await policy.actorRole(userId),

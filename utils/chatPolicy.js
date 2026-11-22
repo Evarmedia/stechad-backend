@@ -7,12 +7,14 @@ const chatError = (message, status = 400) =>
 const managerRoles = ["admin", "super_admin", "project_manager"];
 const actorRole = async (id, transaction) =>
   getRoleKey(await User.findByPk(id, { transaction }));
-const canManage = (chat, userId, role) =>
-  chat.chat_type !== "direct" &&
-  chat.created_by === userId &&
-  managerRoles.includes(role);
+const canManage = async (chat, userId, role, transaction) => {
+  if (chat.chat_type === 'direct' || chat.created_by !== userId) return false;
+  if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true') return managerRoles.includes(role);
+  const actor = await User.findByPk(userId, { transaction });
+  return require('./permissions').hasPermission(actor, 'hr.chat.manage_groups', { transaction });
+};
 async function requireManager(chat, userId, transaction) {
-  if (!canManage(chat, userId, await actorRole(userId, transaction)))
+  if (!await canManage(chat, userId, await actorRole(userId, transaction), transaction))
     throw chatError(
       "Only the group creator, while an admin or PM, can manage this group",
       403,
@@ -26,22 +28,32 @@ const requirePosting = (chat, userId) => {
   )
     throw chatError("Only the creator can post in this group", 403);
 };
+function eligibleContacts(filter) {
+  if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true') return filter;
+  const org = require('../services/tenantContext').getTenantContext().organizationId;
+  const m = require('../models'); const q = sequelize.getQueryInterface().queryGenerator;
+  const table = (model) => q.quoteTable(model.getTableName());
+  const eligible = `EXISTS (SELECT 1 FROM ${table(m.ProductAssignment)} pa JOIN ${table(m.OrganizationProduct)} op ON op.organization_id=pa.organization_id AND op.activation_id=pa.activation_id AND op.product_key=pa.product_key JOIN ${table(m.OrganizationMembership)} om ON om.organization_id=pa.organization_id AND om.membership_id=pa.membership_id AND om.user_id=pa.user_id JOIN ${table(m.HRProfile)} hp ON hp.organization_id=pa.organization_id AND hp.membership_id=pa.membership_id AND hp.user_id=pa.user_id AND hp.role_id=pa.role_id WHERE pa.organization_id=${sequelize.escape(org)} AND pa.user_id="User".user_id AND pa.product_key='hr' AND pa.status='active' AND op.status='active' AND om.status='active' AND hp.deleted_at IS NULL AND hp.archived_at IS NULL)`;
+  return { [Op.and]: [filter, require('sequelize').literal(eligible)] };
+}
 async function contactFilter(userId, context = "direct", transaction) {
   if (!["direct", "group"].includes(context))
     throw chatError("Invalid contact context");
   const actor = await User.findByPk(userId, { transaction });
   const role = getRoleKey(actor);
-  if (context === "group" && !managerRoles.includes(role))
+  const enforced = process.env.PRODUCT_ACCESS_ENFORCED === 'true';
+  const permissions = enforced ? await require('./permissions').effectivePermissions(actor, { transaction }) : [];
+  if (context === 'group' && !(enforced ? permissions.includes('hr.chat.manage_groups') : managerRoles.includes(role)))
     throw chatError("Only admins and PMs can create or manage groups", 403);
-  if (["admin", "super_admin"].includes(role)) return {};
+  if (enforced ? permissions.includes('hr.chat.contacts_all') : ['admin', 'super_admin'].includes(role)) return eligibleContacts({});
   const roles =
-    role === "project_manager"
+    (enforced ? permissions.includes('hr.chat.contacts_project_manager') : role === 'project_manager')
       ? ["talent", "staff", "project_manager"]
-      : role === "staff" || isCustomRole(actor)
+      : (enforced ? permissions.includes('hr.chat.contacts_workforce') : role === 'staff' || isCustomRole(actor))
         ? ["staff", "project_manager"]
         : [];
-  if (roles.length) return { [Op.or]: [{ "$role.role_key$": { [Op.in]: roles } }, { "$role.is_system$": false }] };
-  if (role !== "talent") return { user_id: { [Op.in]: [] } };
+  if (roles.length) return eligibleContacts({ [Op.or]: [{ "$role.role_key$": { [Op.in]: roles } }, { "$role.is_system$": false }] });
+  if (!enforced && role !== "talent") return { user_id: { [Op.in]: [] } };
   // Actual incoming direct messages survive personal clearing and soft deletion.
   const incoming = await Message.findAll({
     attributes: ["sender_id"],
@@ -64,7 +76,7 @@ async function contactFilter(userId, context = "direct", transaction) {
     transaction,
     raw: true,
   });
-  return { user_id: { [Op.in]: incoming.map((message) => message.sender_id) } };
+  return eligibleContacts({ user_id: { [Op.in]: incoming.map((message) => message.sender_id) } });
 }
 async function requireContacts(ids, userId, context, transaction) {
   const filter = await contactFilter(userId, context, transaction);

@@ -12,7 +12,7 @@ const SYSTEM_ROLE_KEYS = Object.freeze([
 const ROLE_INCLUDE = Object.freeze({
   model: Role,
   as: "role",
-  attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys"],
+  attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys", "permissions_managed", "product_key", "template_key", "template_version"],
   required: true,
 });
 

@@ -10,6 +10,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const { getPublicJobs, getPublicJobById, getJobApplicants, getJobStats, updateJob, deleteJob } = require('../controllers/jobsController');
 
 const router = express.Router();
+const productRecruitment = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.recruitment') : require('../middleware/auth').authorize('admin', 'project_manager'))(req, res, next);
 
 /**
  * @swagger
@@ -198,7 +199,7 @@ router.get('/:jobs_id', getPublicJobById);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/:jobs_id/applicants', authenticate, authorize('admin', 'project_manager'), getJobApplicants);
+router.get('/:jobs_id/applicants', authenticate, productRecruitment, getJobApplicants);
 
 /**
  * @swagger
@@ -272,7 +273,7 @@ router.get('/:jobs_id/applicants', authenticate, authorize('admin', 'project_man
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/stats/overview', authenticate, authorize('admin', 'project_manager'), getJobStats);
+router.get('/stats/overview', authenticate, productRecruitment, getJobStats);
 
 /**
  * @swagger
@@ -380,7 +381,7 @@ router.get('/stats/overview', authenticate, authorize('admin', 'project_manager'
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.put('/update/:jobs_id', authenticate, authorize('admin', 'project_manager'), updateJob);
+router.put('/update/:jobs_id', authenticate, productRecruitment, updateJob);
 
 /**
  * @swagger
@@ -402,6 +403,6 @@ router.put('/update/:jobs_id', authenticate, authorize('admin', 'project_manager
  *             schema:
  *               $ref: '#/components/schemas/Success'
  */
-router.delete('/:jobs_id', authenticate, authorize('admin', 'project_manager'), deleteJob);
+router.delete('/:jobs_id', authenticate, productRecruitment, deleteJob);
 
 module.exports = router;

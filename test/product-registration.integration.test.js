@@ -1,0 +1,44 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { execFile } = require('node:child_process'); const execute = require('node:util').promisify(execFile);
+const url = process.env.PRODUCT_TEST_DATABASE_URL;
+if (!url) test('deliberate HR public registration HTTP/PostgreSQL', { skip: true }, () => {});
+else {
+  process.env.PRODUCT_ACCESS_ENFORCED = 'true'; process.env.TENANCY_ENFORCED = 'true';
+  process.env.JWT_SECRET = 'registration-access'; process.env.JWT_REFRESH_SECRET = 'registration-refresh';
+  process.env.GOOGLE_CLIENT_ID = 'registration-client'; process.env.GOOGLE_CLIENT_SECRET = 'registration-secret';
+  const { Sequelize } = require('sequelize'); const schema = `product_registration_${randomUUID().replaceAll('-', '')}`;
+  const db = new Sequelize(url, { schema, logging: false }); db.schema = schema; db.afterDefine((model) => { model.options.schema = schema; });
+  const filename = require.resolve('../config/database'); require.cache[filename] = { id: filename, filename, loaded: true, exports: db };
+  const email = require.resolve('../utils/sendEmail'); require.cache[email] = { id: email, filename: email, loaded: true, exports: async () => {} };
+  const m = require('../models'); let server, origin, owner, organizationId;
+  const command = async (script, mode) => execute(process.execPath, [script, '--' + mode, '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
+  async function request(path, body, user) {
+    const response = await fetch(origin + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(user ? { authorization: 'Bearer ' + user.token, 'x-organization-id': organizationId } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, ...await response.json() };
+  }
+  before(async () => {
+    await db.createSchema(schema); await db.sync(); await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await command('scripts/migrate-tenancy.js', 'apply'); organizationId = require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID;
+    await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122120000-product-access').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122130000-hr-product-access-cutover').up(db.getQueryInterface(), Sequelize);
+    await command('scripts/migrate-product-access.js', 'apply');
+    owner = await m.User.create({ email: 'owner@registration.test', is_verified: true }); owner.token = (await require('../services/authSessions').createSession(owner)).token;
+    await m.OrganizationMembership.create({ organization_id: organizationId, user_id: owner.user_id, membership_role: 'owner' });
+    const app = require('express')(); app.use(require('express').json()); app.use('/api', require('../routes/productRoutes')); app.use('/api/auth', require('../routes/authRoutes')); app.use('/api/talents', require('../routes/talentRoutes'));
+    server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
+    assert.equal((await request(`/api/organizations/${organizationId}/products/hr/activate`, {}, owner)).status, 200);
+  });
+  after(async () => { if (server) await new Promise((resolve) => server.close(resolve)); await db.dropSchema(schema, { cascade: true }); await db.close(); });
+  test('public Talent registration explicitly enrolls HR and creates no platform authority', async () => {
+    const signup = await request('/api/auth/signup', { email: 'talent@registration.test', password: 'Talent-registration-123!', confirm_password: 'Talent-registration-123!', role: 'talent', first_name: 'New', last_name: 'Talent' });
+    assert.equal(signup.status, 201, JSON.stringify(signup)); assert.equal(signup.data.user.role, 'talent'); assert.equal(signup.data.user.effective_permissions.includes('hr.talent'), true);
+    const user = { token: signup.data.token }; const view = await request('/api/auth/me', undefined, user); assert.equal(view.status, 200); assert.equal(view.data.user.role_details.permissions_managed, true);
+    assert.equal((await request('/api/talents/dashboard', undefined, user)).status, 200); assert.equal(await m.PlatformRoleGrant.count(), 0);
+    const products = () => request(`/api/organizations/${organizationId}/products`, undefined, user);
+    assert.equal((await products()).data.products[0].can_access, true);
+    assert.equal(JSON.parse((await command('scripts/migrate-product-access.js', 'apply')).stdout).ok, true); assert.equal((await products()).data.products[0].can_access, true);
+  });
+}

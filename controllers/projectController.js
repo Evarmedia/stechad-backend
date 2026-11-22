@@ -1,12 +1,11 @@
 const { Project, User, Job, ProjectManager, Talent } = require("../services/hrModels");
 const { Op } = require("sequelize");
-const { hasPermission } = require("../utils/permissions");
+const { hasPermission, hasHRCapability } = require("../utils/permissions");
 
 async function canViewProject(project, user) {
-  const role = getRoleKey(user);
-  if (["admin", "super_admin"].includes(role)) return true;
+  if (await hasHRCapability(user, 'hr.projects.manage_all', ['admin', 'super_admin'])) return true;
   if (project.created_by_user_id === user.user_id && await hasPermission(user, "create_projects")) return true;
-  if (role === "project_manager") return !project.project_managers_id || project.project_manager?.user_id === user.user_id;
+  if (await hasHRCapability(user, 'hr.projects.manage_assigned', ['project_manager']) && await ProjectManager.findOne({ where: { user_id: user.user_id } })) return !project.project_managers_id || project.project_manager?.user_id === user.user_id;
   return project.created_by_user_id === user.user_id && await hasPermission(user, "create_projects");
 }
 const { createNotification } = require("../utils/notificationUtil");
@@ -61,7 +60,8 @@ const getAllProjects = async (req, res) => {
     if (created_by_me !== undefined && !["true", "false"].includes(created_by_me)) return res.status(400).json({ success: false, message: "created_by_me must be true or false" });
     const ownOnly = created_by_me === "true";
     const { user_id } = req.user;
-    const role = getRoleKey(req.user);
+    const adminAccess = await hasHRCapability(req.user, 'hr.projects.manage_all', ['admin', 'super_admin']);
+    const managerAccess = await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager']);
 
     /* ===============================
        BASE FILTERS (Project table)
@@ -75,7 +75,7 @@ const getAllProjects = async (req, res) => {
        =============================== */
     const include = [];
 
-    if (role === "project_manager" && !ownOnly) {
+    if (managerAccess && !adminAccess && !ownOnly) {
       // ✅ safest approach: resolve PM then filter by Project.project_managers_id
       const pm = await ProjectManager.findOne({ where: { user_id } });
 
@@ -94,7 +94,7 @@ const getAllProjects = async (req, res) => {
       ];
     }
 
-    if (ownOnly || !["admin", "super_admin", "project_manager"].includes(role)) {
+    if (ownOnly || !(adminAccess || managerAccess)) {
       where.created_by_user_id = user_id;
     }
 
@@ -301,20 +301,21 @@ const createProject = async (req, res) => {
     if (!["planning", "in_progress", "completed", "on_hold", "cancelled"].includes(status) || !["low", "medium", "high", "critical"].includes(priority) || !Number.isInteger(progress) || progress < 0 || progress > 100 || !Array.isArray(team) || team.some((member) => typeof member !== "string") || !Array.isArray(tasks) || !Array.isArray(talent_ids)) return res.status(400).json({ success: false, message: "Invalid project status, priority, progress, team, tasks, or talent assignments" });
     for (const date of [start_date, deadline].filter(Boolean)) if (typeof date !== "string" || !Number.isFinite(Date.parse(date))) return res.status(400).json({ success: false, message: "Project dates must be valid dates" });
     if (start_date && deadline && new Date(start_date) > new Date(deadline)) return res.status(400).json({ success: false, message: "Project deadline must be after its start date" });
-    const role = getRoleKey(req.user);
-    if (!["admin", "super_admin", "project_manager"].includes(role) && (project_manager_id || project_managers_id || talent_ids.length)) return res.status(403).json({ success: false, message: "Project creation does not grant manager or talent assignment access" });
+    const adminAccess = await hasHRCapability(req.user, 'hr.projects.manage_all', ['admin', 'super_admin']);
+    const managerAccess = await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager']);
+    if (!(adminAccess || managerAccess) && (project_manager_id || project_managers_id || talent_ids.length)) return res.status(403).json({ success: false, message: "Project creation does not grant manager or talent assignment access" });
     const project = await require("../config/database").transaction(async (transaction) => {
       await require("../utils/reporting").lockHierarchy(transaction);
       await validateProjectParticipants(team, tasks, transaction);
       let manager = null;
-      if (["admin", "super_admin"].includes(role)) {
+      if (adminAccess) {
         const assigned = project_manager_id || project_managers_id;
         if (assigned) {
           require("../utils/http").requireUuid(assigned);
           manager = await ProjectManager.findOne({ where: { [Op.or]: [{ project_managers_id: assigned }, { user_id: assigned }] }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "project_manager" } }] }], transaction });
           if (!manager) throw Object.assign(new Error("Assigned project manager is unavailable"), { status: 400 });
         }
-      } else if (role === "project_manager") {
+      } else if (managerAccess) {
         manager = await ProjectManager.findOne({ where: { user_id: req.user.user_id }, transaction });
         if (!manager) throw Object.assign(new Error("Project manager profile not found"), { status: 403 });
       }
@@ -347,7 +348,9 @@ const updateProject = async (req, res) => {
       await require("../utils/reporting").lockHierarchy(transaction);
       const actor = await lockProjectActor(req, transaction);
       await validateProjectParticipants(updates.team, updates.tasks, transaction);
-      const role = getRoleKey(actor);
+      const adminAccess = await hasHRCapability(actor, 'hr.projects.manage_all', ['admin', 'super_admin'], { transaction });
+      const managerAccess = await hasHRCapability(actor, 'hr.projects.manage_assigned', ['project_manager'], { transaction });
+      const talentAccess = await hasHRCapability(actor, 'hr.talent', ['talent'], { transaction });
       const project = await Project.findByPk(require("../utils/http").requireUuid(req.params.projects_id), {
         include: [
           { model: ProjectManager, as: "project_manager", include: [{ model: User, as: "user" }] },
@@ -355,14 +358,15 @@ const updateProject = async (req, res) => {
         ], transaction, lock: { level: transaction.LOCK.UPDATE, of: Project },
       });
       if (!project) fail("Project not found", 404);
-      const legacyEditor = ["admin", "super_admin"].includes(role)
-        || (role === "project_manager" && (!project.project_managers_id || project.project_manager?.user_id === req.user.user_id))
-        || (role === "talent" && project.talents?.some((talent) => talent.user_id === req.user.user_id));
-      const creator = project.created_by_user_id === req.user.user_id && await hasPermission(actor, "create_projects");
+      const managerProfile = managerAccess && await ProjectManager.findOne({ where: { user_id: req.user.user_id }, transaction });
+      const legacyEditor = adminAccess
+        || (managerAccess && managerProfile && (!project.project_managers_id || project.project_manager?.user_id === req.user.user_id))
+        || (talentAccess && project.talents?.some((talent) => talent.user_id === req.user.user_id));
+      const creator = project.created_by_user_id === req.user.user_id && await hasPermission(actor, "create_projects", { transaction });
       if (!legacyEditor && !creator) fail("Not authorized to update this project", 403);
       if (!legacyEditor && Object.keys(req.body).some((key) => !["title", "description", "priority", "deadline"].includes(key))) fail("Creators may edit only title, description, priority and deadline", 403);
       if (req.body.created_by_user_id !== undefined) fail("Project ownership cannot be changed", 403);
-      if (["admin", "super_admin"].includes(role) && (req.body.project_manager_id !== undefined || req.body.project_managers_id !== undefined)) {
+      if (adminAccess && (req.body.project_manager_id !== undefined || req.body.project_managers_id !== undefined)) {
         const assigned = req.body.project_manager_id ?? req.body.project_managers_id;
         updates.project_managers_id = null;
         if (assigned) {
@@ -374,7 +378,7 @@ const updateProject = async (req, res) => {
       }
       let talents;
       if (req.body.talent_ids !== undefined) {
-        if (!["admin", "super_admin", "project_manager"].includes(role)) fail("Talent reassignment requires management access", 403);
+        if (!(adminAccess || managerAccess)) fail("Talent reassignment requires management access", 403);
         if (!Array.isArray(req.body.talent_ids)) fail("Talent assignments must be an array");
         const ids = [...new Set(req.body.talent_ids)]; ids.forEach(require("../utils/http").requireUuid);
         talents = ids.length ? await Talent.findAll({ where: { talent_id: ids }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "talent" } }] }], transaction }) : [];
@@ -413,10 +417,11 @@ const deleteProject = async (req, res) => {
       });
       const fail = (message, status) => { throw Object.assign(new Error(message), { status }); };
       if (!project) fail("Project not found", 404);
-      const role = getRoleKey(actor);
-      const admin = ["admin", "super_admin"].includes(role);
-      const manager = role === "project_manager" && (!project.project_managers_id || project.project_manager?.user_id === req.user.user_id);
-      const creator = project.created_by_user_id === req.user.user_id && await hasPermission(actor, "create_projects");
+      const adminAccess = await hasHRCapability(actor, 'hr.projects.manage_all', ['admin', 'super_admin'], { transaction });
+      const managerAccess = await hasHRCapability(actor, 'hr.projects.manage_assigned', ['project_manager'], { transaction });
+      const admin = adminAccess;
+      const manager = managerAccess && await ProjectManager.findOne({ where: { user_id: req.user.user_id }, transaction }) && (!project.project_managers_id || project.project_manager?.user_id === req.user.user_id);
+      const creator = project.created_by_user_id === req.user.user_id && await hasPermission(actor, "create_projects", { transaction });
       if (!admin && !manager && !creator) fail("Not authorized to delete this project", 403);
       if (!admin && !["planning", "on_hold", "cancelled"].includes(project.status)) fail("Cannot delete project that is in progress or completed", 400);
       await project.destroy({ transaction });

@@ -143,7 +143,7 @@ const getApplicationById = async (req, res) => {
     }
 
     const role = require('../utils/roleUtils').getRoleKey(req.user);
-    if (!['admin', 'super_admin', 'project_manager'].includes(role) && application.applicant?.user_id !== req.user.user_id) {
+    if (!await require('../utils/permissions').hasHRCapability(req.user, 'hr.recruitment', ['admin', 'super_admin', 'project_manager']) && application.applicant?.user_id !== req.user.user_id) {
       return res.status(403).json({ success: false, message: 'Access denied to this application' });
     }
 

@@ -16,6 +16,7 @@ const {
 } = require('../controllers/applicationController');
 
 const router = express.Router();
+const productRecruitment = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.recruitment') : require('../middleware/auth').authorize('admin', 'project_manager'))(req, res, next);
 
 // All routes require authentication
 router.use(authenticate);
@@ -84,7 +85,7 @@ router.use(authenticate);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/', authorize('admin', 'project_manager'), getApplications);
+router.get('/', productRecruitment, getApplications);
 
 /**
  * @swagger
@@ -193,7 +194,7 @@ router.get('/:applications_id', getApplicationById);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.put('/:applications_id/status', authorize('admin', 'project_manager'), updateApplicationStatus);
+router.put('/:applications_id/status', productRecruitment, updateApplicationStatus);
 
 /**
  * @swagger
@@ -253,7 +254,7 @@ router.put('/:applications_id/status', authorize('admin', 'project_manager'), up
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/stats/overview', authorize('admin', 'project_manager'), getApplicationStats);
+router.get('/stats/overview', productRecruitment, getApplicationStats);
 
 /**
  * @swagger

@@ -1,6 +1,7 @@
 const { User, Job, Application, ProjectManager, Talent } = require('../services/hrModels');
 const { Op } = require('sequelize');
 const { getV4ReadSignedUrl } = require('../config/gcpStorage');
+const { hasHRCapability } = require('../utils/permissions');
 const { getRoleKey } = require('../utils/roleUtils');
 
 const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
@@ -10,7 +11,9 @@ const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
 const PUBLIC_JOB_FIELDS = ['jobs_id', 'title', 'company', 'location', 'description', 'job_type', 'employment_type', 'salary', 'duration', 'openings', 'experience_level', 'skills_required', 'responsibilities', 'requirements', 'remote', 'status', 'deadline', 'posted_at'];
 async function publicOrganization(req) {
   const { Organization } = require('../models');
-  return Organization.findOne({ where: { slug: req.query.organization_slug || 'stechad', status: 'active' } });
+  const organization = await Organization.findOne({ where: { slug: req.query.organization_slug || 'stechad', status: 'active' } });
+  if (organization && process.env.PRODUCT_ACCESS_ENFORCED === 'true' && !await require('../models').OrganizationProduct.findOne({ where: { organization_id: organization.organization_id, product_key: 'hr', status: 'active' } })) return null;
+  return organization;
 }
 async function getPublicJobs(req, res) {
   try {
@@ -209,7 +212,7 @@ const getJobApplicants = async (req, res) => {
       });
     }
 
-    if (!['admin', 'super_admin'].includes(getRoleKey(req.user)) && job.posted_by !== req.user.user_id) {
+    if (!await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin']) && job.posted_by !== req.user.user_id) {
       return res.status(403).json({ success: false, message: 'Access denied to this job' });
     }
 
@@ -370,7 +373,7 @@ const updateJob = async (req, res) => {
       "title","company","location","description","salary","duration","openings","employment_type","experience_level","skills_required","requirements","responsibilities","deadline", "status"
     ];
 
-    if (!['admin', 'super_admin'].includes(getRoleKey(req.user)) && job.posted_by !== req.user.user_id) {
+    if (!await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin']) && job.posted_by !== req.user.user_id) {
       return res.status(403).json({ success: false, message: 'Access denied to this job' });
     }
 
@@ -416,7 +419,7 @@ const deleteJob = async (req, res) => {
     }
 
     // Check if user is admin or the job poster
-    const isAdmin = ['admin', 'super_admin'].includes(userRole);
+    const isAdmin = await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin']);
     const isJobPoster = job.posted_by === userId;
 
     if (!isAdmin && !isJobPoster) {

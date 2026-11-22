@@ -41,7 +41,7 @@ async function sendTenantHolidayNotifications() {
   return created;
 }
 const sendUpcomingHolidayNotifications = async () => {
-  if (peekTenantContext() || process.env.TENANCY_ENFORCED === "true") return sendTenantHolidayNotifications();
+  if (peekTenantContext() || (process.env.TENANCY_ENFORCED === "true" || process.env.PRODUCT_ACCESS_ENFORCED === "true")) return sendTenantHolidayNotifications();
   const today = moment().startOf("day");
   const holidays = await Holiday.findAll({
     where: { date: { [Op.between]: [today.format("YYYY-MM-DD"), today.clone().add(7, "days").format("YYYY-MM-DD")] } },

@@ -18,7 +18,7 @@ const authenticateIdentity = async (req, res, next) => {
 const authenticate = (req, res, next) => authenticateIdentity(req, res, async () => {
   const globalAuth = /\/auth$/i.test(req.baseUrl || '') && !/^\/preferences\/?$/i.test(req.path);
   if (globalAuth || /\/organizations$/i.test(req.baseUrl || '')) return next();
-  if (process.env.TENANCY_ENFORCED !== 'true' && !req.get('X-Organization-ID') && !await require('../models').OrganizationMembership.count({ where: { user_id: req.identity.user_id } })) {
+  if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true' && process.env.TENANCY_ENFORCED !== 'true' && !req.get('X-Organization-ID') && !await require('../models').OrganizationMembership.count({ where: { user_id: req.identity.user_id } })) {
     req.user = await User.findByPk(req.identity.user_id);
     return next();
   }
@@ -33,7 +33,14 @@ const authenticate = (req, res, next) => authenticateIdentity(req, res, async ()
 
 // Role-based authorization
 const authorize = (...roles) => {
-  return (req, res, next) => {
+  return async (req, res, next) => {
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
+      try {
+        const granted = await require('../utils/permissions').effectivePermissions(req.user);
+        if (roles.some((role) => granted.includes(`hr.${role}`))) return next();
+        return res.status(403).json({ success: false, message: 'Access denied: insufficient HR permissions' });
+      } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
+    }
     const roleKey = getRoleKey(req.user);
     // Super admins inherit every endpoint that grants the admin role.
     if (roleKey === 'super_admin' && roles.includes('admin')) {
@@ -54,7 +61,7 @@ const authorizePermission = (permissionKey) => async (req, res, next) => {
     if (await hasPermission(req.user, permissionKey)) return next();
     return res.status(403).json({ success: false, message: `Access denied: ${permissionKey} permission is required` });
   } catch (error) {
-    return res.status(500).json({ success: false, message: "Failed to verify workforce permission", error: error.message });
+    return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "Failed to verify workforce permission", code: error.code });
   }
 };
 
@@ -65,7 +72,7 @@ const authorizeAnyPermission = (...permissionKeys) => async (req, res, next) => 
     }
     return res.status(403).json({ success: false, message: "Access denied: approval permission is required" });
   } catch (error) {
-    return res.status(500).json({ success: false, message: "Failed to verify workforce permission", error: error.message });
+    return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "Failed to verify workforce permission", code: error.code });
   }
 };
 

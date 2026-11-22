@@ -28,6 +28,10 @@ async function resolveTenantContext({ userId, organizationId, transaction } = {}
   if (!memberships.length) throw Object.assign(error('No active membership for this organization'), { code: 'MEMBERSHIP_UNAVAILABLE' });
   if (!organizationId && memberships.length !== 1) throw Object.assign(error('Select an organization explicitly', 409), { code: 'ORGANIZATION_REQUIRED' });
   const membership = memberships[0];
+  if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
+    const access = await require('./productAccess').requireHRAccess({ userId, organizationId: membership.organization_id, membershipId: membership.membership_id, transaction });
+    return Object.freeze({ organizationId: membership.organization_id, membershipId: membership.membership_id, userId, membershipRole: membership.membership_role, roleId: access.role.role_id, hrProfile: access.profile, role: access.role, organization: membership.organization, activation: access.activation, assignment: access.assignment });
+  }
   const profile = await HRProfile.findOne({ where: { membership_id: membership.membership_id, organization_id: membership.organization_id, user_id: userId }, transaction });
   if (!profile || profile.deleted_at || profile.archived_at) throw Object.assign(error('HR access is unavailable'), { code: 'HR_PROFILE_REQUIRED' });
   const role = await Role.findOne({ where: { role_id: profile.role_id, organization_id: membership.organization_id }, transaction });
