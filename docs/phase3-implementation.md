@@ -26,7 +26,7 @@ This delivery executes cutover only against disposable schemas. Production migra
 
 ## Isolated local human testing
 
-In this workspace, the separate human PostgreSQL 17 cluster has already been initialized at `/tmp/stechad-local-pg` on `127.0.0.1:55433`, database `postgres`, user `mosi`. Do not run `initdb` again against that directory. The local-testing-ready checkpoint will identify the prepared dataset/config; until that checkpoint, application startup verification remains pending. To restart the existing cluster if stopped, use the start command near the end of this section.
+In this workspace, the separate human PostgreSQL 17 cluster has been initialized at `/tmp/stechad-local-pg` on `127.0.0.1:55433`, database `postgres`, user `mosi`. Do not run `initdb` again against that directory. The local-testing-ready checkpoint is prepared at `/tmp/stechad-local-product-demo.json` (private mode `0600`) in its own marked schema. Its fresh organization starts without HR activation, assignments or profiles; the platform operator is not MFA-enrolled. The real API startup and `/api/health` were verified against this disposable schema. To restart the existing cluster if stopped, use the start command near the end of this section.
 
 On a fresh machine, create a dedicated local PostgreSQL cluster for human testing. PostgreSQL 17 is the verified version; `pg_config` discovers your installed binaries. Run these commands once (the data directory must be new):
 
