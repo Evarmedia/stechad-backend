@@ -42,6 +42,8 @@ async function migrateProductAccess(client, { schema, mode }) {
     else {
       const missing = await run(`SELECT p->>'hr_profile_id' id FROM ${table('product_access_migration_state')},jsonb_array_elements(snapshot->'profiles') p WHERE migration_key='phase3-hr-access' AND NOT EXISTS (SELECT 1 FROM ${table('product_assignments')} a WHERE a.organization_id=(p->>'organization_id')::uuid AND a.membership_id=(p->>'membership_id')::uuid AND a.user_id=(p->>'user_id')::uuid AND a.product_key='hr')`);
       if (missing.rowCount) report.errors.push('Anchored legacy assignments are missing');
+      const roleMismatches = await run(`SELECT 1 FROM ${table('product_access_migration_state')} s CROSS JOIN LATERAL jsonb_array_elements(s.snapshot->'profiles') AS anchored(profile) JOIN ${table('hr_profiles')} p ON p.organization_id=(anchored.profile->>'organization_id')::uuid AND p.membership_id=(anchored.profile->>'membership_id')::uuid AND p.user_id=(anchored.profile->>'user_id')::uuid JOIN ${table('product_assignments')} a ON a.organization_id=p.organization_id AND a.membership_id=p.membership_id AND a.user_id=p.user_id AND a.product_key='hr' WHERE s.migration_key='phase3-hr-access' AND p.role_id<>a.role_id`);
+      if (roleMismatches.rowCount) report.errors.push('Anchored HR profile and product assignment role mismatch');
       const unmanaged = await run(`SELECT role_id FROM ${table('roles')} WHERE product_key='hr' AND permissions_managed=false`);
       if (unmanaged.rowCount) report.errors.push('HR roles with unmanaged permissions remain');
     }

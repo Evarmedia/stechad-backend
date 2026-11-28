@@ -12,7 +12,10 @@ else {
   db.afterDefine((model) => { model.options.schema = schema; });
   const filename = require.resolve('../config/database'); require.cache[filename] = { id: filename, filename, loaded: true, exports: db };
   const m = require('../models'); let org, role, user, profile, originalPassword;
-  const command = async (mode) => JSON.parse((await execute(process.execPath, ['scripts/migrate-product-access.js', `--${mode}`, '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') })).stdout);
+  const command = async (mode, allowReportErrors = false) => {
+    try { return JSON.parse((await execute(process.execPath, ['scripts/migrate-product-access.js', `--${mode}`, '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') })).stdout); }
+    catch (error) { if (allowReportErrors && error.stdout) return JSON.parse(error.stdout); throw error; }
+  };
   before(async () => {
     await db.createSchema(schema); await db.sync();
     org = await m.Organization.create({ slug: 'retained', name: 'Retained' });
@@ -40,5 +43,16 @@ else {
     assert.equal((await m.User.unscoped().findByPk(user.user_id)).password, originalPassword); assert.equal((await profile.reload()).job_title, 'Preserved'); assert.deepEqual(profile.workforce_permissions, ['create_projects']); assert.equal(await m.PlatformRoleGrant.count(), 0);
     await require('../seeders/roles').seedSystemRoles({ organizationId: org.organization_id });
     assert.equal((await role.reload()).name, 'Customized', 'startup role migration retains managed custom names');
+
+    const changedRole = await m.Role.create({ organization_id: org.organization_id, role_key: 'custom_hr_role', name: 'Custom HR role', permissions_managed: true, permission_keys: ['hr.staff'] });
+    await db.query(`UPDATE "${schema}"."hr_profiles" SET role_id=$1 WHERE hr_profile_id=$2`, { bind: [changedRole.role_id, profile.hr_profile_id] });
+    const mismatch = await command('verify', true);
+    assert.equal(mismatch.ok, false);
+    assert.ok(mismatch.errors.some((error) => /role mismatch/i.test(error)));
+    assert.equal((await profile.reload()).role_id, changedRole.role_id);
+    assert.equal((await assignment.reload()).role_id, role.role_id, 'verification must not repair the assignment');
+
+    await db.query(`UPDATE "${schema}"."product_assignments" SET role_id=$1 WHERE assignment_id=$2`, { bind: [changedRole.role_id, assignment.assignment_id] });
+    assert.equal((await command('verify')).ok, true, 'aligned role changes are not compared to the frozen snapshot');
   });
 }
