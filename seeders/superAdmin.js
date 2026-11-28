@@ -39,13 +39,13 @@ const seedSuperAdmin = async () => {
       if (existingSuperAdmin.email.toLowerCase() !== email) {
         throw new Error(`A Super Admin already exists (${existingSuperAdmin.email}). Only one is allowed.`);
       }
+      await require("../services/legacyHRBootstrap").ensureStechadMembership(existingSuperAdmin, { transaction });
       const [admin] = await Admin.findOrCreate({
         where: { user_id: existingSuperAdmin.user_id, ...ownership },
         defaults: { user_id: existingSuperAdmin.user_id, is_super_admin: true, ...ownership },
         transaction,
       });
       if (!admin.is_super_admin) await admin.update({ is_super_admin: true }, { transaction });
-      await require("../services/legacyHRBootstrap").ensureStechadMembership(existingSuperAdmin, { transaction });
       return { user: existingSuperAdmin, created: false };
     }
 
@@ -61,8 +61,8 @@ const seedSuperAdmin = async () => {
       is_verified: true,
       is_active: true,
     }, { transaction });
-    await Admin.create({ user_id: user.user_id, is_super_admin: true, ...ownership }, { transaction });
     await require("../services/legacyHRBootstrap").ensureStechadMembership(user, { transaction });
+    await Admin.create({ user_id: user.user_id, is_super_admin: true, ...ownership }, { transaction });
     return { user, created: true };
   });
 

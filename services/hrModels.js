@@ -17,7 +17,7 @@ const unwrap = (model) => originals.get(model) || model;
 
 function context() {
   const value = peekTenantContext();
-  if (!value && process.env.TENANCY_ENFORCED === 'true') return getTenantContext();
+  if (!value && (process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true')) return getTenantContext();
   return value;
 }
 async function access(options = {}, frozen) {
@@ -92,7 +92,7 @@ function scopedOptions(model, input = {}, tenant, alias = model.name, nested = f
   });
   if (next.group) next.group = [].concat(next.group).map((value) => model === models.User && typeof value === 'string' && profiles.has(value) ? expression(alias, value, tenant) : rewriteExpression(value, model, alias, tenant));
   let includes = input.include ? [].concat(input.include) : [];
-  if (model === models.User && !includes.some((entry) => entry.as === 'role' || entry.association === 'role')) includes = [{ model: models.Role, as: 'role', required: true, attributes: input.raw || input._hrAggregate ? [] : ['role_id', 'role_key', 'name', 'description', 'is_system', 'permission_keys'] }, ...includes];
+  if (model === models.User && !includes.some((entry) => entry.as === 'role' || entry.association === 'role')) includes = [{ model: models.Role, as: 'role', required: true, attributes: input.raw || input._hrAggregate ? [] : ['role_id', 'role_key', 'name', 'description', 'is_system', 'permission_keys', 'permissions_managed', 'product_key', 'template_key', 'template_version'] }, ...includes];
   if (includes.length) next.include = includes.map((entry) => {
     if (!entry || entry.all || typeof entry !== 'object') fail('Use explicit HR includes');
     const association = typeof entry.association === 'string' ? model.associations[entry.association] : entry.association;
@@ -137,11 +137,14 @@ async function validateRelations(model, values, tenant, options = {}) {
 }
 const valuesFor = (model, values, tenant) => owned(model) ? { ...values, organization_id: tenant.organizationId } : { ...values };
 
+async function resolveActorForWrite(tenant, transaction) { const latest = await revalidateTenantContext(tenant, { transaction }); return require('./tenantContext').getHRIdentity({ user_id: tenant.userId }, latest); }
+
 async function writeUser(row, values, options, tenant) {
   await validateRelations(models.User, values, tenant, options);
   if (['password', 'session_version', 'reset_password_token', 'reset_password_expires', 'is_verified', 'referred_by'].some((key) => Object.hasOwn(values, key))) fail('Global account changes require the identity service', 403);
   const run = async (transaction) => {
     const opts = { ...options, transaction };
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') await models.Organization.findByPk(tenant.organizationId, { transaction, lock: transaction.LOCK.UPDATE });
     const profile = await models.HRProfile.findOne({ where: { organization_id: tenant.organizationId, user_id: row.user_id }, transaction, lock: transaction.LOCK.UPDATE });
     if (!profile) fail('HR profile was not found', 404);
     const employment = {}; const identity = {};
@@ -153,6 +156,19 @@ async function writeUser(row, values, options, tenant) {
     if (Object.hasOwn(values, 'is_active')) {
       const membership = await models.OrganizationMembership.findOne({ where: { membership_id: profile.membership_id, organization_id: tenant.organizationId }, transaction });
       await require('./organizationMembership').changeMembership({ actor: { user_id: tenant.userId }, organizationId: tenant.organizationId, membershipId: membership.membership_id, updates: { status: values.is_active ? 'active' : 'suspended' }, authority: 'hr', transaction });
+    }
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' && employment.role_id && employment.role_id !== profile.role_id) {
+      await require('./organizationMembership').requireHRStaffManagement({ user_id: tenant.userId }, tenant.organizationId, transaction);
+      const existing = await models.ProductAssignment.findOne({ where: { organization_id: tenant.organizationId, membership_id: profile.membership_id, product_key: 'hr', status: 'active' }, transaction });
+      if (!existing) fail('An active product assignment is required for HR role changes', 409);
+      const [beforeRole, afterRole] = await Promise.all([models.Role.findByPk(existing.role_id, { transaction }), models.Role.findByPk(employment.role_id, { transaction })]);
+      const protectedRole = (role) => role?.permission_keys?.some((key) => ['hr.super_admin', 'hr.users.manage_protected'].includes(key));
+      if (protectedRole(beforeRole) || protectedRole(afterRole)) {
+        const actor = await resolveActorForWrite(tenant, transaction);
+        if (!await require('../utils/permissions').hasPermission(actor, 'hr.users.manage_protected', { transaction })) fail('Protected HR account management is required', 403);
+      }
+      await require('./productAccess').setAssignment({ actor: { user_id: tenant.userId }, organizationId: tenant.organizationId, membershipId: profile.membership_id, roleId: employment.role_id, transaction, authority: 'legacy_enrollment' });
+      delete employment.role_id;
     }
     if (Object.keys(employment).length) await profile.update(employment, { ...opts, fields: undefined });
     if (Object.keys(identity).length) await models.User.unscoped().update(identity, { where: { user_id: row.user_id }, transaction, individualHooks: true });

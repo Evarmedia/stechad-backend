@@ -20,6 +20,17 @@ async function assertApplicationReady(sequelize) {
   // also works with a single-connection pool in serverless deployments.
   const tenancy = await assertTenancyReady(sequelize);
   const sessions = await require('./authSessions').assertSessionStorageReady();
-  return { tenancy, sessions };
+  const products = process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? await assertProductAccessReady(sequelize) : null;
+  return { tenancy, sessions, products };
 }
-module.exports = { assertTenancyReady, assertApplicationReady };
+async function assertProductAccessReady(sequelize) {
+  const schema = sequelize.options.schema || sequelize.schema;
+  if (!schema) throw new Error('DB_SCHEMA is required for product readiness');
+  const client = await sequelize.connectionManager.getConnection({ type: 'WRITE' });
+  try {
+    const report = await require('./productAccessMigration').migrateProductAccess(client, { schema, mode: 'verify' });
+    if (!report.ok) throw new Error(report.errors.join('; '));
+    return report;
+  } finally { await sequelize.connectionManager.releaseConnection(client); }
+}
+module.exports = { assertTenancyReady, assertApplicationReady, assertProductAccessReady };

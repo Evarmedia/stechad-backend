@@ -97,11 +97,11 @@ router.use(authenticate);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-const { hasPermission } = require('../utils/permissions');
+const { hasPermission, hasHRCapability } = require('../utils/permissions');
 const { getRoleKey } = require('../utils/roleUtils');
 const { asyncRoute } = require('../utils/http');
 const projectReader = asyncRoute(async (req, res, next) => {
-  if (['admin', 'super_admin', 'project_manager'].includes(getRoleKey(req.user)) || await hasPermission(req.user, 'create_projects')) return next();
+  if ((await hasHRCapability(req.user, 'hr.projects.manage_all', ['admin', 'super_admin']) || await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager'])) || await hasPermission(req.user, 'create_projects')) return next();
   return res.status(403).json({ success: false, message: 'Project access is not permitted' });
 });
 router.get('/', projectReader, getAllProjects);
@@ -385,7 +385,7 @@ router.post('/', authorizePermission('create_projects'), createProject);
  *               $ref: '#/components/schemas/Error'
  */
 const projectWriter = asyncRoute(async (req, res, next) => {
-  if (['admin', 'super_admin', 'project_manager', 'talent'].includes(getRoleKey(req.user)) || await hasPermission(req.user, 'create_projects')) return next();
+  if ((await hasHRCapability(req.user, 'hr.projects.manage_all', ['admin', 'super_admin']) || await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager']) || await hasHRCapability(req.user, 'hr.talent', ['talent'])) || await hasPermission(req.user, 'create_projects')) return next();
   return res.status(403).json({ success: false, message: 'Project changes are not permitted' });
 });
 router.put('/:projects_id', projectWriter, updateProject);

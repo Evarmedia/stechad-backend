@@ -40,13 +40,14 @@ Invite.init(
     },
     role_id: {
       type: DataTypes.UUID,
-      allowNull: false,
+      allowNull: true,
       references: { model: Role, key: "role_id" },
     },
     // temp_password: {
     //   type: DataTypes.TEXT,
     //   allowNull: true,
     // },
+    hr_access_requested: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     token_hash: { type: DataTypes.TEXT, allowNull: true },
     membership_role: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "member", validate: { isIn: [["owner", "admin", "member"]] } },
     token: {
@@ -87,7 +88,7 @@ Invite.init(
     createdAt: "created_at",
     updatedAt: "updated_at",
     defaultScope: {
-      include: [{ model: Role, as: "role", attributes: ["role_id", "role_key", "name", "description", "is_system"], required: true }],
+      include: [{ model: Role, as: "role", attributes: ["role_id", "role_key", "name", "description", "is_system"], required: false }],
     },
     indexes: [{ name: "invites_role_id", fields: ["role_id"] }],
   }

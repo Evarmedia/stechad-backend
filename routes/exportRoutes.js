@@ -10,6 +10,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const { exportTalents, exportJobs, exportApplications } = require('../controllers/exportController');
 
 const router = express.Router();
+const productRecruitment = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.recruitment') : require('../middleware/auth').authorize('admin', 'project_manager'))(req, res, next);
 
 /**
  * @swagger
@@ -171,7 +172,7 @@ router.get('/talents', authenticate, authorize('admin'), exportTalents);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/jobs', authenticate, authorize('admin', 'project_manager'), exportJobs);
+router.get('/jobs', authenticate, productRecruitment, exportJobs);
 
 /**
  * @swagger
@@ -257,6 +258,6 @@ router.get('/jobs', authenticate, authorize('admin', 'project_manager'), exportJ
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/applications', authenticate, authorize('admin', 'project_manager'), exportApplications);
+router.get('/applications', authenticate, productRecruitment, exportApplications);
 
 module.exports = router;

@@ -16,14 +16,14 @@ async function requireMembership(userId, organizationId, { transaction, manage =
 }
 async function requireHRStaffManagement(actor, organizationId, transaction) {
   const context = await resolveTenantContext({ userId: actor.user_id, organizationId, transaction });
-  if (!await runWithTenant(context, () => require('../utils/permissions').hasPermission(getHRIdentity(actor, context), 'manage_staff'))) throw fail('HR staff management permission is required');
+  if (!await runWithTenant(context, () => require('../utils/permissions').hasPermission(getHRIdentity(actor, context), 'manage_staff', { transaction }))) throw fail('HR staff management permission is required');
 }
 async function sessionView(user, organizationId) {
   return runWithoutTenant(async () => {
     const organizations = await listOrganizations(user.user_id);
     // Preserve pre-cutover fixtures only. The server composition always enables
     // enforcement; any recorded membership also disables this legacy path.
-    if (process.env.TENANCY_ENFORCED !== 'true' && organizationId === undefined && !await OrganizationMembership.count({ where: { user_id: user.user_id } })) {
+    if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true' && process.env.TENANCY_ENFORCED !== 'true' && organizationId === undefined && !await OrganizationMembership.count({ where: { user_id: user.user_id } })) {
       const legacy = await require('../models').User.findByPk(user.user_id);
       return { user: await require('../controllers/authController').formatUserResponse(legacy), organizations: [], active_organization_id: null };
     }
@@ -59,6 +59,10 @@ async function createOrganization(actor, input) {
   return sequelize.transaction(async (transaction) => {
     const organization = await Organization.create({ name, slug }, { transaction });
     const membership = await OrganizationMembership.create({ organization_id: organization.organization_id, user_id: actor.user_id, membership_role: 'owner' }, { transaction });
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
+      await audit(actor, organization.organization_id, 'organization.created', organization.organization_id, {}, transaction);
+      return { organization, membership };
+    }
     const role = await Role.create({ organization_id: organization.organization_id, role_key: 'staff', name: 'Staff', is_system: true, permission_keys: [] }, { transaction });
     await HRProfile.create({ organization_id: organization.organization_id, membership_id: membership.membership_id, user_id: actor.user_id, role_id: role.role_id }, { transaction });
     await audit(actor, organization.organization_id, 'organization.created', organization.organization_id, { hr_role_id: role.role_id }, transaction);
@@ -87,6 +91,10 @@ async function changeMembership({ actor, organizationId, membershipId, updates, 
     if (target.membership_role === 'owner' && target.status === 'active' && ((values.status && values.status !== 'active') || (values.membership_role && values.membership_role !== 'owner'))) {
       const owners = await OrganizationMembership.count({ where: { organization_id: organizationId, status: 'active', membership_role: 'owner' }, transaction: tx });
       if (owners <= 1) throw fail('The last active owner cannot be removed or demoted', 409, 'LAST_OWNER_REQUIRED');
+    }
+    if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' && target.status === 'active' && values.status && values.status !== 'active') {
+      const assignment = await require('../models').ProductAssignment.findOne({ where: { organization_id: organizationId, membership_id: target.membership_id, product_key: 'hr', status: 'active' }, transaction: tx });
+      if (assignment) await require('./productAccess').assertAdminSurvives(organizationId, { excludingAssignmentId: assignment.assignment_id, transaction: tx });
     }
     await target.update(values, { transaction: tx });
     await audit(actor, organizationId, leave ? 'membership.left' : 'membership.updated', target.membership_id, values, tx);

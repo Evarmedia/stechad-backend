@@ -33,7 +33,7 @@ async function updatePermissions(req, res) {
   const grants = normalizeGrants(req.body.workforce_permissions);
   const user = await User.findByPk(id);
   requireDirectoryTarget(user);
-  if (require("../utils/roleUtils").getRoleKey(user) === "super_admin") throw Object.assign(new Error("Super Admin permissions are always enabled"), { status: 409 });
+  if (process.env.PRODUCT_ACCESS_ENFORCED !== "true" && require("../utils/roleUtils").getRoleKey(user) === "super_admin") throw Object.assign(new Error("Super Admin permissions are always enabled"), { status: 409 });
   await user.update({ workforce_permissions: grants });
   res.json({ success: true, data: { user } });
 }

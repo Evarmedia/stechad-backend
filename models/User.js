@@ -24,7 +24,7 @@ User.init(
     },
     role_id: {
       type: DataTypes.UUID,
-      allowNull: false,
+      allowNull: true,
       references: { model: Role, key: "role_id" },
     },
     first_name: {
@@ -206,11 +206,17 @@ User.init(
       attributes: {
         exclude: ["password", "reset_password_token", "reset_password_expires"],
       },
-      include: [{ model: Role, as: "role", attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys"], required: true }],
+      include: [{ model: Role, as: "role", attributes: ["role_id", "role_key", "name", "description", "is_system", "permission_keys", "permissions_managed", "product_key", "template_key", "template_version"], required: false }],
     },
     indexes: [{ name: "users_role_id", fields: ["role_id"] }],
   }
 );
+
+// The optional legacy Role join must not participate in row locks: PostgreSQL
+// cannot lock the nullable side of an outer join. Identity writers lock User.
+User.beforeFind((options) => {
+  if (options.lock && (options.lock === true || typeof options.lock === 'string')) options.lock = { level: options.lock === true ? 'UPDATE' : options.lock, of: User };
+});
 
 // Hash password before saving
 User.beforeCreate(async (user) => {

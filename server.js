@@ -1,6 +1,7 @@
 require('dotenv').config();
 // Runtime HR access is always tenant-bound; legacy compatibility is test-only.
 process.env.TENANCY_ENFORCED = 'true';
+process.env.PRODUCT_ACCESS_ENFORCED = 'true';
 process.env.AUTH_SESSIONS_ENFORCED = 'true';
 const path = require('path');
 const express = require('express');
@@ -161,6 +162,7 @@ app.use("/api", auditContext);
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/platform', require('./routes/platformRoutes'));
+app.use('/api', require('./routes/productRoutes'));
 app.use('/api/organizations', require('./routes/organizationRoutes'));
 app.use('/api/talents', talentRoutes);
 app.use('/api/pm', pmRoutes);

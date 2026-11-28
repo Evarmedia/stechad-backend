@@ -24,15 +24,22 @@ const seedSystemRoles = async ({ transaction, organizationId } = {}) => {
   }
   const ownership = organizationId ? { organization_id: organizationId } : {};
   const roles = [];
+  const schema = sequelize.schema || sequelize.options.schema || 'public';
+  const qi = sequelize.getQueryInterface();
+  let cutoverCompleted = false;
+  if (await qi.tableExists({ schema, tableName: 'product_access_migration_state' }, { transaction })) {
+    const [rows] = await sequelize.query(`SELECT completed_at FROM ${qi.queryGenerator.quoteTable({ schema, tableName: 'product_access_migration_state' })} WHERE migration_key='phase3-hr-access'`, { transaction });
+    cutoverCompleted = Boolean(rows[0]?.completed_at);
+  }
   for (const definition of SYSTEM_ROLES) {
     const [role] = await Role.findOrCreate({
       where: { role_key: definition.role_key, ...ownership },
-      defaults: { ...definition, ...ownership, is_system: true },
+      defaults: { ...definition, ...ownership, is_system: true, ...(cutoverCompleted ? { permissions_managed: true, permission_keys: require('../services/hrProductPermissions').legacyRolePermissions(definition.role_key) } : {}) },
       transaction,
     });
     const canonical = { ...definition, is_system: true };
     const needsUpdate = Object.entries(canonical).some(([field, value]) => role[field] !== value);
-    if (needsUpdate) await role.update(canonical, { transaction });
+    if (needsUpdate && !role.permissions_managed) await role.update(canonical, { transaction });
     roles.push(role);
   }
   return roles;

@@ -6,6 +6,7 @@ const TENANT_TABLES = Object.freeze([
   'holidays', 'interviews', 'invites', 'invoices', 'jobs', 'kpis', 'kpi_appraisals',
   'messages', 'notifications', 'notification_broadcasts', 'projects',
   'project_managers', 'referrals', 'rewards', 'role_permissions', 'roles',
+  'organization_products', 'product_assignments',
   'settings', 'talents', 'talent_project', 'user_rewards', 'leave_requests', 'stored_files',
 ]);
 // These security records belong to global identity/platform authority, never HR.
@@ -14,6 +15,7 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'auth_security_state', 'auth_oauth_attempts', 'platform_roles',
   'platform_role_grants', 'platform_mfa_credentials',
   'platform_recovery_codes', 'platform_session_assurances',
+  'products', 'product_role_templates', 'product_access_migration_state',
 ]);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',

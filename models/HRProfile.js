@@ -15,6 +15,7 @@ const HRProfile = sequelize.define('HRProfile', {
   membership_id: { type: DataTypes.UUID, allowNull: false, unique: true },
   user_id: { type: DataTypes.UUID, allowNull: false },
   ...employment,
+  role_id: { type: DataTypes.UUID, allowNull: false },
   date_of_birth: birthdayAttribute(DataTypes),
   archived_at: { type: DataTypes.DATE, allowNull: true },
 }, { tableName: 'hr_profiles', createdAt: 'created_at', updatedAt: 'updated_at', indexes: [
@@ -28,6 +29,7 @@ const HRProfile = sequelize.define('HRProfile', {
 // Role transitions belong to employment, including invitation restores and
 // organization-management writes that intentionally bypass the HR facade.
 HRProfile.beforeSave(async (profile, options) => {
+  if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' && !profile.isNewRecord && profile.changed('role_id') && !options.productAssignmentWrite) throw Object.assign(new Error('HR role changes require the product assignment writer'), { status: 409, code: 'PRODUCT_ASSIGNMENT_WRITER_REQUIRED' });
   if (!profile.isNewRecord && !['role_id', 'auto_clock_out_enabled', 'auto_clock_out_time'].some((field) => profile.changed(field))) return;
   const role = await require('./Role').findOne({ where: { role_id: profile.role_id, organization_id: profile.organization_id }, transaction: options.transaction });
   if (['admin', 'super_admin'].includes(role?.role_key)) { profile.auto_clock_out_enabled = false; profile.auto_clock_out_time = null; }

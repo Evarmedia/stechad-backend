@@ -118,7 +118,7 @@ passport.use(
           user = await sequelize.transaction(async (transaction) => {
             const created = await User.unscoped().create({ email, first_name, last_name, role_id: talentRole.role_id, is_verified: true }, { transaction });
             await require('../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction });
-            await Talent.create({ user_id: created.user_id, organization_id: talentRole.organization_id }, { transaction });
+            await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: talentRole.organization_id }, transaction });
             return created;
           });
         }
@@ -209,7 +209,7 @@ const signup = async (req, res) => {
     const user = await sequelize.transaction(async (transaction) => {
       const created = await User.unscoped().create({ email, password, first_name, last_name, role_id: assignedRole.role_id }, { transaction });
       await require('../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction });
-      await Talent.create({ user_id: created.user_id, organization_id: assignedRole.organization_id }, { transaction });
+      await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: assignedRole.organization_id }, transaction });
       return created;
     });
 

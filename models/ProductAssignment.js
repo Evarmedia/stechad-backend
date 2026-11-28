@@ -1,0 +1,4 @@
+const { DataTypes: T } = require('sequelize');
+module.exports = require('../config/database').define('ProductAssignment', {
+  assignment_id: { type: T.UUID, primaryKey: true, defaultValue: T.UUIDV4 }, organization_id: { type: T.UUID, allowNull: false }, product_key: { type: T.STRING(40), allowNull: false, defaultValue: 'hr' }, activation_id: { type: T.UUID, allowNull: false }, membership_id: { type: T.UUID, allowNull: false }, user_id: { type: T.UUID, allowNull: false }, role_id: { type: T.UUID, allowNull: false }, status: { type: T.STRING(20), allowNull: false, defaultValue: 'active' },
+}, { tableName: 'product_assignments', createdAt: 'created_at', updatedAt: 'updated_at', indexes: [{ unique: true, fields: ['organization_id', 'product_key', 'membership_id'] }, { fields: ['organization_id', 'product_key', 'role_id'] }, { fields: ['user_id', 'status'] }] });
