@@ -101,4 +101,10 @@ For another isolated verification process, `--serve --port 0 --frontend-port POR
 
 ## Verification status
 
-The launcher safety and CLI/HTTP integration tests passed 5/5 against disposable PostgreSQL, including cutover dry-run/apply twice/verify, no implicit HR access, explicit assignment/revocation, preserved legacy credentials and actual standalone server startup with migrations/readiness/schedulers. Combined real-browser verification must still pass before the local-testing-ready checkpoint is reported. No production migration, deployment or real-account grant is part of this phase.
+Phase 3 verification is complete against isolated PostgreSQL and local browser fixtures:
+
+- Backend: 166/166 tests passed with all disposable PostgreSQL test families enabled and zero skips. The isolated local-demo preparation exercised tenancy/product cutover dry-run, apply twice and verify; the integration test exercised actual HTTP flows, explicit activation/assignment/revocation, preserved legacy credentials/roles and standalone server startup/readiness.
+- Frontend: 128/128 tests passed; the production build passed. The existing diagnostics remain at the documented baseline of 20 TypeScript errors and 41 ESLint errors (14 warnings).
+- Browser: the Phase 2 and Phase 3 Chrome checks passed after building with `VITE_BACKEND_URL=/api`. A real local-app/API smoke test verified owner activation without implicit access, denied HR navigation before assignment, successful member access after explicit Staff assignment, and MFA-protected platform provisioning/suspension/reactivation on the disposable demo schema.
+
+The browser-fixture build command is documented in the frontend README and `premium-ui.json`; using `/api` prevents a machine-local `.env` backend URL from bypassing the fixtures. No production migration, deployment or real-account grant was performed or authorized.
