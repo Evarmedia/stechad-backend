@@ -103,7 +103,7 @@ For another isolated verification process, `--serve --port 0 --frontend-port POR
 
 Phase 3 verification is complete against isolated PostgreSQL and local browser fixtures:
 
-- Backend: 166/166 tests passed with all disposable PostgreSQL test families enabled and zero skips. The isolated local-demo preparation exercised tenancy/product cutover dry-run, apply twice and verify; the integration test exercised actual HTTP flows, explicit activation/assignment/revocation, preserved legacy credentials/roles and standalone server startup/readiness.
+- Backend: 166/166 tests passed with all disposable PostgreSQL test families enabled and zero skips. The isolated local-demo preparation exercised tenancy/product cutover dry-run, apply twice and verify; integration tests exercised actual HTTP flows, explicit activation/assignment/revocation, preserved legacy credentials/roles, standalone server startup/readiness, and migration verification of profile/assignment role alignment without repairing later valid revocations or role customizations.
 - Frontend: 128/128 tests passed; the production build passed. The existing diagnostics remain at the documented baseline of 20 TypeScript errors and 41 ESLint errors (14 warnings).
 - Browser: the Phase 2 and Phase 3 Chrome checks passed after building with `VITE_BACKEND_URL=/api`. A real local-app/API smoke test verified owner activation without implicit access, denied HR navigation before assignment, successful member access after explicit Staff assignment, and MFA-protected platform provisioning/suspension/reactivation on the disposable demo schema.
 
