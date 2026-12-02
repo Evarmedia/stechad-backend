@@ -35,6 +35,12 @@ protectedRoute('get', '/products/:productKey/templates', 'platform.products.read
 protectedRoute('post', '/products/:productKey/templates', 'platform.products.manage', productPlatform.publish);
 protectedRoute('get', '/organizations/:organizationId/products', 'platform.products.read', (req) => products.listOrganization(req.identity.user_id, req.params.organizationId, { platformRead: true }));
 protectedRoute('put', '/organizations/:organizationId/products/:productKey', 'platform.products.provision', productPlatform.provision);
+const billingPlatform = require('../services/billing/platform');
+protectedRoute('get', '/billing/plans', 'platform.billing.read', async () => ({ plans: await require('../services/billing/subscriptions').plans(undefined, true), features: require('../services/billing/domain').FEATURES }));
+protectedRoute('post', '/billing/products/:productKey/plans', 'platform.billing.manage', billingPlatform.publish);
+protectedRoute('patch', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.availability);
+protectedRoute('get', '/organizations/:organizationId/billing', 'platform.billing.read', req => require('../services/billing/subscriptions').summary(req.identity, req.params.organizationId, { platformRead: true }));
+protectedRoute('put', '/organizations/:organizationId/billing/products/:productKey', 'platform.billing.provision', billingPlatform.status);
 router.use(async (error, req, res, next) => {
   if (error.status && req.identity && !req.platformDenialAudited) {
     try { await audit(req.identity, 'platform.access.denied', 'Platform', null, { code: error.code || 'PLATFORM_REQUEST_FAILED' }, undefined, 'denied'); } catch { /* Preserve the denial even if the audit store is unavailable. */ }

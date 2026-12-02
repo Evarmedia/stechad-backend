@@ -1,0 +1,239 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID, createHmac } = require('node:crypto');
+const { execFile } = require('node:child_process');
+const execute = require('node:util').promisify(execFile);
+const url = process.env.BILLING_TEST_DATABASE_URL || process.env.PRODUCT_TEST_DATABASE_URL;
+if (!url) test('billing HTTP/PostgreSQL/provider integration (set BILLING_TEST_DATABASE_URL)', { skip: true }, () => {});
+else {
+  const { Sequelize } = require('sequelize');
+  const schema = `billing_${randomUUID().replaceAll('-', '')}`;
+  const db = new Sequelize(url, { schema, logging: false, pool: { max: 6, min: 0 } }); db.schema = schema;
+  db.afterDefine(model => { model.options.schema = schema; });
+  const database = require.resolve('../config/database'); require.cache[database] = { id: database, filename: database, loaded: true, exports: db };
+  process.env.NODE_ENV = 'test'; process.env.BILLING_ENFORCED = 'true'; process.env.PRODUCT_ACCESS_ENFORCED = 'true'; process.env.TENANCY_ENFORCED = 'true';
+  process.env.JWT_SECRET = randomUUID(); process.env.JWT_REFRESH_SECRET = randomUUID();
+  process.env.PLATFORM_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString('base64'); process.env.BILLING_PAYMENT_ENCRYPTION_KEY = Buffer.alloc(32, 27).toString('base64');
+  process.env.PAYSTACK_SECRET_KEY = 'sk_test_disposablefake'; process.env.PAYSTACK_PUBLIC_KEY = 'pk_test_disposablefake'; process.env.PAYSTACK_TEST_TIMEOUT_MS = '100'; process.env.FRONTEND_URL = 'http://127.0.0.1:8080';
+  const gcp = require.resolve('../config/gcpStorage'); require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: () => ({ getSignedUrl: async () => ['https://storage.example.test/file'] }) }, getV4ReadSignedUrl: async () => 'https://storage.example.test/file' } };
+  const m = require('../models');
+  const transactions = new Map(), providerCalls = [];
+  let providerServer, server, io, origin, owner, operator, member, org, other, plan, template, serial = 1000, hang = false;
+  const sockets = [];
+  const root = require('node:path').resolve(__dirname, '..');
+  const migration = async mode => JSON.parse((await execute(process.execPath, ['scripts/migrate-billing.js', `--${mode}`, '--database-url', url, '--schema', schema], { cwd: root })).stdout);
+  async function request(path, body, method = body ? 'POST' : 'GET', actor = owner, organization = org?.organization_id) {
+    const response = await fetch(origin + '/api' + path, { method, headers: { 'content-type': 'application/json', ...(actor ? { Authorization: `Bearer ${actor.token}` } : {}), ...(organization ? { 'X-Organization-Id': organization } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, ...await response.json() };
+  }
+  const base = organization => `/organizations/${organization || org.organization_id}/billing`;
+  async function identity(email) { const row = await m.User.create({ email, is_verified: true, role_id: null }); row.token = (await require('../services/authSessions').createSession(row)).token; return row; }
+  async function organization(slug) { const row = await m.Organization.create({ name: slug, slug }); await m.OrganizationMembership.create({ organization_id: row.organization_id, user_id: owner.user_id, membership_role: 'owner' }); return row; }
+  async function activate(organizationId) { const response = await request(`/organizations/${organizationId}/products/hr/activate`, {}, 'POST', owner, organizationId); assert.equal(response.status, 200, JSON.stringify(response)); return response.data; }
+  async function subscribed(organizationId) { return (await request(base(organizationId), undefined, 'GET', owner, organizationId)).data.subscriptions[0]; }
+  async function checkout(organizationId, autoRenew = false) {
+    const response = await request(base(organizationId) + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'paystack', auto_renew: autoRenew }, 'POST', owner, organizationId);
+    assert.equal(response.status, 200, JSON.stringify(response)); return response.data;
+  }
+  async function webhook(reference, mutate) {
+    if (mutate) mutate(transactions.get(reference));
+    const raw = JSON.stringify({ event: 'charge.success', data: { reference } });
+    const response = await fetch(origin + '/api/billing/webhooks/paystack', { method: 'POST', headers: { 'content-type': 'application/json', 'x-paystack-signature': createHmac('sha512', process.env.PAYSTACK_SECRET_KEY).update(raw).digest('hex') }, body: raw });
+    return { status: response.status, ...await response.json() };
+  }
+  before(async () => {
+    await db.createSchema(schema); await db.sync();
+    await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122110000-explicit-platform-authority').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122120000-product-access').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122130000-hr-product-access-cutover').up(db.getQueryInterface(), Sequelize);
+    await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
+    await execute(process.execPath, ['scripts/migrate-product-access.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
+    await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
+    const express = require('express'); const dependency = express(); dependency.use(express.json());
+    dependency.use(async (req, res) => {
+      assert.equal(req.get('authorization'), 'Bearer sk_test_disposablefake');
+      providerCalls.push({ path: req.path, method: req.method, body: req.body });
+      if (hang && req.method === 'POST') { req.on('close', () => {}); return; }
+      if (req.path === '/transaction/initialize' || req.path === '/transaction/charge_authorization') {
+        const value = { id: String(++serial), domain: 'test', status: req.path.includes('charge_authorization') ? 'success' : 'pending', reference: req.body.reference, amount: Number(req.body.amount), currency: req.body.currency, customer: { email: req.body.email }, metadata: req.body.metadata, authorization: { reusable: true, authorization_code: 'AUTH_disposable' } };
+        transactions.set(value.reference, value);
+        res.json({ status: true, data: req.path.includes('initialize') ? { reference: value.reference, authorization_url: `https://checkout.paystack.com/${value.reference}` } : value }); return;
+      }
+      if (req.path.startsWith('/transaction/verify/')) { const value = transactions.get(req.path.split('/').at(-1)); res.status(value ? 200 : 404).json({ status: Boolean(value), data: value }); return; }
+      res.status(501).json({ status: false });
+    });
+    providerServer = dependency.listen(0, '127.0.0.1'); await new Promise(resolve => providerServer.once('listening', resolve));
+    process.env.PAYSTACK_API_BASE_URL = `http://127.0.0.1:${providerServer.address().port}`;
+    owner = await identity('owner@billing.example.test'); member = await identity('member@billing.example.test'); operator = await identity('operator@billing.example.test');
+    org = await organization('billing-alpha'); other = await organization('billing-beta');
+    await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: member.user_id });
+    const app = express(); app.use('/api/billing/webhooks', require('../routes/billingWebhook')); app.use(express.json());
+    app.use('/api', require('../routes/billingRoutes')); app.use('/api', require('../routes/productRoutes')); app.use('/api/platform', require('../routes/platformRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes'));
+    app.use('/api/staff', require('../routes/staffRoutes')); app.use('/api/projects', require('../routes/projectRoutes')); app.use('/api/jobs', require('../routes/jobsRoutes')); app.use('/api/pm', require('../routes/pmRoutes'));
+    app.get('/api/sign', require('../middleware/auth').authenticate, async (req, res) => { try { await require('../services/fileAccess').assertFileOwnership(req.query.name); res.json({ success: true }); } catch (error) { res.status(error.status || 500).json({ code: error.code }); } });
+    server = require('node:http').createServer(app); io = new (require('socket.io').Server)(server); require('../utils/events').setRealtime(io); require('../utils/chatSocket').initializeChatSocket(io);
+    server.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
+    await execute(process.execPath, ['scripts/bootstrap-platform-super-admin.js', '--database-url', url, '--schema', schema, '--email', operator.email, '--reason', 'Disposable billing tests', '--apply'], { cwd: root });
+    const enrollment = await request('/platform/mfa/enroll', {}, 'POST', operator, null);
+    assert.equal((await request('/platform/mfa/confirm', { code: require('./support/platformAuthenticator')(enrollment.data.secret) }, 'POST', operator, null)).status, 200);
+    const features = require('../services/billing/domain').defaultFeatures(); features['hr.projects'] = { enabled: true, included_units: 1, hard_limit: 3, unit_amount_minor: 100 }; features['hr.recruitment'] = { enabled: true, included_units: 1, hard_limit: 3, unit_amount_minor: 100 };
+    template = { plan_key: 'professional', version: 1, name: 'Fixture Professional', currency: 'NGN', base_amount_minor: 100000, included_seats: 3, max_seats: 20, seat_amount_minor: 10000, trial_days: 14, grace_days: 7, features };
+    const published = await request('/platform/billing/products/hr/plans', { ...template, reason: 'Disposable prices, never production defaults' }, 'POST', operator, null);
+    assert.equal(published.status, 200, JSON.stringify(published)); plan = published.data.plan;
+  });
+  after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    if (io) { await new Promise(resolve => io.close(resolve)); require('../utils/events').setRealtime(null); }
+    else if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    if (providerServer) { providerServer.closeAllConnections(); await new Promise(resolve => providerServer.close(resolve)); }
+    try { await db.dropSchema(schema, { cascade: true }); } finally { await db.close(); }
+  });
+  test('billing administration is membership-scoped, works without HR, and activation grants five seats without assignments', async () => {
+    assert.equal((await request(base(), undefined, 'GET', member)).status, 403);
+    assert.equal((await request(base(), undefined, 'GET', operator)).status, 403);
+    assert.equal((await request(base(), undefined, 'GET', owner, other.organization_id)).status, 400);
+    const activated = await activate(org.organization_id); assert.equal(await m.ProductAssignment.count({ where: { organization_id: org.organization_id } }), 0);
+    const current = await subscribed(); assert.equal(current.plan.plan_key, 'free'); assert.equal(current.seat_quantity, 5); assert.equal(current.seats_used, 0);
+    assert.equal((await request('/staff/profile')).code, 'PRODUCT_ASSIGNMENT_REQUIRED');
+    const role = activated.roles.find(row => row.role_key === 'super_admin'); const own = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: owner.user_id } });
+    assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${own.membership_id}`, { role_id: role.role_id }, 'PUT')).status, 200);
+    assert.equal((await request('/staff/profile')).status, 200);
+    assert.equal((await migration('apply')).ok, true); assert.equal((await subscribed()).plan.plan_key, 'free', 'later activations never become legacy on cutover rerun');
+  });
+  test('plan versions are immutable and catalog management requires live platform authority and MFA', async () => {
+    assert.equal((await request('/platform/billing/products/hr/plans', { ...template, reason: 'forgery' })).status, 403);
+    assert.equal((await request('/platform/billing/products/hr/plans', { ...template, reason: 'duplicate' }, 'POST', operator, null)).status, 409);
+    await assert.rejects(planChange(), /immutable|version/i);
+    function planChange() { return m.BillingPlan.update({ base_amount_minor: 7 }, { where: { plan_id: plan.plan_id } }); }
+    const invalid = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'invalid', version: 1, features: { ...template.features, fake: { enabled: true } }, reason: 'Unsupported feature' }, 'POST', operator, null);
+    assert.equal(invalid.status, 400);
+    assert.equal((await request(`/platform/organizations/${org.organization_id}/billing`, undefined, 'GET', operator, null)).status, 200);
+  });
+  test('concurrent assignments and membership restoration obey purchased and pending seat capacity', async () => {
+    const access = (await request(`/organizations/${org.organization_id}/products/hr/access`)).data;
+    const staff = access.roles.find(row => row.role_key === 'staff'); const members = [];
+    for (let i = 0; i < 6; i++) { const user = await identity(`seat-${i}@billing.example.test`); members.push(await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id })); }
+    const responses = await Promise.all(members.map(row => request(`/organizations/${org.organization_id}/products/hr/assignments/${row.membership_id}`, { role_id: staff.role_id }, 'PUT')));
+    assert.equal(responses.filter(row => row.status === 200).length, 4); assert.equal(responses.filter(row => row.code === 'SUBSCRIPTION_SEAT_LIMIT').length, 2);
+    const first = members[responses.findIndex(row => row.status === 200)], unused = members[responses.findIndex(row => row.status !== 200)];
+    assert.equal((await request(`/organizations/${org.organization_id}/members/${first.membership_id}`, { status: 'suspended' }, 'PATCH')).status, 200);
+    assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${unused.membership_id}`, { role_id: staff.role_id }, 'PUT')).status, 200);
+    assert.equal((await request(`/organizations/${org.organization_id}/members/${first.membership_id}`, { status: 'active' }, 'PATCH')).code, 'SUBSCRIPTION_SEAT_LIMIT');
+  });
+  test('explicit one-time trials expire without a scheduler or payment and preserve billing access', async () => {
+    await activate(other.organization_id);
+    assert.equal((await request(base(other.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, other.organization_id)).status, 200);
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: other.organization_id } });
+    await row.update({ trial_end: new Date(Date.now() - 1000) });
+    const expired = await subscribed(other.organization_id); assert.equal(expired.status, 'trial_expired'); assert.equal(expired.can_access, false); assert.equal(expired.auto_renew, false);
+    assert.equal((await request(base(other.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, other.organization_id)).status, 409);
+  });
+  test('checkout and callbacks grant no access until server verification; duplicate signed webhooks settle exactly once', async () => {
+    const payment = await checkout(other.organization_id, true);
+    const before = await subscribed(other.organization_id); assert.equal(before.status, 'trial_expired');
+    const invoice = await m.BillingInvoice.findByPk(payment.invoice_id); assert.equal(Number(invoice.amount_minor), 120000); assert.equal(invoice.lines[1].quantity, 2);
+    assert.equal((await request(base() + '/payments/' + payment.reference + '/verify', {})).status, 404, 'another organization cannot verify this reference');
+    assert.equal((await webhook(payment.reference, value => { value.status = 'success'; value.amount = 1; })).status, 503);
+    assert.equal((await subscribed(other.organization_id)).can_access, false);
+    const settled = await webhook(payment.reference, value => { value.amount = 120000; }); assert.equal(settled.status, 200, JSON.stringify(settled));
+    assert.equal((await webhook(payment.reference)).status, 200);
+    const active = await subscribed(other.organization_id); assert.equal(active.plan.plan_id, plan.plan_id); assert.equal(active.auto_renew, true); assert.equal(active.seats_used, 0);
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: other.organization_id, action: 'payment.settled' } }), 1);
+    const method = await m.BillingPaymentMethod.findOne({ where: { organization_id: other.organization_id } }); assert.ok(method); assert.equal(method.encrypted_authorization.includes('AUTH_disposable'), false);
+    assert.equal(JSON.stringify((await request(base(other.organization_id), undefined, 'GET', owner, other.organization_id)).data).includes('AUTH_disposable'), false);
+    assert.equal((await fetch(origin + '/api/billing/webhooks/paystack', { method: 'POST', headers: { 'content-type': 'application/json', 'x-paystack-signature': '0'.repeat(128) }, body: '{}' })).status, 401);
+  });
+  test('actual HR creation transactions enforce concurrent quotas and retain historical overage prices', async () => {
+    const payment = await checkout(org.organization_id); assert.equal((await webhook(payment.reference, value => { value.status = 'success'; })).status, 200);
+    const subscription = await m.BillingSubscription.findOne({ where: { organization_id: org.organization_id } });
+    await subscription.update({ period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() + 86400000) });
+    const created = await Promise.all(Array.from({ length: 4 }, (_, index) => request('/projects', { title: `Metered ${index}` })));
+    assert.equal(created.filter(row => row.status === 201).length, 3, JSON.stringify(created));
+    assert.equal(created.filter(row => row.code === 'SUBSCRIPTION_USAGE_LIMIT').length, 1);
+    assert.equal(await m.Project.count({ where: { organization_id: org.organization_id } }), 3, 'quota failure rolls back the resource');
+    assert.equal(await m.BillingUsageEvent.count({ where: { organization_id: org.organization_id, feature_key: 'hr.projects' } }), 3);
+    const access = (await request(`/organizations/${org.organization_id}/products/hr/access`)).data;
+    const admin = access.roles.find(row => row.role_key === 'super_admin');
+    assert.equal((await request(`/organizations/${org.organization_id}/products/hr/roles/${admin.role_id}`, { permission_keys: [...admin.permission_keys, 'hr.project_manager'] }, 'PATCH')).status, 200);
+    const job = { title: 'Metered job', company: 'Fixture', location: 'Remote', description: 'Fixture role', employment_type: 'full-time', openings: 1, experience_level: 'entry', skills_required: ['Testing'], requirements: ['Experience'], responsibilities: ['Testing'] };
+    const jobs = await Promise.all(Array.from({ length: 4 }, () => request('/pm/jobs', job)));
+    assert.equal(jobs.filter(row => row.status === 201).length, 3, JSON.stringify(jobs)); assert.equal(jobs.filter(row => row.code === 'SUBSCRIPTION_USAGE_LIMIT').length, 1);
+    assert.equal(await m.Job.count({ where: { organization_id: org.organization_id } }), 3);
+    await subscription.update({ period_end: new Date(Date.now() - 1000) });
+    const due = await subscribed(); assert.equal(due.status, 'past_due'); assert.equal(due.can_access, true);
+    const invoice = await m.BillingInvoice.findOne({ where: { organization_id: org.organization_id, purpose: 'renewal' } });
+    assert.equal(Number(invoice.amount_minor), 120400); assert.equal(invoice.lines.filter(line => line.kind === 'usage').length, 2);
+    assert.equal(invoice.lines.find(line => line.kind === 'usage').unit_amount_minor, 100);
+    const second = await request(`/platform/billing/products/hr/plans`, { ...template, version: 2, base_amount_minor: 990000, reason: 'Changed prices apply only to selected versions' }, 'POST', operator, null); assert.equal(second.status, 200);
+    assert.equal(Number((await invoice.reload()).amount_minor), 120400); assert.equal((await subscribed()).plan.plan_id, plan.plan_id);
+    await assert.rejects(invoice.update({ amount_minor: 1 }), /immutable/i);
+    const restored = await request(base() + '/invoices/' + invoice.invoice_id + '/payments', { provider_key: 'paystack', auto_renew: false }); assert.equal(restored.status, 200);
+    assert.equal((await webhook(restored.data.reference, value => { value.status = 'success'; })).status, 200);
+    assert.equal((await subscribed()).status, 'active');
+  });
+  test('scheduled lower seat capacity constrains assignment restoration until explicitly cleared', async () => {
+    assert.equal((await request(base() + '/products/hr/changes', { plan_id: plan.plan_id, seats: 4 })).code, 'SUBSCRIPTION_SEAT_LIMIT');
+    const assignments = await m.ProductAssignment.findAll({ where: { organization_id: org.organization_id, status: 'active' } });
+    const activeMembers = new Set((await m.OrganizationMembership.findAll({ where: { organization_id: org.organization_id, status: 'active' } })).map(row => row.membership_id));
+    const ordinary = assignments.filter(row => row.user_id !== owner.user_id && activeMembers.has(row.membership_id));
+    for (const row of ordinary.slice(0, 2)) assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${row.membership_id}`, { role_id: row.role_id, status: 'revoked' }, 'PUT')).status, 200);
+    assert.equal((await request(base() + '/products/hr/changes', { plan_id: plan.plan_id, seats: 3 })).status, 200);
+    const row = ordinary[0];
+    assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${row.membership_id}`, { role_id: row.role_id, status: 'active' }, 'PUT')).code, 'SUBSCRIPTION_SEAT_LIMIT');
+    assert.equal((await request(base() + '/products/hr/changes', { clear: true })).status, 200);
+    assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${row.membership_id}`, { role_id: row.role_id, status: 'active' }, 'PUT')).status, 200);
+  });
+  test('concurrent renewal runners charge a consented reusable method once at the retained plan price', async () => {
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: other.organization_id } });
+    await row.update({ period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() - 1000), last_billing_check_at: null });
+    const run = () => execute(process.execPath, ['scripts/run-billing.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
+    const charges = providerCalls.filter(call => call.path.includes('charge_authorization')).length;
+    await Promise.all([run(), run()]);
+    const calls = providerCalls.filter(call => call.path.includes('charge_authorization')); assert.equal(calls.length, charges + 1); assert.equal(calls.at(-1).body.amount, '120000');
+    const active = await subscribed(other.organization_id); assert.equal(active.status, 'active'); assert.equal(active.plan.version, 1); assert.ok(+new Date(active.period_end) > Date.now());
+    assert.equal(await m.BillingInvoice.count({ where: { organization_id: other.organization_id, purpose: 'renewal' } }), 1);
+    assert.equal(JSON.stringify(await m.IdentityAuditLog.findAll()).includes('AUTH_disposable'), false);
+  });
+  test('expiry and feature entitlements stop HTTP, file, socket and public recruitment access while retaining billing', async () => {
+    const { once } = require('node:events');
+    const socket = require('socket.io-client').io(origin, { auth: { token: owner.token, organization_id: org.organization_id }, transports: ['websocket'], reconnection: false, forceNew: true }); sockets.push(socket); await once(socket, 'connect');
+    await m.StoredFile.create({ organization_id: org.organization_id, owner_user_id: owner.user_id, object_name: 'owned-resume.pdf', purpose: 'resumes' });
+    assert.equal((await request('/sign?name=owned-resume.pdf')).status, 200);
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: org.organization_id } });
+    await row.update({ period_start: new Date(Date.now() - 20 * 86400000), period_end: new Date(Date.now() - 8 * 86400000), auto_renew: false });
+    assert.equal((await request('/staff/profile')).code, 'SUBSCRIPTION_UNAVAILABLE'); assert.equal((await request('/sign?name=owned-resume.pdf')).status, 403);
+    const acknowledgement = await new Promise(resolve => socket.emit('get_online_users', {}, resolve)); assert.equal(acknowledgement.code, 'SUBSCRIPTION_UNAVAILABLE');
+    assert.equal((await request('/jobs?organization_slug=billing-alpha', undefined, 'GET', null, null)).status, 404);
+    assert.equal((await request(base())).status, 200);
+    const restricted = await organization('restricted-features'), features = structuredClone(template.features); features['hr.recruitment'].enabled = false;
+    const published = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'restricted', version: 1, features, reason: 'Restricted disposable feature fixture' }, 'POST', operator, null); assert.equal(published.status, 200);
+    assert.equal((await request(base(restricted.organization_id) + '/products/hr/trial', { plan_id: published.data.plan.plan_id, seats: 5 }, 'POST', owner, restricted.organization_id)).status, 200);
+    const access = (await request(`/organizations/${restricted.organization_id}/products/hr/access`, undefined, 'GET', owner, restricted.organization_id)).data;
+    const own = access.members.find(member => member.user_id === owner.user_id), admin = access.roles.find(role => role.role_key === 'super_admin');
+    assert.equal((await request(`/organizations/${restricted.organization_id}/products/hr/assignments/${own.membership_id}`, { role_id: admin.role_id }, 'PUT', owner, restricted.organization_id)).status, 200);
+    assert.equal((await request('/jobs/00000000-0000-4000-8000-000000000001/applicants', undefined, 'GET', owner, restricted.organization_id)).code, 'FEATURE_NOT_ENTITLED');
+    assert.equal((await request('/jobs?organization_slug=restricted-features', undefined, 'GET', null, null)).status, 404);
+    await m.StoredFile.create({ organization_id: restricted.organization_id, owner_user_id: owner.user_id, object_name: 'restricted-resume.pdf', purpose: 'resumes' });
+    assert.equal((await request('/sign?name=restricted-resume.pdf', undefined, 'GET', owner, restricted.organization_id)).code, 'FEATURE_NOT_ENTITLED');
+  });
+  test('modern webhook signatures require raw-body integrity and a fresh timestamp', async () => {
+    process.env.PAYSTACK_WEBHOOK_SECRET = 'whsec_disposable';
+    const raw = '{ "event": "unknown.event", "data": {} }';
+    const send = async (stamp, value = raw) => fetch(origin + '/api/billing/webhooks/paystack', { method: 'POST', headers: { 'content-type': 'application/json', 'paystack-signature': `t=${stamp},v1=whk_fixture:${createHmac('sha512', process.env.PAYSTACK_WEBHOOK_SECRET).update(`${stamp}.`).update(raw).digest('hex')}` }, body: value });
+    const now = Math.floor(Date.now() / 1000); assert.equal((await send(now)).status, 200); assert.equal((await send(now - 301)).status, 401); assert.equal((await send(now, JSON.stringify(JSON.parse(raw)))).status, 401);
+    delete process.env.PAYSTACK_WEBHOOK_SECRET;
+  });
+  test('ambiguous initialization never sends a second initialization or charge for the same invoice', async () => {
+    const isolated = await organization('billing-timeout'); await activate(isolated.organization_id); hang = true;
+    const failed = await request(base(isolated.organization_id) + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'paystack', auto_renew: false }, 'POST', owner, isolated.organization_id); hang = false;
+    assert.equal(failed.status, 502);
+    const count = providerCalls.filter(call => call.path === '/transaction/initialize').length;
+    const resumed = await checkout(isolated.organization_id); assert.equal(resumed.status, 'unknown');
+    assert.equal(providerCalls.filter(call => call.path === '/transaction/initialize').length, count);
+    assert.equal((await subscribed(isolated.organization_id)).plan.plan_key, 'free');
+  });
+}

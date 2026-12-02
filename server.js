@@ -3,6 +3,7 @@ require('dotenv').config();
 process.env.TENANCY_ENFORCED = 'true';
 process.env.PRODUCT_ACCESS_ENFORCED = 'true';
 process.env.AUTH_SESSIONS_ENFORCED = 'true';
+process.env.BILLING_ENFORCED = 'true';
 const path = require('path');
 const express = require('express');
 const http = require('http');
@@ -116,6 +117,7 @@ const limiter = rateLimit({
 app.use('/api/', limiter);
 
 // Body parsing middleware
+app.use('/api/billing/webhooks', require('./routes/billingWebhook'));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -163,6 +165,7 @@ app.use("/api", auditContext);
 app.use('/api/auth', authRoutes);
 app.use('/api/platform', require('./routes/platformRoutes'));
 app.use('/api', require('./routes/productRoutes'));
+app.use('/api', require('./routes/billingRoutes'));
 app.use('/api/organizations', require('./routes/organizationRoutes'));
 app.use('/api/talents', talentRoutes);
 app.use('/api/pm', pmRoutes);
@@ -250,6 +253,7 @@ const startServer = async () => {
 
     startHolidayNotificationScheduler();
     startAttendanceCloseScheduler();
+    require('./services/billing/renewals').startScheduler();
 
     server.listen(PORT, () => {
       console.log(`Running in ${process.env.NODE_ENV} mode`);

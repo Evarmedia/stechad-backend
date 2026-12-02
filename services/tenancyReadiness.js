@@ -21,7 +21,8 @@ async function assertApplicationReady(sequelize) {
   const tenancy = await assertTenancyReady(sequelize);
   const sessions = await require('./authSessions').assertSessionStorageReady();
   const products = process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? await assertProductAccessReady(sequelize) : null;
-  return { tenancy, sessions, products };
+  const billing = process.env.BILLING_ENFORCED === 'true' ? await assertBillingReady(sequelize) : null;
+  return { tenancy, sessions, products, billing };
 }
 async function assertProductAccessReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;
@@ -33,4 +34,14 @@ async function assertProductAccessReady(sequelize) {
     return report;
   } finally { await sequelize.connectionManager.releaseConnection(client); }
 }
-module.exports = { assertTenancyReady, assertApplicationReady, assertProductAccessReady };
+async function assertBillingReady(sequelize) {
+  const schema = sequelize.options.schema || sequelize.schema;
+  if (!schema) throw new Error('DB_SCHEMA is required for billing readiness');
+  const client = await sequelize.connectionManager.getConnection({ type: 'WRITE' });
+  try {
+    const report = await require('./billing/cutover').migrateBilling(client, { schema, mode: 'verify' });
+    if (!report.ok) throw new Error(report.errors.join('; '));
+    return report;
+  } finally { await sequelize.connectionManager.releaseConnection(client); }
+}
+module.exports = { assertTenancyReady, assertApplicationReady, assertProductAccessReady, assertBillingReady };

@@ -1,0 +1,67 @@
+# Phase 4: subscriptions and billing
+
+Phase 4 extends the existing Express/Sequelize/PostgreSQL and React/Vite applications. Product activation, membership, product assignment, HR permissions, commercial subscription and feature entitlement remain separate. Existing HR invoices are unchanged. Specification: [backend #19](https://github.com/Evarmedia/stechad-backend/issues/19), [frontend #8](https://github.com/Evarmedia/stechad-talent-hub/issues/8).
+
+## Implemented contracts
+
+- Immutable, versioned NGN monthly plans, organization billing accounts, independent product subscriptions, invoice price/quantity snapshots, payment attempts, subscription history and transactional audit entries. Existing plan versions and invoices retain historical prices.
+- New HR activations receive the latest available free-plan version, initially five seats. An explicit one-time cutover preserves existing activations on an unlimited legacy free plan. Publishing plan versions changes no existing customer automatically. Paid sample prices exist only in the isolated local demo and tests.
+- Explicit one-time trials (default 14 days), seven-day renewal grace, period-end cancellation and plan/seat changes without proration. A first paid term after free/trial access starts only after verified payment. An overdue invoice whose quoted service window has elapsed starts a fresh service month on settlement; historical line prices remain fixed. Trials never initiate payment automatically.
+- Seats count active product assignments to active memberships, with no reservation for pending invitations. Assignment creation and membership/invitation restoration serialize on the organization. Pending lower capacity and an in-flight first-term checkout constrain further assignments; reductions below current usage are rejected.
+- Plan feature entitlements are enforced separately from finite HR RBAC. Successful project and job-post creation is recorded in the resource transaction, by organization, product, feature and billing period. Quota failure rolls back the resource. Configured free/trial allowances are hard limits; paid plans can include per-unit overage rates and hard caps. Existing records never become retroactive billable usage.
+- An extensible payment-provider boundary currently exposes configured Paystack hosted checkout. Backend verification binds success to the local reference, amount, currency, mode, customer and invoice metadata. Raw-body signature validation supports current timestamped `Paystack-Signature` and legacy `x-paystack-signature`. Repeated events and concurrent payment/renewal attempts cannot extend access or charge twice.
+- Automatic renewal requires explicit customer consent and a reusable authorization encrypted with a dedicated runtime key. Unknown payment outcomes remain reconcilable; they never trigger a second charge merely because a request timed out. Known failures can retry after a day. Neither browser redirects nor initialized checkouts grant product access.
+- Time-derived eligibility protects HTTP, repositories, files, sockets, public recruiting and background HR work, independently of scheduler execution. Product or subscription suspension preserves global identity, membership, history and access to billing management. Privileged platform controls require separate live permissions, fresh MFA and reasons.
+
+## Storage and APIs
+
+Migration `20261202120000-product-billing.js` adds plans, accounts, private payment methods, subscriptions, platform invoices, payment attempts, usage events, history, sanitized webhook inbox and billing-cutover checkpoint. Composite foreign keys bind organization/product relationships. Database triggers protect immutable plans/invoices and append-only usage/history. Billing tables have explicit platform ownership outside the HR facade.
+
+| Boundary | Operations |
+| --- | --- |
+| `/api/organizations/:organizationId/billing` | Owner/admin summary, invoices, payment/history and usage; usable without HR assignment. |
+| Billing `/plans` | Active-member public plan catalog. |
+| Billing `/products/hr/quote`, `/trial`, `/changes`, `/cancellation`, `/renewal-preference`, `/checkout` | Reviewed prices, explicit trials, subscription controls and first-term payments. |
+| Billing `/invoices/:invoiceId/payments`, `/payments/:reference/verify` | Scoped invoice checkout and server reconciliation. |
+| `/api/billing/webhooks/paystack` | Public signed raw-body payment events; no identity or tenant header. |
+| `/api/platform/billing/plans`, `/billing/products/hr/plans`, `/billing/plans/:planId` | MFA-protected catalog read, immutable publication and availability. |
+| `/api/platform/organizations/:organizationId/billing` and `/billing/products/hr` | Metadata read and reasoned subscription suspension/resumption. |
+
+Customer UI: `/organization/billing`, outside HR data/chat providers. Internal billing is a separate view of `/platform-admin.html`. Both discard stale responses. Only configured processors appear as choices. Broader dashboard/navigation restructuring remains Phase 5.
+
+## Migration and operation
+
+This delivery authorizes disposable test schemas only. A real application cutover/deployment requires separate authorization. Drain old activation/enrollment writers, complete the existing tenancy/product cutovers and apply schema migrations before the explicit billing cutover:
+
+```sh
+node scripts/migrate-billing.js --dry-run --database-url "$CUTOVER_DATABASE_URL" --schema "$CUTOVER_SCHEMA"
+node scripts/migrate-billing.js --apply --database-url "$CUTOVER_DATABASE_URL" --schema "$CUTOVER_SCHEMA"
+node scripts/migrate-billing.js --verify --database-url "$CUTOVER_DATABASE_URL" --schema "$CUTOVER_SCHEMA"
+```
+
+First apply freezes existing activation identities. Repeated apply/verify does not enroll later activations as legacy or restore subsequent cancellation/suspension/customization. Startup refuses requests until verified billing storage/cutover exists.
+
+Private runtime configuration: `PAYSTACK_SECRET_KEY`, matching `PAYSTACK_PUBLIC_KEY`, and stable `BILLING_PAYMENT_ENCRYPTION_KEY` (32 random bytes, base64). Set `PAYSTACK_WEBHOOK_SECRET` when timestamped signing is enabled in the Paystack dashboard; configuring it requires modern signatures and disables legacy fallback. Never put keys in source control or frontend environment variables. Hosted checkout does not require exposing the public key to browser code.
+
+Standalone startup runs billing work each minute. Serverless deployments need an authenticated external scheduler invoking the bounded runner; there is no unauthenticated financial cron endpoint:
+
+```sh
+node scripts/run-billing.js --dry-run --database-url "$BILLING_DATABASE_URL" --schema "$BILLING_SCHEMA"
+node scripts/run-billing.js --apply --database-url "$BILLING_DATABASE_URL" --schema "$BILLING_SCHEMA" --limit 100
+```
+
+These commands require explicit database arguments and never load application dotenv files. The apply runner can charge only subscriptions with stored consent/reusable authorization. Configure runtime credentials in its private environment. Unknown processor outcomes require reconciliation/provider investigation rather than forced retry. Already issued storage URLs retain their existing bounded expiry; issuing new URLs is denied immediately when access is unavailable.
+
+For local testing, prepare a **new** disposable demo with `scripts/local-product-demo.js` as described in the Phase 3 report. Preparation now exercises both cutovers and seeds a clearly named local test paid plan. An existing Phase 3 dataset needs separately applied additive billing migration/cutover; ordinary serve never silently upgrades it. To enable payment testing on the local helper:
+
+```sh
+node scripts/local-product-demo.js --serve --config /tmp/stechad-local-product-demo.json --payment-config /tmp/stechad-phase4-paystack.json
+```
+
+The optional payment JSON must be an owned, mode-0600 regular file under the temporary directory, containing the three runtime keys above. The helper accepts **test keys only**; it never inherits integration keys from application dotenv. An optional literal-loopback `PAYSTACK_API_BASE_URL` is supported only for controlled local HTTP fixtures. Real deployments always use Paystack's HTTPS endpoint. Register the real webhook URL in Paystack when a separately authorized deployment is ready; localhost cannot receive remote webhooks.
+
+## Verification and limits
+
+Verification and independent reviews are in progress. Initial evidence: full backend regression 172/172, zero skips; expanded billing/local-demo checks 12/12; frontend 135/135. Final results and real-provider/browser evidence will replace this checkpoint before delivery.
+
+Baseline frontend diagnostics remain an explicit gate: 20 existing TypeScript errors and 41 ESLint errors/14 warnings, never reported as passing checks. No production migration/deployment or real-account privilege grants are part of this phase. NGN monthly billing is supported; automated tax, refunds/credits, annual billing, coupons, additional implemented processors/products and the Phase 5 shell are outside this approved phase.

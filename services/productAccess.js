@@ -68,6 +68,7 @@ async function activate({ actor, organizationId, productKey: key = 'hr', source 
       activation = await OrganizationProduct.create({ organization_id: organizationId, product_key: key, status, source, eligibility, template_version: product.template_version }, { transaction: tx });
       await initializeRoles(organizationId, product.template_version, tx);
     } else if (source === 'platform') await activation.update({ status }, { transaction: tx });
+    if (process.env.BILLING_ENFORCED === 'true') await require('./billing/subscriptions').ensureSubscription(activation, tx);
     if (source === 'platform') await platform.audit(actor, 'platform.product.provisioned', 'OrganizationProduct', activation.activation_id, { organization_id: organizationId, product_key: key, source, status: activation.status, reason }, tx);
     else await audit(actor, organizationId, 'product.activation.updated', activation.activation_id, { source, status: activation.status }, tx);
     if (activation.status === 'suspended') {
@@ -83,6 +84,7 @@ async function requireHRAccess({ userId, organizationId, membershipId, transacti
   if (membershipId && membership.membership_id !== membershipId) throw fail(403, 'MEMBERSHIP_UNAVAILABLE');
   const activation = await OrganizationProduct.findOne({ where: { organization_id: organizationId, product_key: 'hr', status: 'active' }, transaction });
   if (!activation) throw fail(403, 'PRODUCT_ACTIVATION_REQUIRED');
+  await require('./billing/subscriptions').requireAccess(organizationId, 'hr', { transaction });
   const assignment = await ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membership.membership_id, user_id: userId, activation_id: activation.activation_id, status: 'active' }, transaction });
   if (!assignment) throw fail(403, 'PRODUCT_ASSIGNMENT_REQUIRED');
   const role = await Role.findOne({ where: { organization_id: organizationId, product_key: 'hr', role_id: assignment.role_id }, transaction });
@@ -127,6 +129,7 @@ async function setAssignment({ actor, organizationId, membershipId, roleId, stat
     if (status === 'active' && (!user?.is_active || user.deleted_at)) throw fail(400, 'PRODUCT_MEMBER_INVALID');
     const role = await Role.findOne({ where: { organization_id: organizationId, product_key: 'hr', role_id: roleId }, transaction: tx });
     if (!role) throw fail(400, 'PRODUCT_ROLE_INVALID');
+    if (status === 'active') await require('./billing/subscriptions').assertSeats(organizationId, { membershipId, transaction: tx });
     let row = await ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membershipId }, transaction: tx });
     if (row && (status !== 'active' || !usableAdmin(role))) await assertAdminSurvives(organizationId, { excludingAssignmentId: row.assignment_id, transaction: tx });
     if (status === 'active') {
@@ -202,4 +205,4 @@ async function adopt({ actor, organizationId, input }) {
     return { roles: (await rolesFor(organizationId, transaction)).map(roleView) };
   });
 }
-module.exports = { fail, uuid, productKey, requireMember, requireHRAccess, listCatalog, listOrganization, management, activate, setAssignment, editRole, preview, adopt, activationView, assignmentView, roleView, text, assertAdminSurvives };
+module.exports = { fail, uuid, productKey, requireMember, requireHRAccess, listCatalog, listOrganization, management, activate, setAssignment, editRole, preview, adopt, activationView, assignmentView, roleView, text, assertAdminSurvives, lockOrganization };

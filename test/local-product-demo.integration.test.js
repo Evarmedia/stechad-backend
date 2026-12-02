@@ -69,6 +69,14 @@ test('isolated demo CLI preserves legacy HR while new members explicitly activat
     const preserved = await request('/organizations/00000000-0000-4000-8000-000000000001/products', legacy, undefined, 'GET', '00000000-0000-4000-8000-000000000001');
     assert.equal(preserved.status, 200);
     assert.equal(preserved.data.products.find(product => product.product_key === 'hr').can_access, true);
+    const legacyBilling = await request('/organizations/00000000-0000-4000-8000-000000000001/billing', legacy, undefined, 'GET', '00000000-0000-4000-8000-000000000001');
+    assert.equal(legacyBilling.status, 200); assert.equal(legacyBilling.data.subscriptions[0].plan.plan_key, 'legacy'); assert.equal(legacyBilling.data.subscriptions[0].seat_quantity, null);
+    const currentBilling = await request(`/organizations/${config.organizationId}/billing`, owner);
+    assert.equal(currentBilling.status, 200); assert.equal(currentBilling.data.subscriptions[0].plan.plan_key, 'free'); assert.equal(currentBilling.data.subscriptions[0].seat_quantity, 5);
+    assert.equal((await request('/organizations/00000000-0000-4000-8000-000000000001/billing/products/hr/cancellation', legacy, { cancel: true }, 'POST', '00000000-0000-4000-8000-000000000001')).status, 200);
+    await execute(process.execPath, [path.resolve(__dirname, '../scripts/migrate-billing.js'), '--apply', '--database-url', config.databaseUrl, '--schema', config.schema], { cwd: directory });
+    const rerunBilling = await request('/organizations/00000000-0000-4000-8000-000000000001/billing', legacy, undefined, 'GET', '00000000-0000-4000-8000-000000000001');
+    assert.equal(rerunBilling.data.subscriptions[0].cancel_at_period_end, true, 'cutover reruns must preserve later cancellation');
     const customized = await request(`${productsPath}/hr/roles/${staff.role_id}`, owner, { name: 'Demo customized staff', permission_keys: staff.permission_keys }, 'PATCH');
     assert.equal(customized.status, 200);
     server.kill('SIGTERM'); await new Promise(resolve => server.once('exit', resolve));

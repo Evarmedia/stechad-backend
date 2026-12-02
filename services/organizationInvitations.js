@@ -75,7 +75,10 @@ async function acceptInvitation({ token, input, identity }) {
     }
     let membership = await OrganizationMembership.findOne({ where: { organization_id: invite.organization_id, user_id: user.user_id }, transaction, lock: transaction.LOCK.UPDATE });
     if (membership?.status === 'active') throw fail('This user is already an active member', 409);
-    if (membership) await membership.update({ status: 'active', membership_role: invite.membership_role || 'member' }, { transaction });
+    if (membership) {
+      await require('./billing/subscriptions').assertMembershipRestore(invite.organization_id, membership.membership_id, transaction);
+      await membership.update({ status: 'active', membership_role: invite.membership_role || 'member' }, { transaction });
+    }
     else membership = await OrganizationMembership.create({ organization_id: invite.organization_id, user_id: user.user_id, membership_role: invite.membership_role || 'member' }, { transaction });
     if (hrIntent) {
       if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
