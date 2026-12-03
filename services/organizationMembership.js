@@ -96,6 +96,7 @@ async function changeMembership({ actor, organizationId, membershipId, updates, 
       const assignment = await require('../models').ProductAssignment.findOne({ where: { organization_id: organizationId, membership_id: target.membership_id, product_key: 'hr', status: 'active' }, transaction: tx });
       if (assignment) await require('./productAccess').assertAdminSurvives(organizationId, { excludingAssignmentId: assignment.assignment_id, transaction: tx });
     }
+    if (target.status !== 'active' && values.status === 'active') await require('./billing/subscriptions').assertMembershipRestore(organizationId, target.membership_id, tx);
     await target.update(values, { transaction: tx });
     await audit(actor, organizationId, leave ? 'membership.left' : 'membership.updated', target.membership_id, values, tx);
     if (values.status && values.status !== 'active') tx.afterCommit(() => require('../utils/events').disconnectMembership?.(target.user_id, organizationId));

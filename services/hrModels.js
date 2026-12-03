@@ -312,8 +312,17 @@ function facade(model) {
   for (const name of ['findAll', 'findOne', 'findByPk', 'findAndCountAll', 'count', 'sum', 'min', 'max', 'aggregate', 'create', 'bulkCreate', 'update', 'upsert', 'destroy', 'restore', 'increment', 'decrement', 'findOrCreate', 'findCreateFind']) methods[name] = async (...args) => {
     const optionIndex = ['create', 'bulkCreate', 'update', 'upsert', 'increment', 'decrement', 'findByPk', 'sum', 'min', 'max'].includes(name) ? 1 : name === 'aggregate' ? 2 : 0;
     const options = args[optionIndex] || {};
+    const billingFeature = require('./billing/usage').TABLE_FEATURES[model.tableName];
+    const metered = process.env.BILLING_ENFORCED === 'true' && ['create', 'bulkCreate'].includes(name) && ['projects', 'jobs'].includes(model.tableName) && peekTenantContext();
+    if (metered) {
+      if (!options.transaction) return db.transaction(transaction => { const next = [...args]; next[optionIndex] = { ...options, transaction }; return methods[name](...next); });
+      await require('./productAccess').lockOrganization(metered.organizationId, options.transaction);
+      const subscription = await models.BillingSubscription.findOne({ where: { organization_id: metered.organizationId, product_key: 'hr' }, transaction: options.transaction });
+      if (subscription) await require('./billing/renewals').advanceLocked(subscription, options.transaction);
+    }
     const tenant = await access(options);
     if (!tenant) return model[name](...args);
+    if (billingFeature) await require('./billing/subscriptions').requireAccess(tenant.organizationId, 'hr', { transaction: options.transaction, feature: billingFeature });
     if (model === models.User && ['sum', 'min', 'max', 'aggregate'].includes(name)) {
       const field = args[0]; const operation = name === 'aggregate' ? args[1] : name;
       if (typeof field !== 'string' || !models.User.rawAttributes[field] || !['sum', 'min', 'max', 'count'].includes(String(operation).toLowerCase())) fail('Use an explicit supported HR aggregate');
@@ -370,6 +379,7 @@ function facade(model) {
       if (name === 'findByPk') return decorateResult(await model.unscoped().findOne(args[1]), model, tenant);
     }
     const result = await model.unscoped()[name](...args);
+    if (metered) for (const row of [].concat(result)) await require('./billing/usage').record({ organizationId: tenant.organizationId, feature: billingFeature, resourceId: row.get(model.primaryKeyAttribute), transaction: options.transaction });
     return decorateResult(result, model, tenant);
   };
   let proxy;

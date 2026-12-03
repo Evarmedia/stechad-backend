@@ -1,0 +1,53 @@
+const m = require('../../models');
+const d = require('./domain');
+const subscriptions = require('./subscriptions');
+function periodFor(subscription, now = new Date()) {
+  let start = new Date(subscription.period_start), end = new Date(subscription.period_end);
+  if (subscription.status !== 'trialing' && !subscription.cancel_at_period_end) {
+    while (+end <= +now) { start = end; end = d.monthAfter(end); }
+  }
+  return { start, end };
+}
+async function counts(subscription, period, transaction) {
+  const rows = await m.BillingUsageEvent.findAll({ where: { organization_id: subscription.organization_id, product_key: subscription.product_key, subscription_id: subscription.subscription_id, period_start: period.start }, attributes: ['feature_key', 'quantity'], transaction });
+  return Object.fromEntries(Object.keys(d.METERS).map(key => [key, rows.filter(row => row.feature_key === key).reduce((sum, row) => sum + row.quantity, 0)]));
+}
+async function usageView(subscription, transaction) {
+  const period = periodFor(subscription);
+  return { period_start: period.start, period_end: period.end, quantities: await counts(subscription, period, transaction) };
+}
+async function record({ organizationId, feature, resourceId, transaction }) {
+  if (!subscriptions.enabled()) return;
+  if (!transaction || !d.METERS[feature]) throw new Error('Usage writes require a supported product meter and the resource transaction');
+  // Called before the resource transaction commits. Its caller holds organization
+  // first, so assignment, renewal, quota and membership writes serialize together.
+  const current = await subscriptions.requireAccess(organizationId, 'hr', { transaction, feature });
+  const period = periodFor(current.subscription);
+  if (await m.BillingUsageEvent.findOne({ where: { organization_id: organizationId, product_key: 'hr', feature_key: feature, resource_id: resourceId }, transaction })) return;
+  const used = (await counts(current.subscription, period, transaction))[feature];
+  const entitlement = current.effectivePlan.features[feature];
+  let limit = entitlement.hard_limit;
+  if (current.subscription.status === 'trialing' || !d.paidPlan(current.effectivePlan) || !entitlement.unit_amount_minor) {
+    if (entitlement.included_units !== null) limit = limit === null ? entitlement.included_units : Math.min(limit, entitlement.included_units);
+  }
+  if (limit !== null && used + 1 > limit) throw d.fail(409, 'SUBSCRIPTION_USAGE_LIMIT', 'The plan’s usage allowance for this billing period is exhausted');
+  await m.BillingUsageEvent.create({ organization_id: organizationId, product_key: 'hr', subscription_id: current.subscription.subscription_id, feature_key: feature, resource_id: resourceId, quantity: 1, period_start: period.start, period_end: period.end }, { transaction });
+}
+async function overageLines(subscription, plan, transaction) {
+  if (!d.paidPlan(plan) || subscription.status === 'trialing') return [];
+  const quantities = await counts(subscription, { start: subscription.period_start }, transaction);
+  const result = [];
+  for (const [feature, used] of Object.entries(quantities)) {
+    const entitlement = plan.features[feature];
+    if (!entitlement?.unit_amount_minor || entitlement.included_units === null) continue;
+    const quantity = Math.max(0, used - entitlement.included_units);
+    if (quantity) result.push({ kind: 'usage', feature_key: feature, description: `${d.METERS[feature]} created above included units`, quantity, unit_amount_minor: entitlement.unit_amount_minor, amount_minor: d.integer(quantity * entitlement.unit_amount_minor, 'usage total'), usage_period_start: subscription.period_start, usage_period_end: subscription.period_end });
+  }
+  return result;
+}
+const TABLE_FEATURES = Object.freeze({ projects: 'hr.projects', project_talents: 'hr.projects', jobs: 'hr.recruitment', applications: 'hr.recruitment', interviews: 'hr.recruitment', kpis: 'hr.performance', kpi_appraisals: 'hr.performance', chats: 'hr.chat', messages: 'hr.chat', chat_user_states: 'hr.chat' });
+async function requireModel(model, organizationId, transaction) {
+  const feature = TABLE_FEATURES[model.tableName];
+  if (feature) await subscriptions.requireAccess(organizationId, 'hr', { feature, transaction });
+}
+module.exports = { periodFor, counts, usageView, record, overageLines, requireModel, TABLE_FEATURES };

@@ -13,6 +13,10 @@ async function publicOrganization(req) {
   const { Organization } = require('../models');
   const organization = await Organization.findOne({ where: { slug: req.query.organization_slug || 'stechad', status: 'active' } });
   if (organization && process.env.PRODUCT_ACCESS_ENFORCED === 'true' && !await require('../models').OrganizationProduct.findOne({ where: { organization_id: organization.organization_id, product_key: 'hr', status: 'active' } })) return null;
+  if (organization && process.env.BILLING_ENFORCED === 'true') {
+    try { await require('../services/billing/subscriptions').requireAccess(organization.organization_id, 'hr', { feature: 'hr.recruitment' }); }
+    catch (error) { if (error.status === 403) return null; throw error; }
+  }
   return organization;
 }
 async function getPublicJobs(req, res) {

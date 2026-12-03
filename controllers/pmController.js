@@ -383,10 +383,10 @@ const createJob = async (req, res) => {
       data: job,
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.status || 500).json({
       success: false,
-      message: "Job creation failed",
-      error: error.message,
+      message: error.status ? error.message : "Job creation failed",
+      code: error.code,
     });
   }
 };

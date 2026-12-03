@@ -30,7 +30,7 @@ async function lockJobMember(organizationId, userId, transaction) {
   if (!membership) return null;
   if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
     try { const access = await require('../services/productAccess').requireHRAccess({ userId, organizationId, membershipId: membership.membership_id, transaction }); return { user_id: userId, role: access.role }; }
-    catch (error) { if (error.status === 403 && ['MEMBERSHIP_UNAVAILABLE','PRODUCT_ACTIVATION_REQUIRED','PRODUCT_ASSIGNMENT_REQUIRED','PRODUCT_ROLE_UNAVAILABLE','PRODUCT_PROFILE_UNAVAILABLE'].includes(error.code)) return null; throw error; }
+    catch (error) { if (error.status === 403 && ['MEMBERSHIP_UNAVAILABLE','PRODUCT_ACTIVATION_REQUIRED','PRODUCT_ASSIGNMENT_REQUIRED','PRODUCT_ROLE_UNAVAILABLE','PRODUCT_PROFILE_UNAVAILABLE','SUBSCRIPTION_REQUIRED','SUBSCRIPTION_UNAVAILABLE'].includes(error.code)) return null; throw error; }
   }
   const profile = await HRProfile.findOne({ where: { organization_id: organizationId, user_id: userId, membership_id: membership.membership_id, archived_at: null }, transaction, lock: transaction.LOCK.UPDATE });
   if (!profile) return null;

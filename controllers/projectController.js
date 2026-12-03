@@ -305,6 +305,7 @@ const createProject = async (req, res) => {
     const managerAccess = await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager']);
     if (!(adminAccess || managerAccess) && (project_manager_id || project_managers_id || talent_ids.length)) return res.status(403).json({ success: false, message: "Project creation does not grant manager or talent assignment access" });
     const project = await require("../config/database").transaction(async (transaction) => {
+      if (process.env.BILLING_ENFORCED === 'true') await require('../services/productAccess').lockOrganization(req.tenant.organizationId, transaction);
       await require("../utils/reporting").lockHierarchy(transaction);
       await validateProjectParticipants(team, tasks, transaction);
       let manager = null;
@@ -327,7 +328,7 @@ const createProject = async (req, res) => {
       return row;
     });
     return res.status(201).json({ success: true, message: "Project created successfully", data: project });
-  } catch (error) { return res.status(error.status || (error.name === "SequelizeValidationError" ? 400 : 500)).json({ success: false, message: error.status || error.name === "SequelizeValidationError" ? error.message : "Project creation failed" }); }
+  } catch (error) { return res.status(error.status || (error.name === "SequelizeValidationError" ? 400 : 500)).json({ success: false, code: error.code, message: error.status || error.name === "SequelizeValidationError" ? error.message : "Project creation failed" }); }
 };
 
 // Update project

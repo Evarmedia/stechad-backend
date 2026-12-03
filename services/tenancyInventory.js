@@ -16,7 +16,11 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'platform_role_grants', 'platform_mfa_credentials',
   'platform_recovery_codes', 'platform_session_assurances',
   'products', 'product_role_templates', 'product_access_migration_state',
+  'billing_plans', 'billing_webhooks', 'billing_migration_state',
 ]);
+// Scoped platform billing records own composite constraints in their migration;
+// they must never enter the HR facade or the legacy HR ownership backfill.
+const PLATFORM_TENANT_TABLES = Object.freeze(['billing_accounts', 'billing_payment_methods', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_usage_events', 'billing_history']);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',
   'reporting_manager_mode', 'employment_type', 'hire_date', 'date_of_birth',
@@ -28,4 +32,4 @@ const PROFILE_FIELDS = Object.freeze([
   'browser_location_state', 'browser_location_country', 'browser_location_country_code',
   'reward', 'deleted_at', 'deleted_by_user_id',
 ]);
-module.exports = { STECHAD_ORGANIZATION_ID, TENANT_TABLES, GLOBAL_SECURITY_TABLES, PROFILE_FIELDS };
+module.exports = { STECHAD_ORGANIZATION_ID, TENANT_TABLES, GLOBAL_SECURITY_TABLES, PLATFORM_TENANT_TABLES, PROFILE_FIELDS };

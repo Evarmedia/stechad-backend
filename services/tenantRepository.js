@@ -24,6 +24,7 @@ function tenantRepository(model, explicitContext) {
   const access = async (options = {}) => {
     const context = explicitContext || getTenantContext();
     await revalidateTenantContext(context, options);
+    await require('./billing/usage').requireModel(model, context.organizationId, options.transaction);
     return { context, options: scopedOptions(model, options, context.organizationId) };
   };
   const valuesFor = (values, context) => {
@@ -43,11 +44,20 @@ function tenantRepository(model, explicitContext) {
     async findAndCountAll(options = {}) { const scoped = await access(options); return model.findAndCountAll(scoped.options); },
     async create(values, options = {}) {
       if (options.include) fail('Create related records explicitly through their scoped repository');
+      const meter = process.env.BILLING_ENFORCED === 'true' && ['projects', 'jobs'].includes(model.tableName);
+      if (meter && !options.transaction) return model.sequelize.transaction(transaction => this.create(values, { ...options, transaction }));
+      if (meter) await require('./productAccess').lockOrganization((explicitContext || getTenantContext()).organizationId, options.transaction);
       const { context } = await access(options);
-      return model.create(valuesFor(values, context), { ...options, fields: options.fields ? [...new Set([...options.fields, 'organization_id'])] : undefined });
+      const row = await model.create(valuesFor(values, context), { ...options, fields: options.fields ? [...new Set([...options.fields, 'organization_id'])] : undefined });
+      if (meter) await require('./billing/usage').record({ organizationId: context.organizationId, feature: require('./billing/usage').TABLE_FEATURES[model.tableName], resourceId: row.get(model.primaryKeyAttribute), transaction: options.transaction });
+      return row;
     },
     async bulkCreate(values, options = {}) {
       if (options.include || options.updateOnDuplicate) fail('Bulk association/upsert operations require an explicit scoped implementation');
+      if (process.env.BILLING_ENFORCED === 'true' && ['projects', 'jobs'].includes(model.tableName)) {
+        const run = async transaction => { const rows = []; for (const value of values) rows.push(await this.create(value, { ...options, transaction })); return rows; };
+        return options.transaction ? run(options.transaction) : model.sequelize.transaction(run);
+      }
       const { context } = await access(options);
       return model.bulkCreate(values.map((value) => valuesFor(value, context)), { ...options, fields: options.fields ? [...new Set([...options.fields, 'organization_id'])] : undefined });
     },

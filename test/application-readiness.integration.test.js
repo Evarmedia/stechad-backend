@@ -39,6 +39,10 @@ else {
     await require('../migrations/20261122130000-hr-product-access-cutover').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'schema migration does not backfill application authority');
     await execute(process.execPath, ['scripts/migrate-product-access.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
+    assert.equal((await health()).status, 503, 'billing storage and explicit legacy cutover are required');
+    await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await health()).status, 503, 'billing schema does not implicitly grant legacy eligibility');
+    await execute(process.execPath, ['scripts/migrate-billing.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');

@@ -24,7 +24,7 @@ function argsFor(argv) {
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === `--${result.mode}`) continue;
-    const key = { '--database-url': 'databaseUrl', '--config': 'config', '--port': 'port', '--frontend-port': 'frontendPort' }[argv[i]];
+    const key = { '--database-url': 'databaseUrl', '--config': 'config', '--port': 'port', '--frontend-port': 'frontendPort', '--payment-config': 'paymentConfig' }[argv[i]];
     if (!key || seen.has(key) || !argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error('Use --prepare --database-url URL [--config FILE], or --serve/--remove --config FILE');
     seen.add(key); result[key] = argv[++i];
   }
@@ -35,6 +35,10 @@ function argsFor(argv) {
     result[key] = Number(result[key]);
   }
   result.config = path.resolve(result.config);
+  if (result.paymentConfig) {
+    if (result.mode !== 'serve') throw new Error('--payment-config is only supported by --serve');
+    result.paymentConfig = path.resolve(result.paymentConfig);
+  }
   return result;
 }
 async function configPath(filename) {
@@ -50,6 +54,20 @@ async function readConfig(filename) {
   if (config.kind !== 'stechad-local-product-demo-v1' || !schemaPattern.test(config.schema) || !/^[a-f0-9]{64}$/.test(config.marker)) throw new Error('Not a generated isolated demo configuration');
   localUrl(config.databaseUrl);
   return config;
+}
+async function readPaymentConfig(filename) {
+  if (!filename) return {};
+  await configPath(filename);
+  const stat = await fs.lstat(filename);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.mode & 0o077 || process.getuid && stat.uid !== process.getuid()) throw new Error('Payment configuration must be an owned private regular file (0600)');
+  const values = JSON.parse(await fs.readFile(filename, 'utf8'));
+  const allowed = ['PAYSTACK_SECRET_KEY', 'PAYSTACK_PUBLIC_KEY', 'BILLING_PAYMENT_ENCRYPTION_KEY', 'PAYSTACK_WEBHOOK_SECRET', 'PAYSTACK_API_BASE_URL'];
+  if (Object.keys(values).some(key => !allowed.includes(key)) || !/^sk_test_[a-zA-Z0-9]+$/.test(values.PAYSTACK_SECRET_KEY || '') || !/^pk_test_[a-zA-Z0-9]+$/.test(values.PAYSTACK_PUBLIC_KEY || '') || Buffer.from(values.BILLING_PAYMENT_ENCRYPTION_KEY || '', 'base64').length !== 32) throw new Error('Only explicit Paystack test credentials and a 32-byte billing encryption key are permitted');
+  if (values.PAYSTACK_API_BASE_URL) {
+    const url = new URL(values.PAYSTACK_API_BASE_URL);
+    if (!['127.0.0.1', '[::1]'].includes(url.hostname) || url.protocol !== 'http:' || url.username || url.password || url.search || url.hash) throw new Error('A simulated payment provider must be on literal loopback HTTP');
+  }
+  return values;
 }
 function environment(config, options) {
   // Do not inherit real integration credentials, dotenv settings or NODE_OPTIONS.
@@ -105,6 +123,11 @@ async function prepare(config, db) {
   await cli('migrate-tenancy.js', config, 'apply');
   await runner.up();
   for (const mode of ['dry-run', 'apply', 'apply', 'verify']) await cli('migrate-product-access.js', config, mode);
+  for (const mode of ['dry-run', 'apply', 'apply', 'verify']) await cli('migrate-billing.js', config, mode);
+  const billing = require('../services/billing/domain');
+  const features = billing.defaultFeatures();
+  for (const key of ['hr.projects', 'hr.recruitment']) features[key] = { enabled: true, included_units: 5, hard_limit: 20, unit_amount_minor: 100 };
+  await models.BillingPlan.create({ product_key: 'hr', ...billing.planValues({ plan_key: 'local_test_professional', version: 1, name: 'Local test HR Professional', currency: 'NGN', base_amount_minor: 100000, included_seats: 3, max_seats: 50, seat_amount_minor: 10000, trial_days: 14, grace_days: 7, features }) });
   const after = await models.User.unscoped().findByPk(legacy.user_id);
   if (before.password !== after.password || before.role_id !== after.role_id) throw new Error('Legacy fixture credentials/role changed during migrations');
   const organization = await models.Organization.create({ slug: 'local-product-demo', name: 'Local Product Demo' });
@@ -151,6 +174,7 @@ async function serve(config, db, options) {
 async function main() {
   const options = argsFor(process.argv.slice(2));
   await configPath(options.config);
+  const paymentConfig = await readPaymentConfig(options.paymentConfig);
   let config, file;
   if (options.mode === 'prepare') {
     config = { kind: 'stechad-local-product-demo-v1', databaseUrl: options.databaseUrl, schema: `stechad_demo_${randomUUID().replaceAll('-', '')}`, marker: randomBytes(32).toString('hex'), jwtSecret: randomBytes(48).toString('base64url'), refreshSecret: randomBytes(48).toString('base64url'), mfaKey: randomBytes(32).toString('base64'), password: `Demo-${randomBytes(18).toString('base64url')}!` };
@@ -158,6 +182,8 @@ async function main() {
   } else config = await readConfig(options.config);
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'stechad-demo-runtime-'));
   process.chdir(cwd); environment(config, options);
+  Object.assign(process.env, paymentConfig);
+  if (paymentConfig.PAYSTACK_API_BASE_URL) process.env.NODE_ENV = 'test';
   // External providers are disabled at their transport seam; no real credentials.
   const email = require.resolve('../utils/sendEmail');
   require.cache[email] = { id: email, filename: email, loaded: true, exports: async () => { throw new Error('Email is disabled in the local demo'); } };

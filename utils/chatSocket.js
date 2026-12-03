@@ -21,6 +21,7 @@ const initializeChatSocket = (io) => {
       const organizationId = socket.handshake.auth?.organization_id;
       if ((process.env.TENANCY_ENFORCED === 'true' || process.env.PRODUCT_ACCESS_ENFORCED === 'true') || organizationId) {
         socket.tenant = await runWithoutTenant(() => resolveTenantContext({ userId: user.user_id, organizationId }));
+        await require('../services/billing/subscriptions').requireAccess(socket.tenant.organizationId, 'hr', { feature: 'hr.chat' });
       }
       socket.user = {
         user_id: user.user_id,
@@ -78,6 +79,7 @@ const initializeChatSocket = (io) => {
           let result;
           if (socket.tenant) {
             socket.tenant = await runWithoutTenant(() => resolveTenantContext({ userId: socket.userId, organizationId }));
+            await require('../services/billing/subscriptions').requireAccess(organizationId, 'hr', { feature: 'hr.chat' });
             result = await runWithTenant(socket.tenant, () => handler(data));
           } else result = await handler(data);
           if (typeof acknowledge === "function")
