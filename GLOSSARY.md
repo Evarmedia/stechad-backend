@@ -73,3 +73,27 @@ _Avoid_: Shared organization role
 **Product role instance**:
 An organization's own named set of permissions within one product, copied from a template or created locally.
 _Avoid_: Global role, universal administrator
+
+**Product plan**:
+A versioned commercial offer for one product, defining its price, seat capacity and feature allowances.
+_Avoid_: Product role, permission template
+
+**Product subscription**:
+An organization's commercial access to one product under a selected plan and billing period.
+_Avoid_: Product activation, member assignment
+
+**Product seat**:
+Capacity for one active product assignment held by an active organization member.
+_Avoid_: Invitation reservation, global user limit
+
+**Feature entitlement**:
+A product subscription's allowance to use a feature, separate from a member's authority to perform actions within it.
+_Avoid_: HR permission, organization role
+
+**Subscription invoice**:
+The organization's request for payment for a product subscription, including its seats and metered usage.
+_Avoid_: HR invoice, Finance invoice
+
+**Metered usage**:
+Successfully created HR projects or recruitment job postings counted within the organization's product billing period.
+_Avoid_: Existing record count, attempted creation

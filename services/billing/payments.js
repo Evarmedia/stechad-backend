@@ -31,6 +31,13 @@ async function initialInvoice(actor, organizationId, input) {
     if (await m.BillingInvoice.count({ where: { organization_id: organizationId, subscription_id: row.subscription_id, purpose: 'renewal', status: 'open' }, transaction })) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Pay the outstanding renewal invoice before starting a new paid term');
     if (!d.paidPlan(plan)) throw d.fail(400, 'BILLING_CHECKOUT_NOT_REQUIRED');
     if (await subscriptions.seatCount(organizationId, 'hr', transaction) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
+    // An organization can own only one payable first-term checkout, regardless
+    // of preference revisions made before the provider responds.
+    const open = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, purpose: 'initial', status: 'open' }, transaction });
+    if (open) {
+      if (open.plan_id !== plan.plan_id || open.seat_quantity !== seats) throw d.fail(409, 'BILLING_PAYMENT_PENDING');
+      return open;
+    }
     const key = `initial:${row.revision}`;
     const existing = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, period_key: key }, transaction });
     if (existing && (existing.plan_id !== plan.plan_id || existing.seat_quantity !== seats)) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'Complete or reconcile the existing checkout before selecting different terms');
@@ -53,6 +60,7 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
     if (!invoice) throw d.fail(404, 'BILLING_INVOICE_NOT_FOUND');
     if (invoice.status !== 'open') throw d.fail(409, 'BILLING_INVOICE_NOT_OPEN');
     const subscription = await m.BillingSubscription.findOne({ where: { organization_id: organizationId, subscription_id: invoice.subscription_id }, transaction });
+    if (invoice.purpose === 'initial' && invoice.period_key !== `initial:${subscription.revision}`) throw d.fail(409, 'BILLING_INVOICE_OBSOLETE');
     const existing = await m.BillingPayment.findOne({ where: { organization_id: organizationId, invoice_id: invoiceId, status: { [Op.in]: pending } }, transaction });
     if (existing) {
       if (existing.provider_key !== input.provider_key) throw d.fail(409, 'BILLING_PAYMENT_PENDING');
@@ -69,7 +77,7 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
       await invoice.update({ next_attempt_at: new Date(Date.now() + d.DAY) }, { transaction });
     }
     const provider = providers.get(method?.provider_key || input.provider_key);
-    const payment = await m.BillingPayment.create({ organization_id: organizationId, invoice_id: invoiceId, provider_key: provider.key, reference: `stechad_${randomUUID().replaceAll('-', '')}`, email: method?.email || actor.email, status: 'initializing', automatic, consent_auto_renew: automatic ? true : consent(input.auto_renew), next_check_at: new Date(Date.now() + 60000) }, { transaction });
+    const payment = await m.BillingPayment.create({ organization_id: organizationId, invoice_id: invoiceId, provider_key: provider.key, reference: `stechad_${randomUUID().replaceAll('-', '')}`, email: method?.email || actor.email, status: 'initializing', automatic, consent_auto_renew: automatic ? true : consent(input.auto_renew), consent_revision: subscription.renewal_consent_revision, next_check_at: new Date(Date.now() + 60000) }, { transaction });
     await subscriptions.history(subscription, 'payment.started', { invoice_id: invoiceId, payment_id: payment.payment_id, provider_key: provider.key, automatic, auto_renew_consent: payment.consent_auto_renew }, actor, transaction);
     return { payment, invoice, method, created: true };
   });
@@ -143,13 +151,14 @@ async function settle(paymentId, data, provider) {
     await invoice.update({ status: 'paid', paid_at: now, period_start: start, period_end: end }, { transaction });
     if (invoice.purpose !== 'usage') {
       let methodId = subscription.payment_method_id;
+      const canceledAtEnd = invoice.purpose === 'initial' ? false : subscription.cancel_at_period_end;
       const authorization = data.authorization;
       if (authorization?.reusable === true && typeof authorization.authorization_code === 'string' && Buffer.from(process.env.BILLING_PAYMENT_ENCRYPTION_KEY || '', 'base64').length === 32) {
         const fingerprint = createHash('sha256').update(`${provider.key}:${authorization.authorization_code}`).digest('hex');
         const [method] = await m.BillingPaymentMethod.findOrCreate({ where: { organization_id: payment.organization_id, provider_key: provider.key, fingerprint }, defaults: { email: payment.email, mode: provider.mode, reusable: true, encrypted_authorization: providers.encrypt({ authorization_code: authorization.authorization_code }) }, transaction });
         methodId = method.payment_method_id;
       }
-      await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', period_start: start, period_end: end, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, payment_method_id: methodId, auto_renew: payment.consent_auto_renew && Boolean(methodId) && !subscription.cancel_at_period_end, revision: subscription.revision + 1 }, { transaction });
+      await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', period_start: start, period_end: end, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, payment_method_id: methodId, cancel_at_period_end: canceledAtEnd, auto_renew: (payment.consent_revision === subscription.renewal_consent_revision ? payment.consent_auto_renew : subscription.auto_renew) && Boolean(methodId) && !canceledAtEnd, revision: subscription.revision + 1 }, { transaction });
     }
     await subscriptions.history(subscription, 'payment.settled', { invoice_id: invoice.invoice_id, payment_id: paymentId, amount_minor: d.amount(invoice.amount_minor), currency: invoice.currency, provider_key: payment.provider_key }, null, transaction);
     return paymentView(payment);

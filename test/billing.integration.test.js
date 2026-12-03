@@ -14,11 +14,11 @@ else {
   process.env.NODE_ENV = 'test'; process.env.BILLING_ENFORCED = 'true'; process.env.PRODUCT_ACCESS_ENFORCED = 'true'; process.env.TENANCY_ENFORCED = 'true';
   process.env.JWT_SECRET = randomUUID(); process.env.JWT_REFRESH_SECRET = randomUUID();
   process.env.PLATFORM_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString('base64'); process.env.BILLING_PAYMENT_ENCRYPTION_KEY = Buffer.alloc(32, 27).toString('base64');
-  process.env.PAYSTACK_SECRET_KEY = 'sk_test_disposablefake'; process.env.PAYSTACK_PUBLIC_KEY = 'pk_test_disposablefake'; process.env.PAYSTACK_TEST_TIMEOUT_MS = '100'; process.env.FRONTEND_URL = 'http://127.0.0.1:8080';
+  process.env.PAYSTACK_SECRET_KEY = 'sk_test_disposablefake'; process.env.PAYSTACK_PUBLIC_KEY = 'pk_test_disposablefake'; process.env.PAYSTACK_TEST_TIMEOUT_MS = '2000'; process.env.FRONTEND_URL = 'http://127.0.0.1:8080';
   const gcp = require.resolve('../config/gcpStorage'); require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: () => ({ getSignedUrl: async () => ['https://storage.example.test/file'] }) }, getV4ReadSignedUrl: async () => 'https://storage.example.test/file' } };
   const m = require('../models');
   const transactions = new Map(), providerCalls = [];
-  let providerServer, server, io, origin, owner, operator, member, org, other, plan, template, serial = 1000, hang = false;
+  let providerServer, server, io, origin, owner, operator, member, org, other, plan, template, serial = 1000, hang = false, automaticPending = false;
   const sockets = [];
   const root = require('node:path').resolve(__dirname, '..');
   const migration = async mode => JSON.parse((await execute(process.execPath, ['scripts/migrate-billing.js', `--${mode}`, '--database-url', url, '--schema', schema], { cwd: root })).stdout);
@@ -59,7 +59,7 @@ else {
       providerCalls.push({ path: req.path, method: req.method, body: req.body });
       if (hang && req.method === 'POST') { req.on('close', () => {}); return; }
       if (req.path === '/transaction/initialize' || req.path === '/transaction/charge_authorization') {
-        const value = { id: String(++serial), domain: 'test', status: req.path.includes('charge_authorization') ? 'success' : 'pending', reference: req.body.reference, amount: Number(req.body.amount), currency: req.body.currency, customer: { email: req.body.email }, metadata: req.body.metadata, authorization: { reusable: true, authorization_code: 'AUTH_disposable' } };
+        const value = { id: String(++serial), domain: 'test', status: req.path.includes('charge_authorization') && !automaticPending ? 'success' : 'pending', reference: req.body.reference, amount: Number(req.body.amount), currency: req.body.currency, customer: { email: req.body.email }, metadata: req.body.metadata, authorization: { reusable: true, authorization_code: 'AUTH_disposable' } };
         transactions.set(value.reference, value);
         res.json({ status: true, data: req.path.includes('initialize') ? { reference: value.reference, authorization_url: `https://checkout.paystack.com/${value.reference}` } : value }); return;
       }
@@ -220,6 +220,93 @@ else {
     await m.StoredFile.create({ organization_id: restricted.organization_id, owner_user_id: owner.user_id, object_name: 'restricted-resume.pdf', purpose: 'resumes' });
     assert.equal((await request('/sign?name=restricted-resume.pdf', undefined, 'GET', owner, restricted.organization_id)).code, 'FEATURE_NOT_ENTITLED');
   });
+  test('platform suspension cannot be bypassed by starting a trial', async () => {
+    const isolated = await organization('suspended-trial'); await activate(isolated.organization_id);
+    const path = `/platform/organizations/${isolated.organization_id}/billing/products/hr`;
+    assert.equal((await request(path, { status: 'suspended', reason: 'Disposable suspension regression' }, 'PUT', operator, null)).status, 200);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, isolated.organization_id)).code, 'SUBSCRIPTION_UNAVAILABLE');
+    assert.equal((await subscribed(isolated.organization_id)).can_access, false);
+    assert.equal((await request(path, { status: 'active', reason: 'Explicit operator resume' }, 'PUT', operator, null)).status, 200);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, isolated.organization_id)).status, 200);
+  });
+  test('late manual and automatic settlements preserve a newer renewal opt-out', async () => {
+    const isolated = await organization('revoked-consent'); await activate(isolated.organization_id);
+    const first = await checkout(isolated.organization_id, true);
+    const preference = value => request(base(isolated.organization_id) + '/products/hr/renewal-preference', { auto_renew: value }, 'POST', owner, isolated.organization_id);
+    assert.equal((await preference(false)).status, 200);
+    assert.equal((await webhook(first.reference, value => { value.status = 'success'; })).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).auto_renew, false);
+    assert.equal((await preference(true)).status, 200);
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: isolated.organization_id } });
+    await row.update({ period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() - 1000) });
+    await subscribed(isolated.organization_id);
+    const due = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, purpose: 'renewal' } });
+    automaticPending = true;
+    const pending = await require('../services/billing/payments').automatic(due); automaticPending = false;
+    assert.equal(pending.status, 'pending'); assert.equal((await preference(false)).status, 200);
+    assert.equal((await webhook(pending.reference, value => { value.status = 'success'; })).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).auto_renew, false);
+  });
+  test('pending initial checkout remains unique across cancellation requests and concurrency', async () => {
+    const isolated = await organization('pending-initial'); await activate(isolated.organization_id);
+    const first = await checkout(isolated.organization_id);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/cancellation', { cancel: false }, 'POST', owner, isolated.organization_id)).code, 'BILLING_PAYMENT_PENDING');
+    const calls = providerCalls.filter(call => call.path === '/transaction/initialize').length;
+    const retries = await Promise.all([checkout(isolated.organization_id), checkout(isolated.organization_id)]);
+    assert.ok(retries.every(row => row.reference === first.reference));
+    assert.equal(providerCalls.filter(call => call.path === '/transaction/initialize').length, calls);
+    assert.equal(await m.BillingInvoice.count({ where: { organization_id: isolated.organization_id, purpose: 'initial', status: 'open' } }), 1);
+  });
+  test('late cancellation replaces unpaid renewal with final usage once and permits returning to free', async () => {
+    const isolated = await organization('cancel-usage'); await activate(isolated.organization_id);
+    const first = await checkout(isolated.organization_id); await webhook(first.reference, value => { value.status = 'success'; });
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: isolated.organization_id } });
+    await row.update({ period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() - 1000) });
+    for (let index = 0; index < 3; index++) await m.BillingUsageEvent.create({ organization_id: isolated.organization_id, product_key: 'hr', subscription_id: row.subscription_id, feature_key: 'hr.projects', resource_id: randomUUID(), quantity: 1, period_start: row.period_start, period_end: row.period_end });
+    await subscribed(isolated.organization_id);
+    const renewal = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, purpose: 'renewal' } });
+    assert.equal(Number(renewal.amount_minor), 120200);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/cancellation', { cancel: true }, 'POST', owner, isolated.organization_id)).status, 200);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/cancellation', { cancel: false }, 'POST', owner, isolated.organization_id)).code, 'BILLING_CANCELLATION_EFFECTIVE', 'undo cannot race due cancellation before the next billing read');
+    assert.equal((await subscribed(isolated.organization_id)).status, 'canceled');
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/cancellation', { cancel: false }, 'POST', owner, isolated.organization_id)).code, 'BILLING_CANCELLATION_EFFECTIVE');
+    assert.equal((await renewal.reload()).status, 'void');
+    const finalUsage = await m.BillingInvoice.findAll({ where: { subscription_id: row.subscription_id, purpose: 'usage', status: 'open' } });
+    assert.equal(finalUsage.length, 1); assert.equal(Number(finalUsage[0].amount_minor), 200);
+    assert.equal((await request(base(isolated.organization_id) + '/invoices/' + renewal.invoice_id + '/payments', { provider_key: 'paystack', auto_renew: false }, 'POST', owner, isolated.organization_id)).code, 'BILLING_INVOICE_NOT_OPEN');
+    const free = require('../services/billing/domain').FREE_PLAN_ID;
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/changes', { plan_id: free, seats: 5 }, 'POST', owner, isolated.organization_id)).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).can_access, true);
+    const pay = await request(base(isolated.organization_id) + '/invoices/' + finalUsage[0].invoice_id + '/payments', { provider_key: 'paystack', auto_renew: false }, 'POST', owner, isolated.organization_id);
+    assert.equal(pay.status, 200); assert.equal((await webhook(pay.data.reference, value => { value.status = 'success'; })).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).plan.plan_key, 'free');
+  });
+  test('a verified new paid term clears the old cancellation and honors fresh renewal consent', async () => {
+    const isolated = await organization('canceled-new-term'); await activate(isolated.organization_id);
+    const first = await checkout(isolated.organization_id); await webhook(first.reference, value => { value.status = 'success'; });
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: isolated.organization_id } });
+    await row.update({ period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() - 1000) });
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/cancellation', { cancel: true }, 'POST', owner, isolated.organization_id)).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).status, 'canceled');
+    const next = await checkout(isolated.organization_id, true); await webhook(next.reference, value => { value.status = 'success'; });
+    const active = await subscribed(isolated.organization_id);
+    assert.equal(active.status, 'active'); assert.equal(active.cancel_at_period_end, false); assert.equal(active.auto_renew, true);
+    assert.ok(+new Date(active.period_end) > Date.now());
+  });
+  test('free plan reselection preserves the billing anchor and exhausted resource quota', async () => {
+    const features = structuredClone(template.features); for (const value of Object.values(features)) value.unit_amount_minor = 0; features['hr.projects'] = { enabled: true, included_units: 1, hard_limit: 1, unit_amount_minor: 0 };
+    const free = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'free', version: 2, name: 'Finite free fixture', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, max_seats: 5, features, reason: 'Disposable finite free quota regression' }, 'POST', operator, null);
+    assert.equal(free.status, 200);
+    const isolated = await organization('free-quota'); const activated = await activate(isolated.organization_id);
+    const own = await m.OrganizationMembership.findOne({ where: { organization_id: isolated.organization_id, user_id: owner.user_id } });
+    const admin = activated.roles.find(role => role.role_key === 'super_admin');
+    assert.equal((await request(`/organizations/${isolated.organization_id}/products/hr/assignments/${own.membership_id}`, { role_id: admin.role_id }, 'PUT', owner, isolated.organization_id)).status, 200);
+    assert.equal((await request('/projects', { title: 'Allowed free project' }, 'POST', owner, isolated.organization_id)).status, 201);
+    const anchor = (await subscribed(isolated.organization_id)).period_start;
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/changes', { plan_id: free.data.plan.plan_id, seats: 5 }, 'POST', owner, isolated.organization_id)).status, 200);
+    assert.equal((await subscribed(isolated.organization_id)).period_start, anchor);
+    assert.equal((await request('/projects', { title: 'Rejected free project' }, 'POST', owner, isolated.organization_id)).code, 'SUBSCRIPTION_USAGE_LIMIT');
+  });
   test('modern webhook signatures require raw-body integrity and a fresh timestamp', async () => {
     process.env.PAYSTACK_WEBHOOK_SECRET = 'whsec_disposable';
     const raw = '{ "event": "unknown.event", "data": {} }';
@@ -228,7 +315,7 @@ else {
     delete process.env.PAYSTACK_WEBHOOK_SECRET;
   });
   test('ambiguous initialization never sends a second initialization or charge for the same invoice', async () => {
-    const isolated = await organization('billing-timeout'); await activate(isolated.organization_id); hang = true;
+    const isolated = await organization('billing-timeout'); await activate(isolated.organization_id); hang = true; process.env.PAYSTACK_TEST_TIMEOUT_MS = '100';
     const failed = await request(base(isolated.organization_id) + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'paystack', auto_renew: false }, 'POST', owner, isolated.organization_id); hang = false;
     assert.equal(failed.status, 502);
     const count = providerCalls.filter(call => call.path === '/transaction/initialize').length;

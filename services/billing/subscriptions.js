@@ -107,25 +107,27 @@ async function summary(actor, organizationId, { platformRead = false } = {}) {
 async function trial(actor, organizationId, input) {
   return db.transaction(async transaction => {
     const current = await prepare(actor, organizationId, transaction), plan = await publicPlan(input.plan_id, transaction);
+    if (current.subscription.status === 'suspended') throw d.fail(409, 'SUBSCRIPTION_UNAVAILABLE');
     if (!d.paidPlan(plan) || !plan.trial_days || current.subscription.trial_used || d.paidPlan(current.plan)) throw d.fail(409, 'BILLING_TRIAL_UNAVAILABLE');
-    await assertNoPendingPayment(current.subscription, transaction);
+    await prepareTermsChange(current.subscription, transaction);
     const seats = d.seatsFor(plan, input.seats);
     if (await seatCount(organizationId, 'hr', transaction) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
     const now = new Date(), end = new Date(+now + plan.trial_days * d.DAY);
-    await current.subscription.update({ plan_id: plan.plan_id, seat_quantity: seats, status: 'trialing', trial_used: true, trial_end: end, period_start: now, period_end: end, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, revision: current.subscription.revision + 1 }, { transaction });
+    await current.subscription.update({ plan_id: plan.plan_id, seat_quantity: seats, status: 'trialing', trial_used: true, trial_end: end, period_start: now, period_end: end, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: current.subscription.renewal_consent_revision + 1, revision: current.subscription.revision + 1 }, { transaction });
     await history(current.subscription, 'trial.started', { plan_id: plan.plan_id, ends_at: end }, actor, transaction);
     return { subscription_id: current.subscription.subscription_id, trial_end: end };
   });
 }
-async function assertNoPendingPayment(subscription, transaction) {
+async function prepareTermsChange(subscription, transaction) {
   const invoices = await m.BillingInvoice.findAll({ where: { subscription_id: subscription.subscription_id, status: 'open' }, attributes: ['invoice_id'], transaction });
   if (invoices.length && await m.BillingPayment.count({ where: { invoice_id: { [Op.in]: invoices.map(row => row.invoice_id) }, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'Reconcile the existing payment before changing subscription terms');
+  await m.BillingInvoice.update({ status: 'void' }, { where: { subscription_id: subscription.subscription_id, purpose: 'initial', status: 'open' }, transaction });
 }
 async function change(actor, organizationId, input) {
   return db.transaction(async transaction => {
     const current = await prepare(actor, organizationId, transaction), row = current.subscription;
-    await assertNoPendingPayment(row, transaction);
-    if (d.paidPlan(current.plan) && row.status !== 'trialing' && +new Date(row.period_end) <= Date.now()) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Settle the current renewal before changing its terms');
+    await prepareTermsChange(row, transaction);
+    if (d.paidPlan(current.plan) && !['trialing', 'canceled'].includes(row.status) && +new Date(row.period_end) <= Date.now()) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Settle the current renewal before changing its terms');
     if (input.clear === true) {
       await row.update({ pending_plan_id: null, pending_seat_quantity: null, revision: row.revision + 1 }, { transaction });
       await history(row, 'change.cleared', {}, actor, transaction); return {};
@@ -135,7 +137,9 @@ async function change(actor, organizationId, input) {
     if (!d.paidPlan(current.plan) || row.status === 'trialing' || !current.state.allowed) {
       if (d.paidPlan(plan)) throw d.fail(409, 'BILLING_CHECKOUT_REQUIRED');
       const now = new Date();
-      await row.update({ plan_id: plan.plan_id, seat_quantity: seats, status: row.status === 'suspended' ? 'suspended' : 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, revision: row.revision + 1 }, { transaction });
+      // Selecting another free version or seat count never resets metered usage.
+      const anchor = !d.paidPlan(current.plan) ? { period_start: row.period_start, period_end: row.period_end } : { period_start: now, period_end: d.monthAfter(now) };
+      await row.update({ plan_id: plan.plan_id, seat_quantity: seats, status: row.status === 'suspended' ? 'suspended' : 'active', ...anchor, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
     } else await row.update({ pending_plan_id: plan.plan_id, pending_seat_quantity: seats, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
     await history(row, 'change.selected', { plan_id: plan.plan_id, seats, effective_at: row.pending_plan_id ? row.period_end : row.period_start }, actor, transaction);
     return { effective_at: row.pending_plan_id ? row.period_end : row.period_start };
@@ -145,8 +149,15 @@ async function cancel(actor, organizationId, input) {
   if (typeof input.cancel !== 'boolean') throw d.fail(400, 'BILLING_VALUE_INVALID');
   return db.transaction(async transaction => {
     const current = await prepare(actor, organizationId, transaction), row = current.subscription;
-    await row.update({ cancel_at_period_end: input.cancel, pending_plan_id: null, pending_seat_quantity: null, auto_renew: input.cancel ? false : row.auto_renew, revision: row.revision + 1 }, { transaction });
+    if (!input.cancel && (row.status === 'canceled' || (row.cancel_at_period_end && +new Date(row.period_end) <= Date.now()))) throw d.fail(409, 'BILLING_CANCELLATION_EFFECTIVE', 'Cancellation has taken effect; select a free plan or start a new paid term');
+    await prepareTermsChange(row, transaction);
+    // An unpaid renewal must not remain payable alongside final usage charges.
+    if (input.cancel && +new Date(row.period_end) <= Date.now()) {
+      await m.BillingInvoice.update({ status: 'void' }, { where: { subscription_id: row.subscription_id, purpose: 'renewal', status: 'open' }, transaction });
+    }
+    await row.update({ cancel_at_period_end: input.cancel, pending_plan_id: null, pending_seat_quantity: null, auto_renew: input.cancel ? false : row.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
     await history(row, input.cancel ? 'cancellation.scheduled' : 'cancellation.cleared', { effective_at: row.period_end }, actor, transaction);
+    if (input.cancel) await require('./renewals').advanceLocked(row, transaction);
     return { effective_at: row.period_end };
   });
 }
@@ -156,7 +167,7 @@ async function renewalPreference(actor, organizationId, input) {
     const current = await prepare(actor, organizationId, transaction), row = current.subscription;
     if (input.auto_renew && (!row.payment_method_id || row.cancel_at_period_end)) throw d.fail(409, 'BILLING_REUSABLE_METHOD_REQUIRED');
     if (input.auto_renew) require('./providers').encryptionKey();
-    await row.update({ auto_renew: input.auto_renew }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
+    await row.update({ auto_renew: input.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1 }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
   });
 }
-module.exports = { enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, assertNoPendingPayment };
+module.exports = { enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };

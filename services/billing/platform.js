@@ -45,7 +45,9 @@ async function status(req) {
     if (!row) throw d.fail(404, 'SUBSCRIPTION_REQUIRED');
     const status = req.body.status === 'suspended' ? 'suspended' : row.trial_end ? 'trialing' : 'active';
     await row.update({ status }, { transaction });
-    await subscriptions.history(row, 'platform.status_changed', { status, reason }, req.identity, transaction);
+    // Platform operators need no tenant persona; retain their global identity in
+    // metadata and the platform audit instead of the HR actor foreign key.
+    await subscriptions.history(row, 'platform.status_changed', { status, reason, platform_actor_user_id: req.identity.user_id }, null, transaction);
     await authorization.audit(req.identity, 'platform.billing.subscription_status', 'BillingSubscription', row.subscription_id, { organization_id: row.organization_id, status, reason }, transaction);
     if (status === 'suspended') {
       const assignments = await m.ProductAssignment.findAll({ where: { organization_id: row.organization_id, product_key: row.product_key, status: 'active' }, transaction });

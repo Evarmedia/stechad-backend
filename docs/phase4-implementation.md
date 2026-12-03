@@ -6,11 +6,11 @@ Phase 4 extends the existing Express/Sequelize/PostgreSQL and React/Vite applica
 
 - Immutable, versioned NGN monthly plans, organization billing accounts, independent product subscriptions, invoice price/quantity snapshots, payment attempts, subscription history and transactional audit entries. Existing plan versions and invoices retain historical prices.
 - New HR activations receive the latest available free-plan version, initially five seats. An explicit one-time cutover preserves existing activations on an unlimited legacy free plan. Publishing plan versions changes no existing customer automatically. Paid sample prices exist only in the isolated local demo and tests.
-- Explicit one-time trials (default 14 days), seven-day renewal grace, period-end cancellation and plan/seat changes without proration. A first paid term after free/trial access starts only after verified payment. An overdue invoice whose quoted service window has elapsed starts a fresh service month on settlement; historical line prices remain fixed. Trials never initiate payment automatically.
+- Explicit one-time trials (default 14 days), seven-day renewal grace, period-end cancellation and plan/seat changes without proration. A first paid term after free/trial access starts only after verified payment. An overdue invoice whose quoted service window has elapsed starts a fresh service month on settlement; historical line prices remain fixed. Trials never initiate payment automatically. Effective cancellation is finalized atomically, cannot be undone, and offers free selection or a new paid term; a verified new term clears the old cancellation.
 - Seats count active product assignments to active memberships, with no reservation for pending invitations. Assignment creation and membership/invitation restoration serialize on the organization. Pending lower capacity and an in-flight first-term checkout constrain further assignments; reductions below current usage are rejected.
-- Plan feature entitlements are enforced separately from finite HR RBAC. Successful project and job-post creation is recorded in the resource transaction, by organization, product, feature and billing period. Quota failure rolls back the resource. Configured free/trial allowances are hard limits; paid plans can include per-unit overage rates and hard caps. Existing records never become retroactive billable usage.
+- Plan feature entitlements are enforced separately from finite HR RBAC. Successful project and job-post creation is recorded in the resource transaction, by organization, product, feature and billing period. Quota failure rolls back the resource; reselecting a free plan preserves its usage period. Configured free/trial allowances are hard limits; paid plans can include per-unit overage rates and hard caps. Existing records never become retroactive billable usage.
 - An extensible payment-provider boundary currently exposes configured Paystack hosted checkout. Backend verification binds success to the local reference, amount, currency, mode, customer and invoice metadata. Raw-body signature validation supports current timestamped `Paystack-Signature` and legacy `x-paystack-signature`. Repeated events and concurrent payment/renewal attempts cannot extend access or charge twice.
-- Automatic renewal requires explicit customer consent and a reusable authorization encrypted with a dedicated runtime key. Unknown payment outcomes remain reconcilable; they never trigger a second charge merely because a request timed out. Known failures can retry after a day. Neither browser redirects nor initialized checkouts grant product access.
+- Automatic renewal requires explicit customer consent and a reusable authorization encrypted with a dedicated runtime key. Unknown payment outcomes remain reconcilable; they never trigger a second charge merely because a request timed out. Known failures can retry after a day. A newer renewal opt-out survives late settlement. Neither browser redirects nor initialized checkouts grant product access.
 - Time-derived eligibility protects HTTP, repositories, files, sockets, public recruiting and background HR work, independently of scheduler execution. Product or subscription suspension preserves global identity, membership, history and access to billing management. Privileged platform controls require separate live permissions, fresh MFA and reasons.
 
 ## Storage and APIs
@@ -41,7 +41,7 @@ node scripts/migrate-billing.js --verify --database-url "$CUTOVER_DATABASE_URL" 
 
 First apply freezes existing activation identities. Repeated apply/verify does not enroll later activations as legacy or restore subsequent cancellation/suspension/customization. Startup refuses requests until verified billing storage/cutover exists.
 
-Private runtime configuration: `PAYSTACK_SECRET_KEY`, matching `PAYSTACK_PUBLIC_KEY`, and stable `BILLING_PAYMENT_ENCRYPTION_KEY` (32 random bytes, base64). Set `PAYSTACK_WEBHOOK_SECRET` when timestamped signing is enabled in the Paystack dashboard; configuring it requires modern signatures and disables legacy fallback. Never put keys in source control or frontend environment variables. Hosted checkout does not require exposing the public key to browser code.
+Private runtime configuration: `PAYSTACK_SECRET_KEY`, matching `PAYSTACK_PUBLIC_KEY`, and stable `BILLING_PAYMENT_ENCRYPTION_KEY` (32 random bytes, base64). Retain this key securely with encrypted authorization backups; changing it requires a deliberate payment-method re-enrollment or re-encryption process. Set `PAYSTACK_WEBHOOK_SECRET` when timestamped signing is enabled in the Paystack dashboard; configuring it requires modern signatures and disables legacy fallback. Never put keys in source control or frontend environment variables. Hosted checkout does not require exposing the public key to browser code.
 
 Standalone startup runs billing work each minute. Serverless deployments need an authenticated external scheduler invoking the bounded runner; there is no unauthenticated financial cron endpoint:
 
@@ -62,6 +62,28 @@ The optional payment JSON must be an owned, mode-0600 regular file under the tem
 
 ## Verification and limits
 
-Verification and independent reviews are in progress. Initial evidence: full backend regression 172/172, zero skips; expanded billing/local-demo checks 12/12; frontend 135/135. Final results and real-provider/browser evidence will replace this checkpoint before delivery.
+- Full backend regression: 183/183 tests, zero skips.
+- Frontend: 136/136 tests in 30 files; production Vite build passes. Final TypeScript/ESLint diagnostics match the existing baseline below, with no billing-file diagnostics.
+- Disposable Chrome with the real local API/PostgreSQL: free activation without HR assignment, reviewed trial, 390px layout, expiry recovery, verified settlement, duplicate webhook idempotency, renewal changes/cancellation, TOTP-protected plan publication and reasoned subscription suspension/resumption. Screenshots and sanitized result: `/tmp/stechad-phase4-browser/`.
+- Supplied Paystack test credentials accepted: real hosted-checkout initialization and server verification of an unpaid transaction preserve expired access. Real-provider browser evidence: `/tmp/stechad-phase4-paystack-browser/`. A controlled HTTP provider exercises successful payment settlement and reusable authorization; an actual Paystack card charge/renewal and remote webhook delivery were not performed. No credentials appear in source or browser code.
+- Local demo migration verification exercises repeated additive migration/cutover and preservation of legacy access without promoting later activations. All browser-created schemas, accounts and processes are removed after checks.
+
+Reproduce the browser checks against a disposable loopback database:
+
+```sh
+PHASE4_FRONTEND_ROOT=/absolute/path/to/stechad-talent-hub \
+PRODUCT_TEST_DATABASE_URL=postgresql://user@127.0.0.1:55432/postgres \
+node scripts/verify-local-billing-browser.mjs
+```
+
+Set `PHASE4_PAYMENT_CONFIG` to the private test-only JSON to exercise real Paystack initialization/verification instead of the loopback provider. The harness creates fresh isolated fixtures and removes them; real test checkouts remain unpaid in the provider's test history.
+
+### Standards
+
+Independent review identified suspension bypass, revoked consent restoration, duplicate final usage billing and canceled-to-free recovery defects. All were corrected with HTTP regressions. Targeted follow-up found the late-cancellation undo race, also corrected; final targeted Standards review reported no remaining actionable findings.
+
+### Spec
+
+Independent review identified consent restoration, duplicate initial checkout and free-quota reset defects. All were corrected with HTTP regressions. Follow-up covered atomic effective cancellation and a canceled-to-new-paid-term settlement retaining the old cancellation flag; the latter now clears the old flag and honors fresh consent. Final targeted Spec review reported no remaining actionable findings.
 
 Baseline frontend diagnostics remain an explicit gate: 20 existing TypeScript errors and 41 ESLint errors/14 warnings, never reported as passing checks. No production migration/deployment or real-account privilege grants are part of this phase. NGN monthly billing is supported; automated tax, refunds/credits, annual billing, coupons, additional implemented processors/products and the Phase 5 shell are outside this approved phase.
