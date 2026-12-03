@@ -1409,7 +1409,7 @@ const updateLocationSharing = async (req, res) => {
       await current.update(updates, { transaction });
       return current;
     });
-    return res.json({ success: true, message: enabled ? "Location sharing enabled" : "Location sharing disabled and stored locations cleared", data: { enabled, permissionStatus, browserLocation: enabled ? formatBrowserLocation(user) : null, user: await require("./authController").formatUserResponse(user) } });
+    return res.json({ success: true, message: enabled ? "Location sharing enabled" : "Location sharing disabled and stored locations cleared", data: { enabled, permissionStatus, browserLocation: enabled ? formatBrowserLocation(user) : null, user: await require("../modules/hr/identity").formatUserResponse(user) } });
   } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message }); }
 };
 

@@ -22,3 +22,7 @@ Before triaging, read `docs/agents/triage-labels.md`.
 
 Use a single-context layout: root `GLOSSARY.md` and `docs/adr/`.
 Before exploring the codebase, read `docs/agents/domain.md`.
+
+### Frontend design
+
+When backend work changes a customer or internal-administration flow, consult the sibling frontend repository's root `DESIGN.md` before designing the UI contract. That file is the suite's sole design and interaction reference; do not create a competing design document here.

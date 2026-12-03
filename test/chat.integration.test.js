@@ -1,5 +1,6 @@
 // Historical fixture; product enforcement is exercised by the product suites.
 process.env.PRODUCT_ACCESS_ENFORCED = 'false';
+process.env.AUTH_SESSIONS_ENFORCED = 'false';
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
@@ -116,9 +117,16 @@ if (!databaseUrl) {
       autoConnect: false,
     });
     sockets.add(socket);
-    const ready = once(socket, "connect");
-    socket.connect();
-    await ready;
+    await new Promise((resolve, reject) => {
+      const done = error => {
+        clearTimeout(timeout);
+        socket.off("connect", connected); socket.off("connect_error", failed);
+        if (error) reject(error); else resolve();
+      };
+      const connected = () => done(); const failed = error => done(error);
+      const timeout = setTimeout(() => done(new Error("Socket did not connect within 5 seconds")), 5000);
+      socket.once("connect", connected); socket.once("connect_error", failed); socket.connect();
+    });
     return socket;
   };
   const event = (socket, name) =>

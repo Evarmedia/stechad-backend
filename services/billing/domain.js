@@ -2,8 +2,7 @@
 const fail = (status, code, message = code) => Object.assign(new Error(message), { status, code });
 const FREE_PLAN_ID = 'b1441000-0000-4000-8000-000000000001';
 const LEGACY_PLAN_ID = 'b1441000-0000-4000-8000-000000000002';
-const FEATURES = Object.freeze(['hr.core', 'hr.projects', 'hr.recruitment', 'hr.performance', 'hr.analytics', 'hr.chat']);
-const METERS = Object.freeze({ 'hr.projects': 'projects', 'hr.recruitment': 'jobs' });
+const { FEATURES, METERS } = require('../../modules/hr/features');
 const MAX_AMOUNT = 1000000000000;
 const DAY = 86400000;
 function integer(value, name, { min = 0, max = MAX_AMOUNT, nullable = false } = {}) {

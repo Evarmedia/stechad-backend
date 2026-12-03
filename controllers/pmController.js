@@ -9,7 +9,7 @@ const {
 } = require("../services/hrModels");
 const { uploadToGCP, deleteFromGCP } = require("../middleware/upload");
 const { getV4ReadSignedUrl } = require("../config/gcpStorage");
-const { formatUserResponse, generateTokens } = require("./authController");
+const { formatUserResponse } = require("../modules/hr/identity");
 const { Op } = require("sequelize");
 
 // Get project manager dashboard

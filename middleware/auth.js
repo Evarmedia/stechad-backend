@@ -27,7 +27,7 @@ const authenticate = (req, res, next) => authenticateIdentity(req, res, async ()
     const context = await resolveTenantContext({ userId: req.identity.user_id, organizationId: req.get('X-Organization-ID') });
     require('./organization').validateOrganizationInput(req, context);
     req.tenant = context; req.user = getHRIdentity(req.identity, context);
-    const feature = Object.entries({ '/analytics': 'hr.analytics', '/projects': 'hr.projects', '/jobs': 'hr.recruitment', '/applications': 'hr.recruitment', '/interviews': 'hr.recruitment', '/chat': 'hr.chat' }).find(([path]) => req.baseUrl.endsWith(path))?.[1];
+    const feature = require('../modules/hr/features').featureForRoute(req.baseUrl);
     if (feature) await require('../services/billing/subscriptions').requireAccess(context.organizationId, 'hr', { feature });
     return runWithTenant(context, next);
   } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code || (error.status === 403 ? 'MEMBERSHIP_UNAVAILABLE' : undefined) }); }

@@ -12,7 +12,7 @@ const { Op } = require("sequelize");
 const { uploadToGCP, deleteFromGCP } = require("../middleware/upload");
 const { getV4ReadSignedUrl } = require("../config/gcpStorage");
 const { toInt, toTextArray, toBool } = require("../utils/helpers");
-const { formatUserResponse } = require("./authController");
+const { formatUserResponse } = require("../modules/hr/identity");
 const { getRoleKey, ROLE_INCLUDE } = require("../utils/roleUtils");
 const {
   notifyJobPosterOfApplication,

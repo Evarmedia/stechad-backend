@@ -25,7 +25,7 @@ async function sessionView(user, organizationId) {
     // enforcement; any recorded membership also disables this legacy path.
     if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true' && process.env.TENANCY_ENFORCED !== 'true' && organizationId === undefined && !await OrganizationMembership.count({ where: { user_id: user.user_id } })) {
       const legacy = await require('../models').User.findByPk(user.user_id);
-      return { user: await require('../controllers/authController').formatUserResponse(legacy), organizations: [], active_organization_id: null };
+      return { user: await require('../modules/hr/identity').formatUserResponse(legacy), organizations: [], active_organization_id: null };
     }
     if (organizationId !== undefined) uuid(organizationId);
     const selected = organizationId || (organizations.length === 1 ? organizations[0].organization_id : null);
@@ -45,7 +45,7 @@ async function sessionView(user, organizationId) {
           const row = await Model.findOne({ where: { organization_id: selected, user_id: user.user_id } });
           if (row) hr[key] = row;
         }
-        Object.assign(data, await runWithTenant(context, () => require('../controllers/authController').formatUserResponse(hr)));
+        Object.assign(data, await runWithTenant(context, () => require('../modules/hr/identity').formatUserResponse(hr)));
       } catch (error) { if (error.status !== 403) throw error; }
     }
     return { user: data, organizations, active_organization_id: active };
