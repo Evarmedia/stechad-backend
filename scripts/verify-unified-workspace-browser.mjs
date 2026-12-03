@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 const backend = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const frontend = process.env.PHASE5_FRONTEND_ROOT && path.resolve(process.env.PHASE5_FRONTEND_ROOT);
 const databaseUrl = process.env.PRODUCT_TEST_DATABASE_URL;
+const frontendMode = process.env.WORKSPACE_FRONTEND_MODE || 'development';
+assert.ok(['development', 'production'].includes(frontendMode), 'WORKSPACE_FRONTEND_MODE must be development or production');
 assert.ok(frontend, 'PHASE5_FRONTEND_ROOT must identify the local frontend checkout');
 assert.ok(databaseUrl, 'PRODUCT_TEST_DATABASE_URL must explicitly identify a disposable local database');
 const require = createRequire(path.join(backend, 'package.json'));
@@ -197,7 +199,12 @@ try {
     await db.query(`INSERT INTO "${config.schema}".organization_memberships (membership_id,organization_id,user_id,membership_role,status,created_at,updated_at) VALUES (:id,:org,:user,'member','active',now(),now())`, { replacements: { id: thirdMembership, org: config.organizationId, user: thirdUser } });
   } finally { await db.close(); }
   await start(process.execPath, [launcher, '--serve', '--config', configPath, '--port', String(apiPort), '--frontend-port', String(webPort)], { cwd: directory, env: { PATH: process.env.PATH } }, 'Local demo API ready:');
-  await start(process.execPath, [path.join(frontend, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { cwd: frontend, env: { PATH: process.env.PATH, VITE_BACKEND_URL: `${apiOrigin}/api` } }, `${origin}/`);
+  if (frontendMode === 'production') {
+    await execute('npm', ['run', 'build'], { cwd: frontend, env: { PATH: process.env.PATH, VITE_BACKEND_URL: `${apiOrigin}/api`, TURBO_TELEMETRY_DISABLED: '1' }, timeout: 90000 });
+    await start(process.execPath, [path.join(frontend, 'scripts/preview.mjs'), '--host', '127.0.0.1', '--port', String(webPort)], { cwd: frontend, env: { PATH: process.env.PATH } }, `Preview ${origin}`);
+  } else {
+    await start(process.execPath, [path.join(frontend, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { cwd: frontend, env: { PATH: process.env.PATH, VITE_BACKEND_URL: `${apiOrigin}/api` } }, `${origin}/`);
+  }
   const profile = path.join(directory, 'chrome');
   await start(process.env.CHROME_BIN || '/usr/bin/google-chrome', ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { cwd: directory, env: { PATH: process.env.PATH } }, 'DevTools listening');
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -290,7 +297,7 @@ finally {
   }
   if (cleanupSucceeded) await rm(directory, { recursive: true, force: true });
 }
-const result = { passed: !failure, backend, frontend, apiOrigin, frontendOrigin: origin, checks, denials, consoleErrors: consoleErrors.map(item => ({ ...item, text: sanitize(item.text) })), requestCount: requests.length, processesStopped: processes.every(child => !child.pid || child.exitCode !== null || child.signalCode !== null), ...(failure ? { error: sanitize(failure.message) } : {}) };
+const result = { passed: !failure, backend, frontend, frontendMode, apiOrigin, frontendOrigin: origin, checks, denials, consoleErrors: consoleErrors.map(item => ({ ...item, text: sanitize(item.text) })), requestCount: requests.length, processesStopped: processes.every(child => !child.pid || child.exitCode !== null || child.signalCode !== null), ...(failure ? { error: sanitize(failure.message) } : {}) };
 await writeFile(path.join(evidence, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
 console.log(JSON.stringify({ ...result, evidence }, null, 2));
 if (failure) process.exitCode = 1;
