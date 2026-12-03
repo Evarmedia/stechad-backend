@@ -45,7 +45,7 @@ async function overageLines(subscription, plan, transaction) {
   }
   return result;
 }
-const TABLE_FEATURES = Object.freeze({ projects: 'hr.projects', project_talents: 'hr.projects', jobs: 'hr.recruitment', applications: 'hr.recruitment', interviews: 'hr.recruitment', kpis: 'hr.performance', kpi_appraisals: 'hr.performance', chats: 'hr.chat', messages: 'hr.chat', chat_user_states: 'hr.chat' });
+const { TABLE_FEATURES } = require('../../modules/hr/features');
 async function requireModel(model, organizationId, transaction) {
   const feature = TABLE_FEATURES[model.tableName];
   if (feature) await subscriptions.requireAccess(organizationId, 'hr', { feature, transaction });

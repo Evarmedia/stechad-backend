@@ -1,4 +1,4 @@
-const { User, Talent, ProjectManager, Admin, Invite, RolePermission } = require("../models");
+const { User, Invite, RolePermission } = require("../models");
 const sendEmail = require("../utils/sendEmail");
 const { generateOTP, generateOTPExpiry } = require("../utils/otpGenerator");
 const path = require("path");
@@ -11,7 +11,6 @@ const {
 
 const { Op } = require("sequelize");
 
-const { getV4ReadSignedUrl } = require("../config/gcpStorage");
 const { generateUniqueEmployeeId } = require("../utils/employeeId");
 const { ROLE_INCLUDE, getRoleKey, findRoleByKey } = require("../utils/roleUtils");
 
@@ -21,71 +20,8 @@ const passport = require("passport");
 const GoogleStrategy = require("passport-google-oauth20").Strategy;
 
 
-// Optionally control TTL via env (days). Default: 7 days
-const SIGNED_URL_TTL_SECONDS =
-  Number(process.env.GCS_SIGNED_URL_TTL_SECONDS) ||
-  Number(process.env.GCS_SIGNED_URL_TTL_DAYS || 7) * 24 * 3600;
-
-const associationToPlainObject = (association) => (
-  association && typeof association.toJSON === "function"
-    ? association.toJSON()
-    : { ...association }
-);
-
-// Helper function to format user response with signed URLs
-const formatUserResponse = async (user) => {
-  const data = typeof user.toJSON === "function" ? user.toJSON() : { ...user };
-  if (data.role && typeof data.role === "object") { data.role_details = data.role; data.role = data.role.role_key; }
-  delete data.password; delete data.reset_password_token; delete data.reset_password_expires;
-  if (data.admin) data.admin.is_super_admin = data.role === "super_admin";
-
-  data.effective_permissions = await require("../utils/permissions").effectivePermissions(user);
-  if (user.password !== undefined) data.has_password = Boolean(user.password);
-
-  // Add avatar URL if exists
-  if (data.avatar_object_name) {
-    try {
-      data.avatar_url = await getV4ReadSignedUrl(
-        data.avatar_object_name,
-        SIGNED_URL_TTL_SECONDS
-      );
-    } catch (e) {
-      data.avatar_url = null;
-    }
-  }
-
-  // Add Talent CV URL if exists
-  if (data.talent) {
-    data.talent = associationToPlainObject(data.talent);
-    if (data.talent.cv_object_name) {
-      try {
-        data.talent.cv_url = await getV4ReadSignedUrl(
-          data.talent.cv_object_name,
-          SIGNED_URL_TTL_SECONDS
-        );
-      } catch (e) {
-        data.talent.cv_url = null;
-      }
-    } else {
-      data.talent.cv_url = null;
-    }
-  }
-
-  // Add ProjectManager docs URL if exists (future use)
-  if (data.project_manager) {
-    data.project_manager = associationToPlainObject(data.project_manager);
-  }
-
-  return data;
-};
-
-async function publicTalentRole() {
-  const { Role, Organization } = require('../models');
-  const { STECHAD_ORGANIZATION_ID } = require('../services/tenancyInventory');
-  const organization = await Organization.findByPk(STECHAD_ORGANIZATION_ID);
-  if (organization || process.env.TENANCY_ENFORCED === 'true') return Role.findOne({ where: { organization_id: STECHAD_ORGANIZATION_ID, role_key: 'talent', is_system: true } });
-  return Role.findOne({ where: { role_key: 'talent', is_system: true } });
-}
+const { formatUserResponse } = require('../modules/hr/identity');
+const { publicTalentRole, createPublicTalent } = require('../modules/hr/enrollment');
 
 const backendUrl =
   process.env.NODE_ENV === "development"
@@ -115,12 +51,7 @@ passport.use(
           const talentRole = await publicTalentRole();
           if (!talentRole) throw new Error("Talent system role is not seeded");
           // Create a new user if they don't exist
-          user = await sequelize.transaction(async (transaction) => {
-            const created = await User.unscoped().create({ email, first_name, last_name, role_id: talentRole.role_id, is_verified: true }, { transaction });
-            await require('../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction });
-            await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: talentRole.organization_id }, transaction });
-            return created;
-          });
+          user = await createPublicTalent({ email, first_name, last_name, is_verified: true }, talentRole);
         }
 
         await sequelize.transaction(async (transaction) => {
@@ -206,12 +137,7 @@ const signup = async (req, res) => {
     }
 
     // Create a new user record if Google sign-in is not used, or new user for Google login
-    const user = await sequelize.transaction(async (transaction) => {
-      const created = await User.unscoped().create({ email, password, first_name, last_name, role_id: assignedRole.role_id }, { transaction });
-      await require('../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction });
-      await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: assignedRole.organization_id }, transaction });
-      return created;
-    });
+    const user = await createPublicTalent({ email, password, first_name, last_name }, assignedRole);
 
     // Create referral record if referral code was used
     if (referral_code) {

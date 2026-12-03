@@ -119,6 +119,30 @@ else {
     assert.equal(ordinary.data.products[0].access_reason, 'PRODUCT_ASSIGNMENT_REQUIRED');
     assert.ok(ordinary.data.products.slice(1).every(row => row.can_access === false && row.status === 'coming_soon'));
   });
+  test('HR model surface excludes platform storage and checks the actual project association entitlement', async () => {
+    const scoped = require('../services/hrModels');
+    for (const key of ['GlobalUser', 'unwrap', 'scopedOptions', 'getInstanceTenant', 'Organization', 'OrganizationMembership', 'HRProfile', 'OrganizationProduct', 'ProductAssignment', 'BillingSubscription', 'AuthSession', 'PlatformRole']) assert.equal(scoped[key], undefined, key);
+    assert.equal(scoped.User.unscoped(), scoped.User);
+    assert.equal(scoped.User.getInitialModel, undefined);
+    assert.equal(scoped.Project.name, m.Project.name);
+    const through = Object.values(m.Project.associations).find(item => item.associationType === 'BelongsToMany').through.model;
+    const registry = require('../modules/hr/features');
+    assert.equal(registry.TABLE_FEATURES[through.tableName], 'hr.projects');
+    const isolated = await organization('hr-project-feature-disabled'); const activated = await activate(isolated.organization_id);
+    const membership = await m.OrganizationMembership.findOne({ where: { organization_id: isolated.organization_id, user_id: owner.user_id } });
+    const role = activated.roles.find(item => item.role_key === 'super_admin');
+    assert.equal((await request(`/organizations/${isolated.organization_id}/products/hr/assignments/${membership.membership_id}`, { role_id: role.role_id }, 'PUT', owner, isolated.organization_id)).status, 200);
+    const context = await require('../services/tenantContext').resolveTenantContext({ userId: owner.user_id, organizationId: isolated.organization_id });
+    const repository = require('../services/tenantRepository').tenantRepository(through, context);
+    assert.deepEqual(await repository.findAll(), []);
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: isolated.organization_id } });
+    const features = structuredClone(template.features); features['hr.projects'] = { enabled: false, included_units: null, hard_limit: null, unit_amount_minor: 0 };
+    const published = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'no_projects', version: 1, features, reason: 'Isolated HR join-table feature regression' }, 'POST', operator, null);
+    assert.equal(published.status, 200, JSON.stringify(published));
+    await row.update({ plan_id: published.data.plan.plan_id });
+    await assert.rejects(repository.findAll(), error => error.code === 'FEATURE_NOT_ENTITLED');
+    assert.equal(await through.count({ where: { organization_id: isolated.organization_id } }), 0);
+  });
   test('organization settings and membership-only invitations work without an HR profile and reject tenant conflicts', async () => {
     const isolated = await organization('workspace-settings');
     const path = `/organizations/${isolated.organization_id}`;

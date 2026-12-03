@@ -33,7 +33,8 @@ async function assertFileOwnership(objectName, { write = false } = {}) {
   context = await revalidateTenantContext(context);
   const file = await fileOwner(objectName, context);
   if (!file) throw denied();
-  if (file.purpose === 'resumes' || file.purpose.includes('chat')) await require('./billing/subscriptions').requireAccess(context.organizationId, 'hr', { feature: file.purpose === 'resumes' ? 'hr.recruitment' : 'hr.chat' });
+  const feature = require('../modules/hr/features').featureForFile(file.purpose);
+  if (feature) await require('./billing/subscriptions').requireAccess(context.organizationId, 'hr', { feature });
   if (file.owner === context.userId) return file;
   if (write) throw denied();
   if (file.purpose === 'avatars' || file.chat) return file;

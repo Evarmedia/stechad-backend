@@ -1,5 +1,6 @@
 // Historical fixture; product enforcement is exercised by the product suites.
 process.env.PRODUCT_ACCESS_ENFORCED = 'false';
+process.env.AUTH_SESSIONS_ENFORCED = 'false';
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");

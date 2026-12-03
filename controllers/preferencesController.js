@@ -2,7 +2,7 @@ const { User, Attendance } = require("../services/hrModels");
 const { Op } = require("sequelize");
 const sequelize = require("../config/database");
 const { getWorkforceMoment, autoClockOutDeadline, isAfterAutoClockOut, reconcileUnclosedAttendance } = require("../utils/attendanceScheduler");
-const { formatUserResponse } = require("./authController");
+const { formatUserResponse } = require("../modules/hr/identity");
 const { afterCommit, emitUser } = require("../utils/events");
 const getPreferences = async (req, res) => res.json({ success: true, data: { user: await formatUserResponse(req.user) } });
 async function updatePreferences(req, res) {

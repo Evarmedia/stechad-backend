@@ -23,22 +23,7 @@ const PORT = process.env.PORT || 5000;
 const sequelize = require('./config/database');
 const { Reward } = require('./models');
 const authRoutes = require('./routes/authRoutes');
-const talentRoutes = require('./routes/talentRoutes');
-const pmRoutes = require('./routes/pmRoutes');
-const adminRoutes = require('./routes/adminRoutes');
-const jobsRoutes = require('./routes/jobsRoutes');
-const applicationRoutes = require('./routes/applicationRoutes');
-const projectRoutes = require('./routes/projectRoutes');
-const uploadRoutes = require('./routes/uploadRoutes');
-const notificationRoutes = require('./routes/notificationRoutes');
-const analyticsRoutes = require('./routes/analyticsRoutes');
-const exportRoutes = require('./routes/exportRoutes');
-const referralRoutes = require('./routes/referralRoutes');
-const chatRoutes = require('./routes/chatRoutes');
-const interviewRoutes = require('./routes/interviewRoutes');
-const staffRoutes = require('./routes/staffRoutes');
-const { startHolidayNotificationScheduler } = require('./utils/holidayNotifications');
-const { startAttendanceCloseScheduler } = require('./utils/attendanceScheduler');
+const hr = require('./modules/hr');
 const { migrateRoleStorage } = require('./utils/roleMigration');
 const { migrateChatStorage } = require('./utils/chatMigration');
 
@@ -167,21 +152,7 @@ app.use('/api/platform', require('./routes/platformRoutes'));
 app.use('/api', require('./routes/productRoutes'));
 app.use('/api', require('./routes/billingRoutes'));
 app.use('/api/organizations', require('./routes/organizationRoutes'));
-app.use('/api/talents', talentRoutes);
-app.use('/api/pm', pmRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/jobs', jobsRoutes);
-app.use('/api/applications', applicationRoutes);
-app.use('/api/projects', projectRoutes);
-app.use('/api/interviews', interviewRoutes);
-app.use('/api/upload', uploadRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/api/analytics', analyticsRoutes);
-app.use('/api/export', exportRoutes);
-app.use('/api/referrals', referralRoutes);
-app.use('/api/chat', chatRoutes);
-app.use('/api/staff', staffRoutes);
-app.use('/api/workforce/management', require('./routes/managementRoutes'));
+hr.mountRoutes(app);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -214,10 +185,7 @@ app.use('*', (req, res) => {
 });
 
 // Share the same authenticated event delivery with REST chat endpoints.
-const { initializeChatSocket } = require('./utils/chatSocket');
-app.set('io', io);
-require('./utils/events').setRealtime(io);
-initializeChatSocket(io);
+hr.initializeRealtime(app, io);
 
 // Database initialization
 const initializeDatabase = async () => {
@@ -251,8 +219,7 @@ const startServer = async () => {
   try {
     await initializeDatabase();
 
-    startHolidayNotificationScheduler();
-    startAttendanceCloseScheduler();
+    hr.startSchedulers();
     require('./services/billing/renewals').startScheduler();
 
     server.listen(PORT, () => {

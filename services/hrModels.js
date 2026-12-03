@@ -385,12 +385,18 @@ function facade(model) {
   let proxy;
   proxy = new Proxy(model, { get(target, key) {
     if (key === 'unscoped' || key === 'scope') return () => proxy;
-    if (key === 'getInitialModel') return () => model;
     if (methods[key]) return methods[key];
     const value = Reflect.get(target, key); return typeof value === 'function' && !['prototype', 'constructor'].includes(key) ? value.bind(target) : value;
   } });
   originals.set(proxy, model); facades.set(model, proxy); return proxy;
 }
-const exportsForHR = {};
-for (const [name, model] of Object.entries(models)) exportsForHR[name] = model === models.User || owned(model) ? facade(model) : model;
-module.exports = { ...exportsForHR, GlobalUser: models.User, getInstanceTenant: (row) => decorated.get(row), scopedOptions, unwrap };
+// Explicit product surface: platform security, membership and billing storage
+// must be accessed through their named services, never the HR compatibility ORM.
+const modelNames = [
+  'User', 'Talent', 'ProjectManager', 'Admin', 'Job', 'Application', 'Project',
+  'Interview', 'Chat', 'ChatUserState', 'Message', 'Notification', 'Setting',
+  'Invite', 'Department', 'Attendance', 'LeaveRequest', 'ExpenseClaim', 'Holiday',
+  'Kpi', 'KpiAppraisal', 'Invoice', 'RolePermission', 'Role', 'Referral', 'Reward',
+  'UserReward', 'AuditLog', 'NotificationBroadcast', 'StoredFile',
+];
+module.exports = Object.freeze(Object.fromEntries(modelNames.map(name => [name, facade(models[name])])));
