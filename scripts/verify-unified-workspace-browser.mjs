@@ -27,7 +27,7 @@ const evidence = process.env.PHASE5_EVIDENCE_DIR
   : await mkdtemp(path.join(tmpdir(), 'stechad-workspace-browser-evidence-'));
 await mkdir(evidence, { recursive: true });
 const launcher = path.join(backend, 'scripts/local-product-demo.js');
-const requests = [], exceptions = [], denials = [], checks = [], processes = [], clients = [];
+const requests = [], exceptions = [], consoleErrors = [], denials = [], checks = [], processes = [], clients = [];
 const secrets = new Set();
 let prepared = false, browser, debuggerOrigin, config;
 function sanitize(value) {
@@ -89,6 +89,7 @@ class Client {
         }
       }
       if (message.method === 'Network.responseReceived' && message.params.response.url.startsWith(apiOrigin + '/api/') && message.params.response.status >= 400) denials.push({ page: label, url: message.params.response.url, status: message.params.response.status });
+      if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') consoleErrors.push({ page: label, text: message.params.args.map(arg => arg.value || arg.description || '').join(' ') });
       if (message.method === 'Runtime.exceptionThrown') exceptions.push({
         page: label, text: message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text,
       });
@@ -125,11 +126,14 @@ class Client {
     throw new Error(`${this.label} timed out: ${expression}\n${await this.evaluate('document.body.innerText')}`);
   }
   text(value) { return this.wait(`document.body.innerText.includes(${JSON.stringify(value)})`); }
-  async click(text) {
+  async click(text, selector = "button,a") {
     // A submit button can share its label with an earlier navigation link.
-    const control = `(()=>{const root=document.querySelector('[role="alertdialog"]')||document;return [...root.querySelectorAll('button'),...root.querySelectorAll('a')].find(el=>!el.disabled&&(el.textContent.trim()===${JSON.stringify(text)}||el.getAttribute('aria-label')===${JSON.stringify(text)}))})()`;
+    const control = `(()=>{const root=document.querySelector('[role="alertdialog"]')||document;return (${JSON.stringify(selector)}==='button,a'?[...root.querySelectorAll('button'),...root.querySelectorAll('a')]:[...root.querySelectorAll(${JSON.stringify(selector)})]).find(el=>!el.disabled&&(el.textContent.trim()===${JSON.stringify(text)}||el.getAttribute('aria-label')===${JSON.stringify(text)}))})()`;
     await this.wait(`!!(${control})`);
-    await this.evaluate(`(()=>{const control=${control};control.focus();control.click();})()`);
+    await this.evaluate(`(()=>{const control=${control};control.scrollIntoView({block:'center',inline:'center',behavior:'instant'});control.focus({preventScroll:true});return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()`);
+    const point = await this.evaluate(`(()=>{const control=${control};control.scrollIntoView({block:'center',inline:'center',behavior:'instant'});control.focus({preventScroll:true});const box=control.getBoundingClientRect();return {x:box.x+box.width/2,y:box.y+box.height/2};})()`);
+    await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
   }
   async fillSelector(selector, value) {
     await this.wait(`!!document.querySelector(${JSON.stringify(selector)})`);
@@ -225,10 +229,12 @@ try {
   await owner.click('Open HR'); await owner.wait("location.pathname==='/admin'"); await owner.text('HR workspace');
   assert.equal(await owner.evaluate("document.querySelector('.hr-product-sidebar').getBoundingClientRect().top>=document.querySelector('.hr-shared-header').getBoundingClientRect().bottom-1"), true);
   await owner.screenshot('hr-navigation.png');
-  await owner.click('Workspace'); await owner.text('3 of 5 seats assigned');
-  await owner.click('Switch product'); await owner.text('CRM');
+  await owner.click('Workspace', '.workspace-nav a'); await owner.text('3 of 5 seats assigned');
+  await owner.click('Switch product'); await owner.wait("[...document.querySelectorAll('[role=menuitem]')].some(el=>el.textContent.includes('CRM'))");
   assert.equal(await owner.evaluate("[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent.includes('CRM')).getAttribute('aria-disabled')"), 'true');
   await owner.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' }); await owner.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+  await owner.wait("!document.querySelector('[role=menu]')");
+  await owner.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   checks.push('entering HR refreshes authority; preserved role routes and fixed sidebar respect shared header; future product actions disabled');
   await owner.click('Organization settings'); await owner.text('Organization details');
   await owner.fill('organization-name', 'Kora Studio Updated'); await owner.click('Save organization'); await owner.text('Organization updated');
@@ -241,18 +247,28 @@ try {
   await owner.screenshot('organization-settings.png');
   checks.push('organization rename refreshes header; member pause/restore persists; invite validation and last-owner protection are clear');
   await owner.click('Subscriptions'); await owner.text('Organization billing'); await owner.text('3 active seats / 5 purchased seats');
-  await owner.click('Workspace'); await owner.text('Your tools for Kora Studio Updated.');
-  await owner.fillSelector('select[aria-label=Organization]', config.secondOrganizationId); await owner.text('Your tools for stechad.');
+  await owner.click('Workspace', '.workspace-nav a'); await owner.text('Your tools for Kora Studio Updated.');
+  await owner.fillSelector('select[aria-label=Organization]', config.secondOrganizationId); await owner.text('Your tools for Stechad.');
   assert.equal(await owner.evaluate("document.body.innerText.includes('3 of 5 seats assigned')"), false);
   assert.equal(await owner.evaluate("[...document.querySelectorAll('.workspace-nav a')].some(el=>el.textContent==='Subscriptions')"), false);
   await owner.fillSelector('select[aria-label=Organization]', config.organizationId); await owner.text('3 of 5 seats assigned');
   checks.push('subscription management shares shell; organization switch drops previous summary and management navigation');
+  // Clear earlier rename notifications before judging the resting mobile shell.
+  await owner.evaluate("document.querySelectorAll('[toast-close]').forEach(button=>button.click())");
+  await owner.wait("!document.querySelector('[role=status][data-state=open]')");
+  await delay(350); // Radix exit animation must finish before a resting screenshot.
   await owner.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  assert.equal(await owner.evaluate('document.documentElement.scrollWidth<=innerWidth'), true); await owner.screenshot('workspace-mobile.png');
+  assert.equal(await owner.evaluate('document.documentElement.scrollWidth<=innerWidth'), true);
+  assert.equal(await owner.evaluate("getComputedStyle(document.querySelector('.workspace-signout')).display"), 'none');
+  await owner.screenshot('workspace-mobile.png');
   await owner.click('Account menu'); await owner.click('My settings'); await owner.text('My settings');
+  await owner.wait("!document.querySelector('[role=menu]')");
+  await delay(350);
   await owner.screenshot('account-mobile.png');
   checks.push('390px layout preserves organization/product/account navigation without document overflow');
   assert.deepEqual(exceptions, [], 'no uncaught browser exceptions');
+  assert.deepEqual(consoleErrors, [], 'no browser console errors');
+  checks.push('no uncaught exceptions or console errors across verified journeys');
 } catch (error) { failure = error; }
 finally {
   for (const client of clients) client.ws.close();
@@ -274,7 +290,7 @@ finally {
   }
   if (cleanupSucceeded) await rm(directory, { recursive: true, force: true });
 }
-const result = { passed: !failure, backend, frontend, apiOrigin, frontendOrigin: origin, checks, denials, requestCount: requests.length, processesStopped: processes.every(child => !child.pid || child.exitCode !== null || child.signalCode !== null), ...(failure ? { error: sanitize(failure.message) } : {}) };
+const result = { passed: !failure, backend, frontend, apiOrigin, frontendOrigin: origin, checks, denials, consoleErrors: consoleErrors.map(item => ({ ...item, text: sanitize(item.text) })), requestCount: requests.length, processesStopped: processes.every(child => !child.pid || child.exitCode !== null || child.signalCode !== null), ...(failure ? { error: sanitize(failure.message) } : {}) };
 await writeFile(path.join(evidence, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
 console.log(JSON.stringify({ ...result, evidence }, null, 2));
 if (failure) process.exitCode = 1;

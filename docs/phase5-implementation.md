@@ -9,7 +9,7 @@ The existing React/TypeScript/Vite application has shared authentication, per-ta
 ## Implementation
 
 - Shared responsive customer header and horizontal organization navigation, existing organization selector, lazy access-aware product switcher, account menu and sign-out. The HR sidebar and notification toolbar remain contextual below the shared header, with measured sticky-header offsets.
-- `/workspace` is the default authenticated home. It uses the product API without mounting HR providers, displays actual activation/access/role/subscription state, and revalidates the selected organization before opening HR. Only registered implemented products can open; CRM, Finance and Projects remain coming soon.
+- `/workspace` is the default authenticated home. It uses the product API without mounting HR providers, displays actual activation/access/role/subscription state, and revalidates the selected organization before opening HR, including browser-history transitions before private providers can mount. Only registered implemented products can open; CRM, Finance and Projects remain coming soon.
 - Existing product activation, assignment, local roles and subscription management are embedded under the shared shell. Existing HR URLs, custom-role permissions and talent onboarding stay enforced. Subscription expiry preserves workspace and billing recovery.
 - `/organization/settings` reuses organization APIs for name changes, read-only member access, member search/roles/pause/restoration/removal, membership-only invitation and confirmed leaving. Server checks retain owner/admin separation, last-owner/last-HR-admin protection and subscription seat limits. No invitation grants HR access or exposes a bearer token.
 - Password/Google sign-in defaults to workspace while explicit internal destinations remain intact. Google destination state is one-use and rejects external or ambiguous URLs. Global account security remains accessible without an HR role; HR preferences appear only with HR authority.
@@ -19,7 +19,12 @@ The existing React/TypeScript/Vite application has shared authentication, per-ta
 
 ## Verification
 
-Verification in progress. Focused workspace/redirect/request-scope frontend checks pass; initial complete frontend run 149/149. Backend billing/membership and product enforcement focused checks pass. Final full regression, source-versus-rendered QA and independent reviews will replace this checkpoint.
+- Complete backend regression: **185/185 passed**, using the disposable loopback PostgreSQL cluster and isolated owned schemas (`/tmp/stechad-phase5-final-backend.log`).
+- Complete frontend regression: **154/154 passed** across 32 files (`/tmp/stechad-phase5-final-frontend.log`), including history-entry revocation, no HR socket after password changes, organization-only invitations, stale organization responses and safe Google destinations.
+- Production frontend build passed. Existing large-chunk advisory remains.
+- TypeScript output exactly matches the Phase 4 baseline: **20 errors**. ESLint diagnostics match that baseline: **41 errors, 14 warnings** (only the command preamble differs). These checks remain failing; no new diagnostics were introduced.
+- Independent read-only Spec and Standards reviews completed. Both reported one P2 lifecycle gap: history navigation could mount HR on cached authority, and global password changes could open an unowned HR socket. Both were corrected with regressions; each reviewer rechecked and confirmed resolution with no remaining findings.
+- Real Chrome/API/Vite/PostgreSQL browser journeys and source-versus-rendered design QA are documented in the frontend `design-qa.md`; the final evidence includes desktop/mobile layouts, HR navigation, organization settings, console checks and expected last-owner rejection. No payment provider was invoked.
 
 Browser harness: `scripts/verify-unified-workspace-browser.mjs`, explicit `PHASE5_FRONTEND_ROOT`, `PRODUCT_TEST_DATABASE_URL`, optional `PHASE5_EVIDENCE_DIR` and `PHASE5_VISUAL_TARGET`. It uses newly marked disposable schemas and real managed sessions/API/Vite/Chrome, records sanitized evidence and removes its processes/schema. It never loads application credentials or calls a payment provider. The separate local preview uses its own disposable fixture.
 
