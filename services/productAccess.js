@@ -35,9 +35,32 @@ async function listOrganization(userId, organizationId, { platformRead = false }
   const products = await listCatalog();
   const activations = await OrganizationProduct.findAll({ where: { organization_id: organizationId } });
   const assignments = member ? await ProductAssignment.findAll({ where: { organization_id: organizationId, membership_id: member.membership_id } }) : [];
-  let hrAccess = false;
-  if (member) { try { await requireHRAccess({ userId, organizationId }); hrAccess = true; } catch (error) { if (error.status !== 403) throw error; } }
-  return { can_manage: member ? ['owner', 'admin'].includes(member.membership_role) : false, products: products.map((p) => { const a = activations.find((row) => row.product_key === p.product_key); const assignment = assignments.find((row) => row.product_key === p.product_key); return { ...p, activation: activationView(a), ...(platformRead ? {} : { assignment: assignmentView(assignment), can_access: p.product_key === 'hr' && hrAccess }) }; }) };
+  const canManage = member ? ['owner', 'admin'].includes(member.membership_role) : false;
+  let hrAccess = false, accessReason = null, accessRole = null, subscription = null;
+  if (member) {
+    try {
+      const access = await requireHRAccess({ userId, organizationId });
+      hrAccess = true; accessRole = access.role.name;
+    } catch (error) { if (error.status !== 403) throw error; accessReason = error.code; }
+    // A small commercial projection for the workspace, never invoices,
+    // payment methods, other members' roles or private HR records.
+    if (canManage && require('./billing/subscriptions').enabled()) {
+      try {
+        const current = await require('./billing/subscriptions').context(organizationId);
+        subscription = { status: current.state.status, can_access: current.state.allowed, plan_name: current.effectivePlan.name, seat_quantity: current.effectivePlan.plan_id !== current.plan.plan_id ? current.subscription.pending_seat_quantity : current.subscription.seat_quantity, seats_used: await require('./billing/subscriptions').seatCount(organizationId), period_end: current.subscription.period_end };
+      } catch (error) { if (error.code !== 'SUBSCRIPTION_REQUIRED') throw error; }
+    }
+  }
+  return { can_manage: canManage, products: products.map((p) => {
+    const activation = activations.find((row) => row.product_key === p.product_key);
+    const assignment = assignments.find((row) => row.product_key === p.product_key);
+    return { ...p, activation: activationView(activation), ...(platformRead ? {} : {
+      assignment: assignmentView(assignment), can_access: p.product_key === 'hr' && p.status === 'available' && hrAccess,
+      access_reason: p.status !== 'available' || p.product_key !== 'hr' ? 'PRODUCT_UNAVAILABLE' : accessReason,
+      access_role: p.product_key === 'hr' ? accessRole : null,
+      subscription: p.product_key === 'hr' ? subscription : null,
+    }) };
+  }) };
 }
 async function initializeRoles(organizationId, version, transaction) {
   const template = await ProductRoleTemplate.findOne({ where: { product_key: 'hr', version }, transaction });
