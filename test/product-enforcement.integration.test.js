@@ -12,8 +12,8 @@ else {
   const filename = require.resolve('../config/database'); require.cache[filename] = { id: filename, filename, loaded: true, exports: db };
   const messages = []; const email = require.resolve('../utils/sendEmail'); require.cache[email] = { id: email, filename: email, loaded: true, exports: async (message) => messages.push(message) };
   const m = require('../models'); let server, origin, org, owner, staff, ownerMembership, staffMembership, staffRole;
-  async function request(path, body, method = body ? 'POST' : 'GET', actor = owner) {
-    const response = await fetch(origin + path, { method, headers: { ...(actor ? { authorization: `Bearer ${actor.token}` } : {}), 'content-type': 'application/json', 'x-organization-id': org.organization_id }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  async function request(path, body, method = body ? 'POST' : 'GET', actor = owner, organizationId = org.organization_id) {
+    const response = await fetch(origin + path, { method, headers: { ...(actor ? { authorization: `Bearer ${actor.token}` } : {}), 'content-type': 'application/json', 'x-organization-id': organizationId }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, ...await response.json() };
   }
   const base = () => `/api/organizations/${org.organization_id}/products/hr`;
@@ -70,7 +70,8 @@ else {
     const created = await request('/api/organizations', { name: 'Membership only', slug: 'membership-only' }); assert.equal(created.status, 201);
     const id = created.data.organization.organization_id;
     assert.equal(await m.HRProfile.count({ where: { organization_id: id } }), 0);
-    const invitation = await request(`/api/organizations/${id}/invitations`, { email: 'new-member@enforcement.test', first_name: 'New' }); assert.equal(invitation.status, 201, JSON.stringify(invitation));
+    assert.equal((await request(`/api/organizations/${id}/invitations`, { email: 'new-member@enforcement.test', first_name: 'New' })).status, 400, 'select the newly created organization before its management request');
+    const invitation = await request(`/api/organizations/${id}/invitations`, { email: 'new-member@enforcement.test', first_name: 'New' }, 'POST', owner, id); assert.equal(invitation.status, 201, JSON.stringify(invitation));
     const token = new URL(messages.at(-1).replacements.url).searchParams.get('token');
     const accepted = await request('/api/auth/accept-invite/' + token, { password: 'Membership-only-123!', confirm_password: 'Membership-only-123!' }, 'POST', null); assert.equal(accepted.status, 201, JSON.stringify(accepted));
     assert.equal(await m.HRProfile.count({ where: { organization_id: id } }), 0); assert.equal(await m.ProductAssignment.count({ where: { organization_id: id } }), 0);

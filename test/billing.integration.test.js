@@ -17,7 +17,9 @@ else {
   process.env.PAYSTACK_SECRET_KEY = 'sk_test_disposablefake'; process.env.PAYSTACK_PUBLIC_KEY = 'pk_test_disposablefake'; process.env.PAYSTACK_TEST_TIMEOUT_MS = '2000'; process.env.FRONTEND_URL = 'http://127.0.0.1:8080';
   const gcp = require.resolve('../config/gcpStorage'); require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: () => ({ getSignedUrl: async () => ['https://storage.example.test/file'] }) }, getV4ReadSignedUrl: async () => 'https://storage.example.test/file' } };
   const m = require('../models');
-  const transactions = new Map(), providerCalls = [];
+  const transactions = new Map(), providerCalls = [], invitationMessages = [];
+  const emailTransport = require.resolve('../utils/sendEmail');
+  require.cache[emailTransport] = { id: emailTransport, filename: emailTransport, loaded: true, exports: async value => invitationMessages.push(value) };
   let providerServer, server, io, origin, owner, operator, member, org, other, plan, template, serial = 1000, hang = false, automaticPending = false;
   const sockets = [];
   const root = require('node:path').resolve(__dirname, '..');
@@ -103,6 +105,42 @@ else {
     assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${own.membership_id}`, { role_id: role.role_id }, 'PUT')).status, 200);
     assert.equal((await request('/staff/profile')).status, 200);
     assert.equal((await migration('apply')).ok, true); assert.equal((await subscribed()).plan.plan_key, 'free', 'later activations never become legacy on cutover rerun');
+  });
+  test('workspace catalog explains access without exposing billing details to ordinary members', async () => {
+    const ownerView = await request(`/organizations/${org.organization_id}/products`);
+    assert.equal(ownerView.status, 200); const hr = ownerView.data.products[0];
+    assert.equal(hr.can_access, true); assert.equal(hr.access_role, 'Super Admin');
+    assert.equal(hr.subscription.plan_name, 'HR Free'); assert.equal(hr.subscription.seats_used, 1);
+    assert.equal(hr.subscription.seat_quantity, 5);
+    assert.equal(JSON.stringify(ownerView.data).includes('encrypted_authorization'), false);
+    const ordinary = await request(`/organizations/${org.organization_id}/products`, undefined, 'GET', member);
+    assert.equal(ordinary.status, 200); assert.equal(ordinary.data.can_manage, false);
+    assert.equal(ordinary.data.products[0].subscription, null);
+    assert.equal(ordinary.data.products[0].access_reason, 'PRODUCT_ASSIGNMENT_REQUIRED');
+    assert.ok(ordinary.data.products.slice(1).every(row => row.can_access === false && row.status === 'coming_soon'));
+  });
+  test('organization settings and membership-only invitations work without an HR profile and reject tenant conflicts', async () => {
+    const isolated = await organization('workspace-settings');
+    const path = `/organizations/${isolated.organization_id}`;
+    assert.equal(await m.HRProfile.count({ where: { organization_id: isolated.organization_id } }), 0);
+    const viewed = await request(path, undefined, 'GET', owner, isolated.organization_id);
+    assert.equal(viewed.status, 200); assert.equal(viewed.data.can_manage, true);
+    const changed = await request(path, { name: 'Updated workspace' }, 'PATCH', owner, isolated.organization_id);
+    assert.equal(changed.status, 200); assert.equal(changed.data.organization.name, 'Updated workspace');
+    assert.equal((await request(path, { name: 'Wrong header' }, 'PATCH', owner, org.organization_id)).status, 400);
+    assert.equal((await request(path, { name: 'Wrong body', organization_id: org.organization_id }, 'PATCH', owner, isolated.organization_id)).status, 400);
+    assert.equal((await request(path, { name: 'No membership' }, 'PATCH', member, isolated.organization_id)).status, 403);
+    assert.equal((await request(`/organizations/${org.organization_id}`, { name: 'Ordinary member' }, 'PATCH', member)).status, 403);
+    assert.equal((await request(path + '/members', undefined, 'GET', owner, isolated.organization_id)).data.members.length, 1);
+    const invited = await request(path + '/invitations', { email: 'workspace-invite@example.test', membership_role: 'member', hr_access_requested: false }, 'POST', owner, isolated.organization_id);
+    assert.equal(invited.status, 201, JSON.stringify(invited));
+    assert.equal(invited.data.invitation.hr_access_requested, false); assert.equal(invited.data.invitation.role_id, null);
+    assert.equal(invited.data.invitation.token, undefined); assert.equal(invited.data.invitation.token_hash, undefined);
+    assert.equal(invitationMessages.length, 1);
+    assert.equal(await m.HRProfile.count({ where: { organization_id: isolated.organization_id } }), 0);
+    assert.equal(await m.OrganizationProduct.count({ where: { organization_id: isolated.organization_id } }), 0);
+    assert.equal((await request(path + '/leave', {}, 'POST', owner, isolated.organization_id)).code, 'LAST_OWNER_REQUIRED');
+    assert.equal((await m.AuditLog.findOne({ where: { organization_id: isolated.organization_id, action: 'organization.settings_updated' } })).actor_user_id, owner.user_id);
   });
   test('plan versions are immutable and catalog management requires live platform authority and MFA', async () => {
     assert.equal((await request('/platform/billing/products/hr/plans', { ...template, reason: 'forgery' })).status, 403);

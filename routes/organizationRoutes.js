@@ -1,11 +1,19 @@
 const router = require('express').Router();
 const { authenticateIdentity } = require('../middleware/auth');
 const service = require('../services/organizationMembership');
-const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.message, code: error.code }); } };
+const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code }); } };
 router.use(authenticateIdentity);
+router.use('/:organizationId', (req, res, next) => {
+  try {
+    service.uuid(req.params.organizationId);
+    if (req.headers['x-organization-id'] !== undefined && req.headers['x-organization-id'] !== req.params.organizationId) throw service.fail('Conflicting organization identifier', 400, 'ORGANIZATION_CONFLICT');
+    require('../middleware/organization').validateOrganizationInput(req, { organizationId: req.params.organizationId });
+    next();
+  } catch (error) { res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
+});
 router.get('/', wrap(async (req, res) => res.json({ success: true, data: { organizations: await service.listOrganizations(req.user.user_id) } })));
 router.post('/', wrap(async (req, res) => res.status(201).json({ success: true, data: await service.createOrganization(req.user, req.body) })));
-router.get('/:organizationId', wrap(async (req, res) => { const membership = await service.requireMembership(req.user.user_id, req.params.organizationId); res.json({ success: true, data: { organization: membership.organization } }); }));
+router.get('/:organizationId', wrap(async (req, res) => { const membership = await service.requireMembership(req.user.user_id, req.params.organizationId); res.json({ success: true, data: { organization: membership.organization, can_manage: ['owner', 'admin'].includes(membership.membership_role) } }); }));
 router.patch('/:organizationId', wrap(async (req, res) => {
   service.uuid(req.params.organizationId);
   const sequelize = require('../config/database');
