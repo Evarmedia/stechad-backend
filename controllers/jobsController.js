@@ -5,6 +5,8 @@ const { hasHRCapability } = require('../utils/permissions');
 const { getRoleKey } = require('../utils/roleUtils');
 
 const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
+// Recruiters see every job in the organization; talents see open jobs only.
+const managesJobs = (user) => hasHRCapability(user, 'hr.recruitment', ['admin', 'super_admin', 'project_manager']);
 
 // This is an intentional unauthenticated publication boundary. Never include
 // private associations or serialize a complete HR Job instance here.
@@ -59,9 +61,12 @@ const getJobs = async (req, res) => {
     } = req.query;
 
     let where = {};
+    const manager = await managesJobs(req.user);
 
     // Apply filters
-    if (status) {
+    if (!manager) {
+      where.status = 'active';
+    } else if (status) {
       where.status = status;
     }
     
@@ -97,7 +102,7 @@ const getJobs = async (req, res) => {
 
     const jobs = await Job.findAndCountAll({
       where: Object.keys(where).length > 0 ? where : undefined,
-      include: [
+      include: manager ? [
         {
           model: User,
           as: 'poster',
@@ -108,7 +113,7 @@ const getJobs = async (req, res) => {
             attributes: ['company']
           }]
         }
-      ],
+      ] : [],
       ...pagination,
       order: [['posted_at', 'DESC']],
       distinct: true
@@ -127,10 +132,10 @@ const getJobs = async (req, res) => {
       }
     });
   } catch (error) {
+    console.error('Failed to get organization jobs:', error.name, error.message);
     res.status(500).json({
       success: false,
-      message: 'Failed to get jobs',
-      error: error.message
+      message: 'Failed to get jobs'
     });
   }
 };
@@ -139,10 +144,11 @@ const getJobs = async (req, res) => {
 const getJobById = async (req, res) => {
   try {
     const { jobs_id } = req.params;
+    const manager = await managesJobs(req.user);
 
     const job = await Job.findOne({
-      where: { jobs_id },
-      include: [
+      where: manager ? { jobs_id } : { jobs_id, status: 'active' },
+      include: !manager ? [] : [
         // 🔹 Job poster
         {
           model: User,
@@ -167,6 +173,7 @@ const getJobById = async (req, res) => {
               // 🔧 FIX: applicant is Talent, not User
               model: Talent,
               as: "applicant",
+              attributes: ["talent_id", "user_id"],
               include: [
                 {
                   model: User,
@@ -178,6 +185,8 @@ const getJobById = async (req, res) => {
           ],
         },
       ],
+      // One job row, so joins need no LIMIT subquery (which breaks nested includes).
+      subQuery: false,
     });
 
     if (!job) {
@@ -197,7 +206,6 @@ const getJobById = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to get job details",
-      error: error.message,
     });
   }
 };

@@ -7,9 +7,11 @@ const express = require('express');
  */
 
 const { authenticate, authorize } = require('../middleware/auth');
-const { getPublicJobs, getPublicJobById, getJobApplicants, getJobStats, updateJob, deleteJob } = require('../controllers/jobsController');
+const { getPublicJobs, getPublicJobById, getJobs, getJobById, getJobApplicants, getJobStats, updateJob, deleteJob } = require('../controllers/jobsController');
 
 const router = express.Router();
+// Signed-in HR job browsing: recruiters manage jobs, talents apply to them.
+const organizationJobs = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizeAnyPermission('hr.recruitment', 'hr.talent') : authorize('admin', 'project_manager', 'talent'))(req, res, next);
 const productRecruitment = (req, res, next) => (process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? require('../middleware/auth').authorizePermission('hr.recruitment') : require('../middleware/auth').authorize('admin', 'project_manager'))(req, res, next);
 
 /**
@@ -146,6 +148,23 @@ router.get('/', getPublicJobs);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
+/**
+ * @swagger
+ * /jobs/organization:
+ *   get:
+ *     summary: List the selected organization's jobs (recruiters see every status; talents see active jobs)
+ *     tags: [Jobs]
+ *     security:
+ *       - bearerAuth: []
+ * /jobs/organization/{jobs_id}:
+ *   get:
+ *     summary: Get one of the selected organization's jobs
+ *     tags: [Jobs]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get('/organization', authenticate, organizationJobs, getJobs);
+router.get('/organization/:jobs_id', authenticate, organizationJobs, getJobById);
 router.get('/:jobs_id', getPublicJobById);
 
 /**
