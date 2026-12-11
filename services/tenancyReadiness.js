@@ -19,11 +19,12 @@ async function assertApplicationReady(sequelize) {
   // Release tenancy's dedicated connection before checking session models; this
   // also works with a single-connection pool in serverless deployments.
   const tenancy = await assertTenancyReady(sequelize);
+  const identity = await require('./legacyIdentityColumns').assertIdentityStorage(sequelize, require('../models'));
   const sessions = await require('./authSessions').assertSessionStorageReady();
   const products = process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? await assertProductAccessReady(sequelize) : null;
   const billing = process.env.BILLING_ENFORCED === 'true' ? await assertBillingReady(sequelize) : null;
   const platform = await assertPlatformStorageReady(sequelize);
-  return { tenancy, sessions, products, billing, platform };
+  return { tenancy, identity, sessions, products, billing, platform };
 }
 // Additive platform storage introduced after the explicit cutovers. Serverless
 // deployments do not run migrations at startup, so report a missing migration

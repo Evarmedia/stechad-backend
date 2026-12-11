@@ -77,7 +77,8 @@ else {
     await models.PlatformMfaCredential.update({ pending_expires_at: new Date(Date.now() - 1000) }, { where: { user_id: user.user_id } });
     assert.equal((await request('/mfa/confirm', 'POST', { code: authenticator(setup.data.secret) })).code, 'MFA_ENROLLMENT_EXPIRED');
     const fresh = await request('/mfa/enroll', 'POST', {}); enrolledSecret = fresh.data.secret;
-    const confirmed = await request('/mfa/confirm', 'POST', { code: authenticator(enrolledSecret) });
+    const confirmationCode = authenticator(enrolledSecret);
+    const confirmed = await request('/mfa/confirm', 'POST', { code: confirmationCode });
     assert.equal(confirmed.status, 200, confirmed.code); recoveryCodes = confirmed.data.recovery_codes;
     assert.equal(recoveryCodes.length, 10); assert.equal(new Set(recoveryCodes).size, 10);
     assert.ok(Date.parse(confirmed.data.assurance_expires_at) <= Date.now() + 15 * 60000);
@@ -87,7 +88,7 @@ else {
     const recovery = await models.PlatformRecoveryCode.findAll({ where: { user_id: user.user_id } });
     assert.ok(recovery.every((entry) => !recoveryCodes.includes(entry.code_hash)));
     assert.equal((await request('/users')).status, 200);
-    assert.equal((await request('/mfa/verify', 'POST', { code: authenticator(enrolledSecret) })).code, 'MFA_INVALID_CODE', 'confirmation timestep cannot be replayed');
+    assert.equal((await request('/mfa/verify', 'POST', { code: confirmationCode })).code, 'MFA_INVALID_CODE', 'confirmation timestep cannot be replayed');
     const second = await require('../services/authSessions').createSession(user);
     assert.equal((await request('/users', 'GET', null, second.token)).code, 'MFA_REQUIRED');
     const verified = await request('/mfa/verify', 'POST', { recovery_code: recoveryCodes[0] }, second.token); assert.equal(verified.status, 200);

@@ -17,6 +17,8 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'platform_recovery_codes', 'platform_session_assurances',
   'products', 'product_role_templates', 'product_access_migration_state',
   'billing_plans', 'billing_webhooks', 'billing_migration_state',
+  // Last values of contracted legacy HR columns, keyed by global user (ADR 0001).
+  'legacy_user_columns_archive',
 ]);
 // Scoped platform billing records own composite constraints in their migration;
 // they must never enter the HR facade or the legacy HR ownership backfill.

@@ -16,6 +16,7 @@ async function migrateTenancy(client, { schema, mode }) {
     const known = new Set(['users', 'organizations', 'organization_memberships', 'hr_profiles', 'identity_audit_logs', 'SequelizeMeta', 'tenancy_migration_state', ...GLOBAL_SECURITY_TABLES, ...PLATFORM_TENANT_TABLES, ...TENANT_TABLES]);
     const unclassifiedTables = [...existing].filter((name) => !known.has(name));
     if (!existing.has('users') || !existing.has('roles')) throw new Error('Legacy users and roles tables must exist; run existing migrations first');
+    if (mode === 'apply' && existing.has('legacy_user_columns_archive')) throw new Error('Legacy identity columns are contracted; the tenancy cutover is complete and apply can no longer run (use --verify)');
     if (existing.has('tenancy_migration_state') && !(await run(`SELECT 1 FROM ${table('tenancy_migration_state')} WHERE migration_key='phase1-stechad'`)).rowCount) throw new Error('Tenancy migration checkpoint is missing; refusing to infer legacy users');
     const owned = TENANT_TABLES.filter((name) => existing.has(name));
     const inventory = {};

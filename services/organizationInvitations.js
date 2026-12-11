@@ -90,7 +90,8 @@ async function acceptInvitation({ token, input, identity }) {
       const policy = require('../utils/passwordPolicy').passwordError(password);
       if (policy) throw fail(policy, 400);
       // Possession of the emailed single-use token verifies this new identity's email.
-      user = await User.unscoped().create({ email: invite.email, password, role_id: role?.role_id || null, first_name: input.first_name || invite.first_name, last_name: input.last_name || invite.last_name, is_verified: true }, { transaction });
+      // HR roles live on the organization's HR profile; pre-cutover fixtures keep the legacy column.
+      user = await User.unscoped().create({ email: invite.email, password, ...(process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? {} : { role_id: role?.role_id || null }), first_name: input.first_name || invite.first_name, last_name: input.last_name || invite.last_name, is_verified: true }, { transaction });
     }
     let membership = await OrganizationMembership.findOne({ where: { organization_id: invite.organization_id, user_id: user.user_id }, transaction, lock: transaction.LOCK.UPDATE });
     if (membership?.status === 'active') throw fail('This user is already an active member', 409);

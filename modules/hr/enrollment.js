@@ -11,8 +11,12 @@ async function publicTalentRole() {
 // Called only after the identity adapter has validated the enrollment channel.
 async function createPublicTalent(values, role) {
   return sequelize.transaction(async transaction => {
-    const created = await User.unscoped().create({ ...values, role_id: role.role_id }, { transaction });
-    await require('../../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction });
+    // HR state belongs to the organization's HR profile, never the global identity.
+    const { PROFILE_FIELDS } = require('../../services/tenancyInventory');
+    const identity = Object.fromEntries(Object.entries(values).filter(([key]) => !PROFILE_FIELDS.includes(key)));
+    const profile = Object.fromEntries(Object.entries(values).filter(([key]) => PROFILE_FIELDS.includes(key) && key !== 'role_id'));
+    const created = await User.unscoped().create(identity, { transaction });
+    await require('../../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction, roleId: role.role_id, profile });
     await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: role.organization_id }, transaction });
     return created;
   });
