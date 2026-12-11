@@ -65,7 +65,8 @@ async function request(req) {
     await organizationAudit(req.identity, organizationId, 'support_access.requested', created.grant_id, { duration_minutes: duration, reason }, transaction);
     return { grant: created, organization: org };
   }));
-  await notifyOwners(organization, grant, req.identity).catch(() => {});
+  // Email is best-effort: the request is already stored and visible in organization settings.
+  await notifyOwners(organization, grant, req.identity).catch((error) => console.error('Support access owner notification failed:', error.message));
   return { grant: view(grant) };
 }
 async function listOwn(req) {
@@ -140,8 +141,7 @@ async function listForOrganization(actor, organizationId) {
 async function decide(actor, organizationId, id, action, input = {}) {
   grantId(id);
   return runWithoutTenant(() => sequelize.transaction(async (transaction) => {
-    await models().Organization.findByPk(organizationId, { transaction, lock: transaction.LOCK.UPDATE });
-    await requireMembership(actor.user_id, organizationId, { manage: true, transaction });
+    await require('./organizationJoinRequests').lockManagedOrganization(actor, organizationId, transaction);
     const row = await models().SupportAccessGrant.findOne({ where: { grant_id: id, organization_id: organizationId }, transaction, lock: transaction.LOCK.UPDATE });
     if (!row) throw fail('Support access not found', 404);
     const current = state(row), now = new Date();
@@ -158,7 +158,11 @@ async function decide(actor, organizationId, id, action, input = {}) {
         await row.update({ status: 'rejected', decided_at: now, decided_by_user_id: actor.user_id }, { transaction });
       }
     }
-    await organizationAudit(actor, organizationId, `support_access.${action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked'}`, row.grant_id, action === 'approve' ? { duration_minutes: row.duration_minutes, expires_at: row.expires_at } : {}, transaction);
+    const outcome = { approve: 'approved', reject: 'rejected', revoke: 'revoked' }[action];
+    const changes = action === 'approve' ? { duration_minutes: row.duration_minutes, expires_at: row.expires_at } : {};
+    await organizationAudit(actor, organizationId, `support_access.${outcome}`, row.grant_id, changes, transaction);
+    // The platform trail records the customer's decision too, so it shows each grant end to end.
+    await authorization.audit(actor, `platform.support.${outcome}`, 'SupportAccessGrant', row.grant_id, { organization_id: organizationId, ...changes }, transaction);
     return { grant: view(row) };
   }));
 }

@@ -94,6 +94,7 @@ else {
     assert.equal((await read(grant.grant_id, 'payroll')).code, 'SUPPORT_RESOURCE_UNKNOWN');
     assert.equal((await fetch(`${origin}/api/platform/support-access/${grant.grant_id}/people`, { method: 'PATCH', headers: { authorization: `Bearer ${operator.token}`, 'content-type': 'application/json' }, body: '{}' })).status, 404, 'there are no write routes');
     assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.support.read' } }), 3);
+    assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.support.approved' } }), 1, 'customer decisions reach the platform audit trail');
     assert.equal(await m.AuditLog.count({ where: { organization_id: org.organization_id, action: 'support_access.read' } }), 3, 'the customer sees each read');
 
     await m.SupportAccessGrant.update({ decided_at: new Date(Date.now() - 30 * 60000), expires_at: new Date(Date.now() - 10 * 60000) }, { where: { grant_id: grant.grant_id } });

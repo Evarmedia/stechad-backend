@@ -154,17 +154,25 @@ const frontendUrl =
     ? process.env.FRONTEND_URL
     : process.env.FRONTEND_PROD_URL;
 
+// One transaction: the identity exists only if its talent enrollment (talent flow) succeeded.
+async function createGoogleIdentity(profile, businessAccount) {
+  const { publicTalentRole, enrollPublicTalent } = require('../modules/hr/enrollment');
+  const role = businessAccount ? null : await publicTalentRole();
+  if (!businessAccount && !role) throw new Error('Talent system role is not seeded');
+  return require('../config/database').transaction(async (transaction) => {
+    const user = await require('../models').User.unscoped().create({ ...profile, is_verified: true, last_login: new Date() }, { transaction });
+    if (role) await enrollPublicTalent(user, role, { transaction });
+    await require('../utils/audit').recordAudit({ action: 'auth.login', target_type: 'User', target_id: user.user_id, actor: user }, transaction);
+    return user;
+  });
+}
+
 router.get('/google/callback', asyncRoute(async (req, res, next) => {
   req.oauthAttemptId = await oauth.bindCallback(req);
   return passport.authenticate('google', { session: false }, (error, user) => {
     if (error || !user) return res.status(400).json({ success: false, message: 'Google authentication failed' });
     Promise.resolve().then(async () => {
-      if (user.createdByGoogle && await oauth.returnPath(req.oauthAttemptId) !== '/google-auth/account') {
-        const { publicTalentRole, enrollPublicTalent } = require('../modules/hr/enrollment');
-        const role = await publicTalentRole();
-        if (!role) throw new Error('Talent system role is not seeded');
-        await require('../config/database').transaction((transaction) => enrollPublicTalent(user, role, { transaction }));
-      }
+      if (user.newGoogleIdentity) user = await createGoogleIdentity(user.newGoogleIdentity, await oauth.returnPath(req.oauthAttemptId) === '/google-auth/account');
       const { code, returnTo } = await oauth.complete(req.oauthAttemptId, user);
       res.clearCookie(oauth.cookieName, { ...oauth.cookieOptions(), maxAge: undefined });
       res.set('Cache-Control', 'no-store');

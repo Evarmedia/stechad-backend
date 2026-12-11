@@ -28,8 +28,10 @@ const requestView = (row, { includeUser = false, includeOrganizationId = false }
   ...(includeUser && row.user ? { user: { user_id: row.user.user_id, email: row.user.email, first_name: row.user.first_name, last_name: row.user.last_name } } : {}),
 });
 
+// Authorize before locking, so outsiders cannot hold another tenant's row; re-check under the lock.
 async function lockManagedOrganization(actor, organizationId, transaction) {
   uuid(organizationId);
+  await requireMembership(actor.user_id, organizationId, { manage: true, transaction });
   const organization = await models().Organization.findByPk(organizationId, { transaction, lock: transaction.LOCK.UPDATE });
   await requireMembership(actor.user_id, organizationId, { manage: true, transaction });
   return organization;
@@ -141,4 +143,4 @@ async function decideJoinRequest(actor, organizationId, requestId, decision) {
   }));
 }
 
-module.exports = { normalizeCode, getJoinCode, setJoinCodeEnabled, rotateJoinCode, submitJoinRequest, listOwnJoinRequests, cancelOwnJoinRequest, listOrganizationJoinRequests, decideJoinRequest };
+module.exports = { normalizeCode, getJoinCode, setJoinCodeEnabled, rotateJoinCode, submitJoinRequest, listOwnJoinRequests, cancelOwnJoinRequest, listOrganizationJoinRequests, decideJoinRequest, lockManagedOrganization };

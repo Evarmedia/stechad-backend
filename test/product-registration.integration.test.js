@@ -74,5 +74,10 @@ else {
     assert.deepEqual(await google('business@registration.test', '/google-auth/account'), { verified: true, memberships: 0, talent: 0 });
     assert.deepEqual(await google('candidate@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 });
     assert.deepEqual(await google('business@registration.test', '/google-auth'), { verified: true, memberships: 0, talent: 0 }, 'returning business accounts are never enrolled');
+    const enrollment = require('../modules/hr/enrollment'), original = enrollment.enrollPublicTalent;
+    enrollment.enrollPublicTalent = async () => { throw new Error('enrollment unavailable'); };
+    try { await assert.rejects(google('retry@registration.test', '/google-auth')); } finally { enrollment.enrollPublicTalent = original; }
+    assert.equal(await m.User.unscoped().count({ where: { email: 'retry@registration.test' } }), 0, 'a failed enrollment leaves no identity behind');
+    assert.deepEqual(await google('retry@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 }, 'retrying enrolls the candidate');
   });
 }

@@ -47,11 +47,9 @@ passport.use(
         let user = await User.unscoped().findOne({ where: emailWhere(email), paranoid: false });
         if (user && (!user.is_active || user.deleted_at)) throw new Error("Account is unavailable");
 
-        if (!user) {
-          // The callback decides talent enrollment from the browser's chosen flow.
-          user = await User.unscoped().create({ email, first_name, last_name, is_verified: true });
-          user.createdByGoogle = true;
-        }
+        // A new identity is created by the callback, together with talent enrollment
+        // when the browser chose the talent flow, so a failure leaves nothing behind.
+        if (!user) return done(null, { newGoogleIdentity: { email, first_name, last_name } });
 
         await sequelize.transaction(async (transaction) => {
           await user.update({ is_verified: true, last_login: new Date() }, { transaction });
@@ -81,12 +79,6 @@ const signup = async (req, res) => {
 
     if (googleSignIn) return res.status(403).json({ success: false, message: "Use the Google authentication redirect to sign in" });
     if (!["talent", "account"].includes(role)) return res.status(403).json({ success: false, message: "Accounts for this role require an administrator invitation" });
-    if (!googleSignIn && role === "super_admin") {
-      return res.status(403).json({
-        success: false,
-        message: "Super Admin accounts can only be created with the manual seed command",
-      });
-    }
 
     // If Google sign-in is used, skip password check (no password needed for Google sign-in)
     if (!googleSignIn) {
