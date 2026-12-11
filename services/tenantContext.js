@@ -46,7 +46,8 @@ async function revalidateTenantContext(context = getTenantContext(), options = {
 // A plain identity view for compatibility serializers. Credentials remain on User;
 // callers must route employment writes to HRProfile, never save this projection.
 function getHRIdentity(user, context = getTenantContext()) {
-  const identity = typeof user.get === 'function' ? user.get({ plain: true }) : { ...user };
+  // Copy: get({ plain: true }) can return the instance's own dataValues, which must not be mutated.
+  const identity = { ...(typeof user.get === 'function' ? user.get({ plain: true }) : user) };
   const profile = typeof context.hrProfile.get === 'function' ? context.hrProfile.get({ plain: true }) : context.hrProfile;
   for (const field of PROFILE_FIELDS) identity[field] = profile[field];
   identity.organization_id = context.organizationId;

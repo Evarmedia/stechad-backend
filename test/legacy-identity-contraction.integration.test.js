@@ -75,6 +75,7 @@ test('contracting legacy identity columns preserves HR access, profiles and real
     const me = await request('/auth/me', legacy, undefined, 'GET', STECHAD);
     assert.equal(me.status, 200, JSON.stringify(me));
     assert.equal(me.data.user.role, 'super_admin'); assert.equal(me.data.user.job_title, 'Preserved demo HR profile');
+    assert.equal(me.data.user.has_password, true, 'contracted identities still report their password');
 
     const owner = await login(config.accounts.owner.email);
     const products = `/organizations/${config.organizationId}/products`;
