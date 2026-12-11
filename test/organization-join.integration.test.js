@@ -29,6 +29,9 @@ else {
     process.env.TENANCY_ENFORCED = 'true';
     process.env.GOOGLE_CLIENT_ID = 'test-client'; process.env.GOOGLE_CLIENT_SECRET = 'test-secret';
     await db.createSchema(schema); await db.sync();
+    // Real tenancy constraints, e.g. audit actors must be members of the audited organization.
+    await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await require('node:util').promisify(require('node:child_process').execFile)(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
     orgA = await models.Organization.create({ slug: 'join-a', name: 'Join A' });
     orgB = await models.Organization.create({ slug: 'join-b', name: 'Join B' });
     const user = (email, verified = true) => models.User.create({ email, password: 'Existing-pass123!', is_verified: verified });
@@ -38,6 +41,8 @@ else {
       await models.OrganizationMembership.create({ user_id: u.user_id, organization_id: org.organization_id, membership_role: role });
     }
     const express = require('express'); const app = express(); app.use(express.json());
+    // Same audit composition as server.js.
+    require('../utils/audit').installAuditing(models); app.use('/api', require('../utils/audit').auditContext);
     app.use('/api/organizations', require('../routes/organizationRoutes'));
     server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
   });

@@ -126,6 +126,9 @@ else {
     }
     const created = await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' });
     assert.equal(created.status, 201, JSON.stringify(created.body));
+    const taken = await request('/api/organizations', member, { name: 'Copy', slug: 'new-company' });
+    assert.equal(taken.status, 409); assert.equal(taken.body.code, 'ORGANIZATION_SLUG_TAKEN');
+    assert.match(taken.body.message, /web address is already taken/);
     const org = created.body.data.organization;
     const me = await request('/api/auth/me', member, undefined, 'GET', org);
     assert.equal(me.body.data.user.role, 'staff'); assert.equal(created.body.data.membership.membership_role, 'owner');
