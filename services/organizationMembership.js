@@ -61,7 +61,10 @@ async function createOrganization(actor, input) {
   const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : '';
   if (!name || name.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) throw fail('A valid organization name and slug are required', 400);
   return sequelize.transaction(async (transaction) => {
-    const organization = await Organization.create({ name, slug }, { transaction });
+    const organization = await Organization.create({ name, slug }, { transaction }).catch((error) => {
+      if (error.name === 'SequelizeUniqueConstraintError') throw fail('That web address is already taken. Choose a different one.', 409, 'ORGANIZATION_SLUG_TAKEN');
+      throw error;
+    });
     const membership = await OrganizationMembership.create({ organization_id: organization.organization_id, user_id: actor.user_id, membership_role: 'owner' }, { transaction });
     if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
       await audit(actor, organization.organization_id, 'organization.created', organization.organization_id, {}, transaction);

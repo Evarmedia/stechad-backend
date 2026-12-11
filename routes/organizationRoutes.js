@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { authenticateIdentity } = require('../middleware/auth');
 const service = require('../services/organizationMembership');
-const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code }); } };
+const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { if (!error.status) console.error(`Organization request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message); res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code }); } };
 router.use(authenticateIdentity);
 const joins = require('../services/organizationJoinRequests');
 // Per-identity throttle: a join code is not a credential, but guessing must stay impractical.
