@@ -71,6 +71,22 @@ else {
     assert.deepEqual(b.data.jobs.map((j) => j.jobs_id), [activeB.jobs_id]);
     assert.equal((await request('/jobs?organization_slug=missing')).status, 404);
   });
+  test('signed-in HR job lists and details show only the selected organization', async () => {
+    const ids = (response) => response.data.jobs.map((j) => j.jobs_id).sort();
+    const a = await privateRequest('/jobs/organization', orgA);
+    assert.equal(a.status, 200, JSON.stringify(a));
+    assert.deepEqual(ids(a), [activeA.jobs_id, draftA.jobs_id].sort());
+    assert.deepEqual(ids(await privateRequest('/jobs/organization', orgB, otherPmUser)), [activeB.jobs_id]);
+    const draft = await privateRequest(`/jobs/organization/${draftA.jobs_id}`, orgA); assert.equal(draft.data?.title, 'Secret draft', JSON.stringify(draft));
+    assert.equal((await privateRequest(`/jobs/organization/${activeB.jobs_id}`, orgA)).status, 404);
+    // Talents browse their organization's open jobs only, without other applicants.
+    assert.deepEqual(ids(await privateRequest('/jobs/organization?status=draft', orgA, talentUser)), [activeA.jobs_id]);
+    assert.equal((await privateRequest(`/jobs/organization/${draftA.jobs_id}`, orgA, talentUser)).status, 404);
+    const seen = await privateRequest(`/jobs/organization/${activeA.jobs_id}`, orgA, talentUser);
+    assert.equal(seen.status, 200); assert.equal(seen.data.applications, undefined);
+    assert.equal((await privateRequest('/jobs/organization', orgB, bOnly)).status, 403);
+    assert.equal((await request('/jobs/organization')).status, 401);
+  });
   test('HR project CRUD, counts, assignments and talent access stay in the selected organization', async () => {
     assert.equal((await privateRequest('/projects', orgA, shared, 'POST', { title: 'Forged', organization_id: orgB.organization_id })).status, 400);
     const a = await privateRequest('/projects', orgA, shared, 'POST', { title: 'A project', project_managers_id: pmA.project_managers_id, talent_ids: [talentA.talent_id] });
