@@ -29,11 +29,13 @@ async function sessionView(user, organizationId) {
     }
     if (organizationId !== undefined) uuid(organizationId);
     const selected = organizationId || (organizations.length === 1 ? organizations[0].organization_id : null);
-    const data = user.get ? user.get({ plain: true }) : { ...user };
+    // get({ plain: true }) can return the instance's own dataValues; copy before deleting fields.
+    const data = { ...(user.get ? user.get({ plain: true }) : user) };
+    const hasPassword = Boolean(data.password);
     const { PROFILE_FIELDS } = require('./tenancyInventory');
     for (const field of PROFILE_FIELDS) delete data[field];
     delete data.password; delete data.reset_password_token; delete data.reset_password_expires;
-    data.role = null; data.role_details = null; data.effective_permissions = []; data.has_password = Boolean(user.password);
+    data.role = null; data.role_details = null; data.effective_permissions = []; data.has_password = hasPassword;
     let active = null;
     if (selected && organizations.some((org) => org.organization_id === selected)) {
       active = selected;
