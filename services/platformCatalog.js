@@ -5,6 +5,7 @@ const PERMISSIONS = Object.freeze([
   'platform.grants.read', 'platform.grants.manage', 'platform.audit.read',
   'platform.products.read', 'platform.products.manage', 'platform.products.provision',
   'platform.billing.read', 'platform.billing.manage', 'platform.billing.provision',
+  'platform.support.read', 'platform.support.request',
 ]);
 const ROLES = Object.freeze([
   { role_id: '41ad1710-482c-4000-8000-000000000001', role_key: 'platform_super_admin', name: 'Platform super admin', permission_keys: [...PERMISSIONS] },

@@ -65,4 +65,7 @@ router.post('/:organizationId/join-code/rotate', wrap(async (req, res) => res.js
 router.get('/:organizationId/join-requests', wrap(async (req, res) => res.json({ success: true, data: { requests: await joins.listOrganizationJoinRequests(req.user, req.params.organizationId, req.query.status || 'pending') } })));
 router.post('/:organizationId/join-requests/:requestId/approve', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.decideJoinRequest(req.user, req.params.organizationId, req.params.requestId, 'approve') } })));
 router.post('/:organizationId/join-requests/:requestId/reject', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.decideJoinRequest(req.user, req.params.organizationId, req.params.requestId, 'reject') } })));
+const support = require('../services/supportAccess');
+router.get('/:organizationId/support-access', wrap(async (req, res) => res.json({ success: true, data: await support.listForOrganization(req.user, req.params.organizationId) })));
+for (const action of ['approve', 'reject', 'revoke']) router.post(`/:organizationId/support-access/:grantId/${action}`, wrap(async (req, res) => res.json({ success: true, data: await support.decide(req.user, req.params.organizationId, req.params.grantId, action, req.body || {}) })));
 module.exports = router;

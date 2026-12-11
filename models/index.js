@@ -426,3 +426,7 @@ const AuthSession = require('./AuthSession');
 Object.assign(module.exports, { AuthSession, AuthRefreshToken: User.sequelize.models.AuthRefreshToken, AuthLegacyExchange: User.sequelize.models.AuthLegacyExchange, AuthSecurityState: User.sequelize.models.AuthSecurityState, AuthOAuthAttempt: User.sequelize.models.AuthOAuthAttempt });
 Object.assign(module.exports, { Product: require('./Product'), ProductRoleTemplate: require('./ProductRoleTemplate'), OrganizationProduct: require('./OrganizationProduct'), ProductAssignment: require('./ProductAssignment') });
 Object.assign(module.exports, require('./Billing'));
+const SupportAccessGrant = require('./SupportAccessGrant');
+SupportAccessGrant.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
+SupportAccessGrant.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
+module.exports.SupportAccessGrant = SupportAccessGrant;

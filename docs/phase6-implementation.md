@@ -28,3 +28,14 @@ Known inherited frontend diagnostics: 20 TypeScript errors, 41 ESLint errors and
 The existing `scripts/verify-unified-workspace-browser.mjs` supports `WORKSPACE_FRONTEND_MODE=production` to build both workspace apps and exercise the composed result with real isolated sessions/API/PostgreSQL; development mode remains compatible. It removes its owned fixture schema and child processes. No external payment, mail, OAuth-provider or storage transport is needed for these checks.
 
 Next roadmap phase: Phase 7 CRM, pending a separate explicit user instruction after this phase is delivered.
+
+## Support access (remediation)
+
+Platform staff never see tenant HR data by default. Support access is a customer-approved exception:
+
+1. A platform super admin or operator (`platform.support.request`, MFA) sends `POST /api/platform/organizations/:organizationId/support-access` with `{ reason, duration_minutes }`. The duration is 15–60 minutes, default 60. Organization owners are emailed when `EMAIL_USER`/`EMAIL_PASS` are set; the request also shows in organization settings.
+2. An organization owner or admin lists requests with `GET /api/organizations/:organizationId/support-access`, then calls `POST …/:grantId/approve` (optionally with a shorter `duration_minutes`) or `…/reject`. Unanswered requests lapse after 24 hours.
+3. While active, the operator reads fixed views with `GET /api/platform/support-access/:grantId/:resource`, where the resource is `overview`, `people`, `departments`, `leave-requests` or `audit-log`. Views carry employment fields only (no birth date, location or credentials). There are no write routes, and no membership or tenant session is created.
+4. Access ends at `expires_at`. Before that, the customer can `POST …/:grantId/revoke` and the operator can `DELETE /api/platform/support-access/:grantId`.
+
+Each request, decision, read and end is recorded in the platform audit and in the organization's own audit log (`support_access.*`). Migration: `20261211140000-support-access-grants.js`.
