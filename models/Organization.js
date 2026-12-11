@@ -6,4 +6,9 @@ module.exports = sequelize.define('Organization', {
   name: { type: DataTypes.STRING(200), allowNull: false },
   status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'active', validate: { isIn: [['active', 'suspended', 'archived']] } },
   settings: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
+  // Shared with prospective members by owners/admins; it only creates a pending
+  // join request and never grants membership or product access by itself.
+  join_code: { type: DataTypes.STRING(16), allowNull: true, unique: true },
+  join_code_enabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  join_code_rotated_at: { type: DataTypes.DATE, allowNull: true },
 }, { tableName: 'organizations', timestamps: true, createdAt: 'created_at', updatedAt: 'updated_at' });
