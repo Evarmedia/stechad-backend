@@ -1,6 +1,6 @@
 # Phase 1 tenancy foundation
 
-Organization creation remains disabled by default. The integrated Phase 1 implementation scopes HR controllers through `services/hrModels`, uses selected HR authentication, validates file ownership, isolates realtime delivery and runs background work with explicit organization predicates. Raw models are reserved for global identity, migrations and services that supply validated ownership explicitly.
+Organization creation is on by default (`ENABLE_ORGANIZATION_CREATION=false` turns it off; see `organization-memberships.md`). The integrated Phase 1 implementation scopes HR controllers through `services/hrModels`, uses selected HR authentication, validates file ownership, isolates realtime delivery and runs background work with explicit organization predicates. Raw models are reserved for global identity, migrations and services that supply validated ownership explicitly.
 
 ## Migration command
 
@@ -57,7 +57,7 @@ Realtime rooms include organization ID. Actions and each recipient delivery reva
 
 New uploads register owner and organization and use organization-prefixed object names. Signing/deletion checks database ownership first; legacy CVs, receipts, avatars and chat attachment references retain original paths. Existing signed URLs cannot be revoked after issue, so their configured expiry remains the access limit. Identity audit events have a separate global table; tenant audit events retain explicit ownership, including scheduled jobs. Legacy Zoho environment credentials are usable only inside stechad; other organizations report unconfigured.
 
-Organization owners and HR administrators remain separate. Creating an organization currently gives its owner a basic staff HR profile; automatic HR super-admin provisioning was rejected by automatic approval review. Existing stechad HR super-admin access is preserved. New production organization creation stays gated pending deployment review and trusted HR-role provisioning; no platform privileges are inferred.
+Organization owners and HR administrators remain separate. With product access enforced, creating an organization gives its owner only an owner membership; HR access needs explicit activation and assignment. HR super-admin roles are never provisioned automatically, and existing STECHAD HR super-admin access is preserved. No platform privileges are inferred.
 
 ## Contracting legacy identity columns
 
