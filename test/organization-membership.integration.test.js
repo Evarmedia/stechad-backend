@@ -119,6 +119,11 @@ else {
     process.env.ENABLE_ORGANIZATION_CREATION = 'false';
     assert.equal((await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' })).body.code, 'ORGANIZATION_CREATION_DISABLED');
     delete process.env.ENABLE_ORGANIZATION_CREATION;
+    const verified = (await models.User.unscoped().findByPk(member.user_id)).is_verified;
+    if (!verified) {
+      assert.equal((await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' })).body.code, 'EMAIL_VERIFICATION_REQUIRED');
+      await models.User.unscoped().update({ is_verified: true }, { where: { user_id: member.user_id } });
+    }
     const created = await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const org = created.body.data.organization;

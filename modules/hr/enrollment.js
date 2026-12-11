@@ -16,9 +16,17 @@ async function createPublicTalent(values, role) {
     const identity = Object.fromEntries(Object.entries(values).filter(([key]) => !PROFILE_FIELDS.includes(key)));
     const profile = Object.fromEntries(Object.entries(values).filter(([key]) => PROFILE_FIELDS.includes(key) && key !== 'role_id'));
     const created = await User.unscoped().create(identity, { transaction });
-    await require('../../services/legacyHRBootstrap').ensureStechadMembership(created, { transaction, roleId: role.role_id, profile });
-    await Talent.findOrCreate({ where: { user_id: created.user_id, organization_id: role.organization_id }, transaction });
+    await enrollPublicTalent(created, role, { transaction, profile });
     return created;
   });
 }
-module.exports = { publicTalentRole, createPublicTalent };
+// Talent pool enrollment for an existing global identity (Google sign-in outside the account flow).
+async function enrollPublicTalent(user, role, { transaction, profile = {} } = {}) {
+  await require('../../services/legacyHRBootstrap').ensureStechadMembership(user, { transaction, roleId: role.role_id, profile });
+  await Talent.findOrCreate({ where: { user_id: user.user_id, organization_id: role.organization_id }, transaction });
+}
+// A business account: a global identity with no organization, product or talent membership.
+async function createAccount({ email, password, first_name, last_name }) {
+  return User.unscoped().create({ email, password, first_name, last_name });
+}
+module.exports = { publicTalentRole, createPublicTalent, enrollPublicTalent, createAccount };

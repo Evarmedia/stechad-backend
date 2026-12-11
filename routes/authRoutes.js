@@ -159,6 +159,12 @@ router.get('/google/callback', asyncRoute(async (req, res, next) => {
   return passport.authenticate('google', { session: false }, (error, user) => {
     if (error || !user) return res.status(400).json({ success: false, message: 'Google authentication failed' });
     Promise.resolve().then(async () => {
+      if (user.createdByGoogle && await oauth.returnPath(req.oauthAttemptId) !== '/google-auth/account') {
+        const { publicTalentRole, enrollPublicTalent } = require('../modules/hr/enrollment');
+        const role = await publicTalentRole();
+        if (!role) throw new Error('Talent system role is not seeded');
+        await require('../config/database').transaction((transaction) => enrollPublicTalent(user, role, { transaction }));
+      }
       const { code, returnTo } = await oauth.complete(req.oauthAttemptId, user);
       res.clearCookie(oauth.cookieName, { ...oauth.cookieOptions(), maxAge: undefined });
       res.set('Cache-Control', 'no-store');

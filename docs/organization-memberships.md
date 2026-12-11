@@ -30,6 +30,10 @@ Run the additive `20261121120000-organization-invitations.js` migration through 
 
 Verification uses disposable PostgreSQL schemas: set `MEMBERSHIP_TEST_DATABASE_URL` for the organization HTTP suite and versioned migration CLI suite; set `AUTH_TEST_DATABASE_URL` for existing email/password regression tests. SMTP is captured only at the external mail boundary. These tests cover selected/global sessions, role separation, membership suspension, management without HR, concurrent final-owner departures, invitation identity binding, unchanged existing passwords, concurrent single use, expiration, stored-digest rejection, legacy bearer compatibility, creation gating and Stechad signup provisioning. Live Google OAuth provider delivery requires configured external credentials; Google identities must supply Google's verified-email assertion before provisioning.
 
+## Business sign-up
+
+`POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` follows the same rule; other Google sign-ins keep enrolling new identities in the talent pool. `role: "talent"` sign-up is unchanged.
+
 ## Join codes
 
 A join code is a shareable, rotatable 10-character code (shown as `XXXXX-XXXXX`, Crockford base32). It is disabled until an owner or admin enables it. A verified global user who submits it creates a pending join request; the requester learns only the organization name. Approval creates or restores a `member` membership and never assigns product access, HR profiles or seats. Suspended members must be restored by an administrator; active members receive `409 ALREADY_MEMBER`. Unknown, disabled, rotated-out and suspended-organization codes all return `404 JOIN_CODE_INVALID`. Audit entries record enabling, rotation, requests and decisions, never the code itself.
