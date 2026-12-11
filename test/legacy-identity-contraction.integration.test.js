@@ -63,6 +63,8 @@ test('contracting legacy identity columns preserves HR access, profiles and real
 
     await assert.rejects(cli([path.join(root, 'scripts/migrate-tenancy.js'), '--apply', '--database-url', config.databaseUrl, '--schema', config.schema]), /contracted/i);
     await cli([path.join(root, 'scripts/migrate-tenancy.js'), '--verify', '--database-url', config.databaseUrl, '--schema', config.schema]);
+    const bootstrap = JSON.parse((await cli([path.join(root, 'scripts/bootstrap-platform-super-admin.js'), '--database-url', config.databaseUrl, '--schema', config.schema, '--email', config.accounts.owner.email, '--reason', 'Contracted schema check'])).stdout);
+    assert.equal(bootstrap.role_key, 'platform_super_admin', 'bootstrap reads identities after contraction');
 
     server = spawn(process.execPath, [demo, '--serve', '--config', configPath, '--port', '0'], { cwd: directory, env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] });
     server.stdout.on('data', (chunk) => { output += chunk; }); server.stderr.on('data', (chunk) => { output += chunk; });

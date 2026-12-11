@@ -21,6 +21,8 @@ async function main(argv) {
   const { User, PlatformRole, PlatformRoleGrant } = require('../models');
   const { serialize, audit, fail } = require('../services/platformAuthorization');
   try {
+    // Match the server: after the legacy-column contraction, the User model must drop those columns.
+    await require('../services/legacyIdentityColumns').assertIdentityStorage(db, require('../models'));
     return await db.transaction(async (transaction) => {
       await serialize(transaction);
       const user = await User.unscoped().findOne({ where: { email: options.email.trim().toLowerCase() }, transaction, lock: transaction.LOCK.UPDATE });
