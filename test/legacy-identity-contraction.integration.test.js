@@ -78,6 +78,8 @@ test('contracting legacy identity columns preserves HR access, profiles and real
     assert.equal(me.data.user.has_password, true, 'contracted identities still report their password');
 
     const owner = await login(config.accounts.owner.email);
+    const founded = await request('/organizations', owner, { name: 'Founded Co', slug: 'founded-co' }, 'POST');
+    assert.equal(founded.status, 201, `creating an organization works with real audit hooks: ${JSON.stringify(founded)}`);
     const products = `/organizations/${config.organizationId}/products`;
     assert.equal((await request(`${products}/hr/activate`, owner, {}, 'POST', config.organizationId)).status, 200);
     const roles = (await request(`${products}/hr/access`, owner, undefined, 'GET', config.organizationId)).data.roles;

@@ -61,7 +61,9 @@ async function createOrganization(actor, input) {
   const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : '';
   if (!name || name.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) throw fail('A valid organization name and slug are required', 400);
   return sequelize.transaction(async (transaction) => {
-    const organization = await Organization.create({ name, slug }, { transaction }).catch((error) => {
+    // No generic audit row here: audit rows require the actor's membership, which is created next.
+    // The explicit organization.created audit below records this once the owner exists.
+    const organization = await Organization.create({ name, slug }, { transaction, audit: false }).catch((error) => {
       if (error.name === 'SequelizeUniqueConstraintError') throw fail('That web address is already taken. Choose a different one.', 409, 'ORGANIZATION_SLUG_TAKEN');
       throw error;
     });
@@ -77,7 +79,8 @@ async function createOrganization(actor, input) {
   });
 }
 async function audit(actor, organizationId, action, targetId, changes, transaction) {
-  await require('../models/AuditLog').create({ organization_id: organizationId, actor_user_id: actor.user_id, actor_name: actor.email, action, target_type: 'OrganizationMembership', target_id: targetId, changes }, { transaction });
+  const recorded = await require('../utils/audit').organizationActor(organizationId, actor, changes, transaction);
+  await require('../models/AuditLog').create({ organization_id: organizationId, actor_user_id: recorded.actor_user_id, actor_name: actor.email, action, target_type: 'OrganizationMembership', target_id: targetId, changes: recorded.changes }, { transaction });
 }
 async function changeMembership({ actor, organizationId, membershipId, updates, transaction, leave = false, authority }) {
   uuid(organizationId); if (!isUUID(membershipId)) throw fail('Invalid membership identifier', 400);

@@ -30,7 +30,11 @@ else {
   const decide = (grantId, action, actor = admin, body = {}) => call(`/organizations/${org.organization_id}/support-access/${grantId}/${action}`, 'POST', body, actor, org.organization_id);
   const read = (grantId, resource) => call(`/platform/support-access/${grantId}/${resource}`);
   before(async () => {
+    process.env.TENANCY_ENFORCED = 'true'; // as server.js
     await db.createSchema(schema); await db.sync();
+    // Real tenancy constraints, e.g. audit actors must be members of the audited organization.
+    await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await require('node:util').promisify(require('node:child_process').execFile)(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261122110000-explicit-platform-authority').up(db.getQueryInterface(), Sequelize);
     // Replace the synced table with the migration so its CHECK constraints apply.
@@ -46,6 +50,8 @@ else {
     await m.HRProfile.create({ organization_id: org.organization_id, membership_id: memberships[member.email].membership_id, user_id: member.user_id, role_id: role.role_id, department_id: department.department_id, employee_id: 'EMP-7', job_title: 'Analyst', date_of_birth: '1990-01-02', browser_latitude: 6.5 });
     await m.Department.create({ organization_id: other.organization_id, name: 'Other tenant only', code: 'OTH' });
     const app = require('express')(); app.use(require('express').json());
+    // Same audit composition as server.js.
+    require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
     app.use('/api/platform', require('../routes/platformRoutes'));
     app.use('/api/organizations', require('../routes/organizationRoutes'));
     server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
@@ -95,6 +101,9 @@ else {
     assert.equal((await fetch(`${origin}/api/platform/support-access/${grant.grant_id}/people`, { method: 'PATCH', headers: { authorization: `Bearer ${operator.token}`, 'content-type': 'application/json' }, body: '{}' })).status, 404, 'there are no write routes');
     assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.support.read' } }), 3);
     assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.support.approved' } }), 1, 'customer decisions reach the platform audit trail');
+    const requested = await m.AuditLog.findOne({ where: { action: 'support_access.requested' } });
+    assert.equal(requested.actor_user_id, null, 'operators are not members, so the organization log names them');
+    assert.equal(requested.actor_name, operator.email); assert.equal(requested.changes.actor_identity_id, operator.user_id);
     assert.equal(await m.AuditLog.count({ where: { organization_id: org.organization_id, action: 'support_access.read' } }), 3, 'the customer sees each read');
 
     await m.SupportAccessGrant.update({ decided_at: new Date(Date.now() - 30 * 60000), expires_at: new Date(Date.now() - 10 * 60000) }, { where: { grant_id: grant.grant_id } });

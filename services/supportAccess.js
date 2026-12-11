@@ -10,7 +10,11 @@ const { isUUID, runWithoutTenant } = require('./tenantContext');
 
 const models = () => require('../models');
 // The customer's own audit log records every support step, so it is visible in the tenant.
-const organizationAudit = (actor, organizationId, action, grantId, changes, transaction) => models().AuditLog.create({ organization_id: organizationId, actor_user_id: actor.user_id, actor_name: actor.email, action, target_type: 'SupportAccessGrant', target_id: grantId, changes }, { transaction });
+// Platform operators are not members: the organization log names them, with their ID in changes.
+const organizationAudit = async (actor, organizationId, action, grantId, changes, transaction) => {
+  const recorded = await require('../utils/audit').organizationActor(organizationId, actor, changes, transaction);
+  return models().AuditLog.create({ organization_id: organizationId, actor_user_id: recorded.actor_user_id, actor_name: actor.email, action, target_type: 'SupportAccessGrant', target_id: grantId, changes: recorded.changes }, { transaction });
+};
 const MAX_MINUTES = 60, MIN_MINUTES = 15, PENDING_HOURS = 24, LIMIT = 200;
 const RESOURCES = Object.freeze(['overview', 'people', 'departments', 'leave-requests', 'audit-log']);
 

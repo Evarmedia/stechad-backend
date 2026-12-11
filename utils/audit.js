@@ -16,17 +16,29 @@ function safeChanges(values = {}, previous = {}) {
   return changes;
 }
 
+// Organization audit rows reference (organization_id, actor_user_id) as a membership.
+// Actors without one (a platform operator, someone asking to join) are recorded by name,
+// with their identity ID kept in changes.
+async function organizationActor(organizationId, user, changes, transaction) {
+  if (!organizationId || !user?.user_id) return { actor_user_id: user?.user_id || null, changes };
+  const tenant = require('../services/tenantContext').peekTenantContext();
+  if (tenant?.organizationId === organizationId && tenant.userId === user.user_id) return { actor_user_id: user.user_id, changes };
+  const member = await require('../models').OrganizationMembership.count({ where: { organization_id: organizationId, user_id: user.user_id }, transaction });
+  return member ? { actor_user_id: user.user_id, changes } : { actor_user_id: null, changes: { ...changes, actor_identity_id: user.user_id } };
+}
+
 async function recordAudit({ action, target_type, target_id = null, outcome = "success", changes = {}, actor, organizationId }, transaction) {
   const req = context.getStore();
   const user = actor || req?.user;
   const organization_id = organizationId || require('../services/tenantContext').peekTenantContext()?.organizationId;
   const models = require('../models');
   const Model = organization_id || process.env.TENANCY_ENFORCED !== 'true' ? models.AuditLog : models.IdentityAuditLog;
+  const recorded = await organizationActor(organization_id, user, changes, transaction);
   return Model.create({
     ...(organization_id ? { organization_id } : {}),
-    actor_user_id: user?.user_id || null,
+    actor_user_id: recorded.actor_user_id,
     actor_name: user ? `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email : null,
-    action, target_type, target_id: target_id == null ? null : String(target_id), outcome, changes,
+    action, target_type, target_id: target_id == null ? null : String(target_id), outcome, changes: recorded.changes,
   }, { transaction });
 }
 
@@ -123,4 +135,4 @@ function installAuditing(models) {
     if (membership.status !== 'active') require('./events').afterCommit(options.transaction, () => require('./events').disconnectMembership(membership.user_id, membership.organization_id));
   });
 }
-module.exports = { auditContext, recordAudit, safeChanges, installAuditing };
+module.exports = { auditContext, recordAudit, safeChanges, installAuditing, organizationActor };
