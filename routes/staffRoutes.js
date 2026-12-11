@@ -9,7 +9,9 @@ const { denyAdminPersonalWorkforce } = require("../utils/personalWorkforce");
 
 router.use(authenticate);
 
-router.get("/dashboard", staffController.getDashboard);
+// The Staff dashboard has an explicit workspace capability after cutover.
+// Common personal HR routes below remain available to other assigned personas.
+router.get("/dashboard", (req, res, next) => process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? authorizePermission('hr.staff')(req, res, next) : next(), staffController.getDashboard);
 router.get("/approvals", authorizeAnyPermission("approve_leave", "approve_expenses", "verify_receipts", "approve_invoices"), staffController.getApprovalQueue);
 router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminController.reviewWorkforceApproval);
 router.get("/attendance", denyAdminPersonalWorkforce, staffController.getAttendance);

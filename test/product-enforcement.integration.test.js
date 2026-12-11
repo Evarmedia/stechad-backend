@@ -107,6 +107,94 @@ else {
     assert.equal((await request(base() + '/access')).data.assignments.find((a) => a.membership_id === memberId).status, 'revoked');
   });
 
+  test('organization and legacy HR role editors reject invalid permission replacements without changing live grants', async () => {
+    const role = (await request(base() + '/roles', { name: 'Validated editor role', permission_keys: ['hr.staff'] })).data.role;
+    for (const [path, method] of [[base() + '/roles/' + role.role_id, 'PATCH'], ['/api/admin/roles/' + role.role_id, 'PUT']]) {
+      const denied = await request(path, { permission_keys: null }, method);
+      assert.equal(denied.status, 400, JSON.stringify(denied));
+      const current = (await request(base() + '/access')).data.roles.find((r) => r.role_id === role.role_id);
+      assert.deepEqual(current.permission_keys, ['hr.staff']);
+    }
+  });
+
+  test('HR managers cannot invite a controlled email into a custom protected role', async () => {
+    const manager = await request(base() + '/roles', { name: 'Invitation manager', permission_keys: ['hr.admin', 'manage_staff'] });
+    assert.equal(manager.status, 200);
+    assert.equal((await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: manager.data.role.role_id, status: 'active' }, 'PUT')).status, 200);
+    for (const permission of ['hr.super_admin', 'hr.users.manage_protected']) {
+      const protectedRole = await request(base() + '/roles', { name: 'Protected invitation ' + permission, permission_keys: ['hr.staff', permission] });
+      assert.equal(protectedRole.status, 200, JSON.stringify(protectedRole));
+      const denied = await request('/api/admin/workforce/invite', { email: permission.replaceAll('.', '-') + '@escalation.test', first_name: 'Controlled', role_id: protectedRole.data.role.role_id }, 'POST', staff);
+      assert.equal(denied.status, 403, JSON.stringify(denied));
+    }
+  });
+
+  test('HR invitation acceptance rechecks a role that became protected and preserves a denied token', async () => {
+    const role = (await request(base() + '/roles', { name: 'Invited staff', permission_keys: ['hr.staff'] })).data.role;
+    const invited = await request('/api/admin/workforce/invite', { email: 'changed-role@enforcement.test', first_name: 'Invited', role_id: role.role_id }, 'POST', staff);
+    assert.equal(invited.status, 201, JSON.stringify(invited));
+    const token = new URL(messages.at(-1).replacements.url).searchParams.get('token');
+    assert.equal((await request(base() + '/roles/' + role.role_id, { permission_keys: ['hr.staff', 'hr.users.manage_protected'] }, 'PATCH')).status, 200);
+    const credentials = { password: 'Invited-role-123!', confirm_password: 'Invited-role-123!' };
+    const denied = await request('/api/auth/accept-invite/' + token, credentials, 'POST', null);
+    assert.equal(denied.status, 403, JSON.stringify(denied));
+    assert.equal((await request(base() + '/roles/' + role.role_id, { permission_keys: ['hr.staff'] }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/auth/accept-invite/' + token, credentials, 'POST', null)).status, 201);
+    const login = await request('/api/auth/login', { email: 'changed-role@enforcement.test', password: credentials.password }, 'POST', null);
+    const me = await request('/api/auth/me', undefined, 'GET', { token: login.data.token });
+    assert.deepEqual(me.data.user.effective_permissions, ['hr.staff']);
+  });
+
+  test('protected HR invitations require live inviter authority while deliberate organization enrollment remains separate', async () => {
+    const manager = (await request(base() + '/roles', { name: 'Protected invitation manager', permission_keys: ['hr.admin', 'manage_staff', 'hr.users.manage_protected'] })).data.role;
+    const protectedRole = (await request(base() + '/roles', { name: 'Protected invited reviewer', permission_keys: ['hr.staff', 'hr.super_admin'] })).data.role;
+    assert.equal((await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: manager.role_id, status: 'active' }, 'PUT')).status, 200);
+    assert.equal((await request('/api/admin/workforce/invite', { email: 'lost-inviter@enforcement.test', first_name: 'Invited', role_id: protectedRole.role_id }, 'POST', staff)).status, 201);
+    const hrToken = new URL(messages.at(-1).replacements.url).searchParams.get('token');
+    assert.equal((await request(base() + '/roles/' + manager.role_id, { permission_keys: ['hr.admin', 'manage_staff'] }, 'PATCH')).status, 200);
+    const credentials = { password: 'Protected-invite-123!', confirm_password: 'Protected-invite-123!' };
+    assert.equal((await request('/api/auth/accept-invite/' + hrToken, credentials, 'POST', null)).status, 403);
+    const memberOnly = await m.User.create({ email: 'organization-inviter@enforcement.test', is_verified: true });
+    memberOnly.token = (await require('../services/authSessions').createSession(memberOnly)).token;
+    await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: memberOnly.user_id, membership_role: 'admin' });
+    const deliberate = await request(`/api/organizations/${org.organization_id}/invitations`, { email: 'organization-protected@enforcement.test', first_name: 'Invited', role_id: protectedRole.role_id, hr_access_requested: true }, 'POST', memberOnly);
+    assert.equal(deliberate.status, 201, JSON.stringify(deliberate));
+    const orgToken = new URL(messages.at(-1).replacements.url).searchParams.get('token');
+    assert.equal((await request('/api/auth/accept-invite/' + orgToken, credentials, 'POST', null)).status, 201);
+    const login = await request('/api/auth/login', { email: 'organization-protected@enforcement.test', password: credentials.password }, 'POST', null);
+    const me = await request('/api/auth/me', undefined, 'GET', { token: login.data.token });
+    assert.equal(me.data.user.effective_permissions.includes('hr.super_admin'), true);
+    // Historical pending invitations lack a server-owned authority record.
+    const historicToken = 'historic-protected-invitation-token';
+    await m.Invite.unscoped().create({ organization_id: org.organization_id, email: 'historic-protected@enforcement.test', role_id: protectedRole.role_id, hr_access_requested: true, token: historicToken, sent_at: new Date(), expires_at: new Date(Date.now() + 60000), invited_by_user_id: owner.user_id });
+    assert.equal((await request('/api/auth/accept-invite/' + historicToken, credentials, 'POST', null)).status, 403);
+  });
+
+  test('a suspended organization inviter cannot authorize protected enrollment', async () => {
+    const role = (await request(base() + '/roles', { name: 'Suspended inviter target', permission_keys: ['hr.staff', 'hr.users.manage_protected'] })).data.role;
+    const inviter = await m.User.create({ email: 'suspended-inviter@enforcement.test', is_verified: true });
+    inviter.token = (await require('../services/authSessions').createSession(inviter)).token;
+    await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: inviter.user_id, membership_role: 'admin' });
+    assert.equal((await request(`/api/organizations/${org.organization_id}/invitations`, { email: 'suspended-invitee@enforcement.test', first_name: 'Invited', role_id: role.role_id, hr_access_requested: true }, 'POST', inviter)).status, 201);
+    const token = new URL(messages.at(-1).replacements.url).searchParams.get('token');
+    // Set the externally administered identity state; acceptance is the public boundary.
+    await inviter.update({ is_active: false });
+    const denied = await request('/api/auth/accept-invite/' + token, { password: 'Suspended-inviter-123!', confirm_password: 'Suspended-inviter-123!' }, 'POST', null);
+    assert.equal(denied.status, 403, JSON.stringify(denied));
+  });
+
+  test('custom Staff dashboard access follows its live capability without blocking common personal HR features', async () => {
+    const role = (await request(base() + '/roles', { name: 'Staff workspace reviewer', permission_keys: ['hr.staff'] })).data.role;
+    assert.equal((await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: role.role_id, status: 'active' }, 'PUT')).status, 200);
+    assert.equal((await request('/api/staff/dashboard', undefined, 'GET', staff)).status, 200);
+    assert.equal((await request(base() + '/roles/' + role.role_id, { permission_keys: [] }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/staff/dashboard', undefined, 'GET', staff)).status, 403);
+    assert.equal((await request('/api/staff/profile', undefined, 'GET', staff)).status, 200);
+    assert.equal((await request('/api/staff/holidays', undefined, 'GET', staff)).status, 200);
+    assert.equal((await request(base() + '/roles/' + role.role_id, { permission_keys: ['hr.staff'] }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/staff/dashboard', undefined, 'GET', staff)).status, 200);
+  });
+
   test('all retained HR personas use explicit grants, including a superadmin with no wildcard', async () => {
     const access = (await request(base() + '/access')).data;
     for (const roleKey of ['super_admin','admin','project_manager','talent','staff']) {

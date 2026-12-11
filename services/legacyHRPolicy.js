@@ -24,7 +24,7 @@ async function editRole(actor, roleId, input) {
     const values = {};
     if (!roleId || input.name !== undefined) values.name = require('./productAccess').text(input.name, 100);
     if (input.description !== undefined) values.description = require('./productAccess').text(input.description, 1000, true);
-    if (!roleId || input.permission_keys !== undefined) values.permission_keys = normalizeProductPermissions(input.permission_keys || []);
+    if (!roleId || input.permission_keys !== undefined) values.permission_keys = normalizeProductPermissions(!roleId && input.permission_keys === undefined ? [] : input.permission_keys);
     if (!Object.keys(values).length) throw fail('A role change is required');
     let role;
     if (roleId) {

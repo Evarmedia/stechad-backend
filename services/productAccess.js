@@ -66,7 +66,7 @@ async function initializeRoles(organizationId, version, transaction) {
   const template = await ProductRoleTemplate.findOne({ where: { product_key: 'hr', version }, transaction });
   if (!template) throw fail(409, 'PRODUCT_TEMPLATE_UNAVAILABLE');
   for (const definition of template.roles) {
-    const existing = await Role.findOne({ where: { organization_id: organizationId, role_key: definition.role_key }, transaction });
+    const existing = await Role.findOne({ where: { organization_id: organizationId, [Op.or]: [{ role_key: definition.role_key }, { product_key: 'hr', template_key: definition.template_key }] }, transaction });
     if (!existing) await Role.create({ ...definition, organization_id: organizationId, product_key: 'hr', is_system: ['super_admin', 'admin', 'project_manager', 'talent', 'staff'].includes(definition.role_key), permissions_managed: true, template_version: version }, { transaction, audit: false });
     // Existing roles and their IDs/settings are never overwritten by activation.
   }
@@ -205,7 +205,7 @@ async function preview(userId, organizationId, key) {
   if (!activation) throw fail(409, 'PRODUCT_ACTIVATION_REQUIRED');
   const template = await ProductRoleTemplate.findOne({ where: { product_key: key, version: product.template_version } });
   const roles = await rolesFor(organizationId);
-  return { current_version: activation.template_version, latest_version: template.version, changes: roles.filter((r) => r.template_key && template.roles.some((d) => d.template_key === r.template_key)).map((r) => { const d = template.roles.find((d) => d.template_key === r.template_key); return { role_id: r.role_id, template_key: r.template_key, from_version: r.template_version, revision: r.updated_at.toISOString(), to_version: template.version, current: { name: r.name, permission_keys: r.permission_keys }, proposed: { name: d.name, permission_keys: d.permission_keys } }; }), additions: template.roles.filter((d) => !roles.some((r) => r.template_key === d.template_key || r.role_key === d.role_key)).map(({ template_key, name, permission_keys }) => ({ template_key, name, permission_keys })) };
+  return { current_version: activation.template_version, latest_version: template.version, changes: roles.filter((r) => r.template_key && template.roles.some((d) => d.template_key === r.template_key)).map((r) => { const d = template.roles.find((d) => d.template_key === r.template_key); return { role_id: r.role_id, template_key: r.template_key, from_version: r.template_version, revision: r.updated_at.toISOString(), to_version: template.version, current: { name: r.name, description: r.description, permission_keys: r.permission_keys }, proposed: { name: d.name, description: d.description || null, permission_keys: d.permission_keys } }; }), additions: template.roles.filter((d) => !roles.some((r) => r.template_key === d.template_key || r.role_key === d.role_key)).map(({ template_key, name, description, permission_keys }) => ({ template_key, name, description: description || null, permission_keys })) };
 }
 async function adopt({ actor, organizationId, input }) {
   if (!Number.isInteger(input.version) || input.version < 1 || !Array.isArray(input.role_ids) || input.role_ids.length > 100 || typeof input.add_missing !== 'boolean' || (!input.role_ids.length && !input.add_missing)) throw fail(400, 'PRODUCT_ADOPTION_INVALID');
