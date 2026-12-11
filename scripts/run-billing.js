@@ -17,6 +17,7 @@ async function main() {
   try {
     await require('../services/tenancyReadiness').assertBillingReady(db);
     const limit = Number(input['--limit'] || 100); require('../services/billing/domain').integer(limit, 'limit', { min: 1, max: 1000 });
+    await require('../services/legacyIdentityColumns').assertIdentityStorage(db, require('../models'));
     const result = apply ? await require('../services/billing/renewals').run({ limit }) : { due_subscriptions: await require('../models').BillingSubscription.count({ where: { period_end: { [Op.lte]: new Date() }, status: { [Op.in]: ['active', 'past_due', 'trialing'] } } }) };
     console.log(JSON.stringify(result)); if (result.failed) process.exitCode = 1;
   } finally { await db.close(); }
