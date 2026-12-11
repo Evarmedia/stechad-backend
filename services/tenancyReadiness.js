@@ -19,10 +19,30 @@ async function assertApplicationReady(sequelize) {
   // Release tenancy's dedicated connection before checking session models; this
   // also works with a single-connection pool in serverless deployments.
   const tenancy = await assertTenancyReady(sequelize);
+  const identity = await require('./legacyIdentityColumns').assertIdentityStorage(sequelize, require('../models'));
   const sessions = await require('./authSessions').assertSessionStorageReady();
   const products = process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? await assertProductAccessReady(sequelize) : null;
   const billing = process.env.BILLING_ENFORCED === 'true' ? await assertBillingReady(sequelize) : null;
-  return { tenancy, sessions, products, billing };
+  const platform = await assertPlatformStorageReady(sequelize);
+  return { tenancy, identity, sessions, products, billing, platform };
+}
+// Additive platform storage introduced after the explicit cutovers. Serverless
+// deployments do not run migrations at startup, so report a missing migration
+// as unavailable storage instead of failing individual requests.
+const PLATFORM_STORAGE = Object.freeze([
+  { table: 'organizations', columns: ['join_code', 'join_code_enabled', 'join_code_rotated_at'], migration: '20261211120000-organization-join-requests.js' },
+  { table: 'organization_join_requests', columns: ['request_id', 'status'], migration: '20261211120000-organization-join-requests.js' },
+  { table: 'billing_payment_providers', columns: ['provider_key', 'enabled'], migration: '20261211130000-billing-payment-providers.js' },
+  { table: 'support_access_grants', columns: ['grant_id', 'expires_at'], migration: '20261211140000-support-access-grants.js' },
+]);
+async function assertPlatformStorageReady(sequelize) {
+  const schema = sequelize.options.schema || sequelize.schema;
+  if (!schema) throw new Error('DB_SCHEMA is required for platform storage readiness');
+  const [rows] = await sequelize.query('SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1', { bind: [schema] });
+  const present = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`));
+  const missing = [...new Set(PLATFORM_STORAGE.filter(({ table, columns }) => columns.some((column) => !present.has(`${table}.${column}`))).map(({ migration }) => migration))];
+  if (missing.length) throw new Error(`Apply pending platform migrations before starting the application: ${missing.join(', ')}`);
+  return { ok: true };
 }
 async function assertProductAccessReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;
@@ -44,4 +64,4 @@ async function assertBillingReady(sequelize) {
     return report;
   } finally { await sequelize.connectionManager.releaseConnection(client); }
 }
-module.exports = { assertTenancyReady, assertApplicationReady, assertProductAccessReady, assertBillingReady };
+module.exports = { assertTenancyReady, assertApplicationReady, assertProductAccessReady, assertBillingReady, assertPlatformStorageReady, PLATFORM_STORAGE };

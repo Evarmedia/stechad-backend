@@ -27,7 +27,7 @@ else {
     await command('scripts/migrate-product-access.js', 'apply');
     owner = await m.User.create({ email: 'owner@registration.test', is_verified: true }); owner.token = (await require('../services/authSessions').createSession(owner)).token;
     await m.OrganizationMembership.create({ organization_id: organizationId, user_id: owner.user_id, membership_role: 'owner' });
-    const app = require('express')(); app.use(require('express').json()); app.use('/api', require('../routes/productRoutes')); app.use('/api/auth', require('../routes/authRoutes')); app.use('/api/talents', require('../routes/talentRoutes'));
+    const app = require('express')(); app.use(require('express').json()); app.use('/api', require('../routes/productRoutes')); app.use('/api/auth', require('../routes/authRoutes')); app.use('/api/talents', require('../routes/talentRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes'));
     server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
     assert.equal((await request(`/api/organizations/${organizationId}/products/hr/activate`, {}, owner)).status, 200);
   });
@@ -40,5 +40,44 @@ else {
     const products = () => request(`/api/organizations/${organizationId}/products`, undefined, user);
     assert.equal((await products()).data.products[0].can_access, true);
     assert.equal(JSON.parse((await command('scripts/migrate-product-access.js', 'apply')).stdout).ok, true); assert.equal((await products()).data.products[0].can_access, true);
+  });
+  test('business sign-up creates an identity only; organization creation waits for email verification', async () => {
+    const signup = await request('/api/auth/signup', { email: 'founder@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', first_name: 'New', last_name: 'Founder' });
+    assert.equal(signup.status, 201, JSON.stringify(signup));
+    const identity = await m.User.unscoped().findOne({ where: { email: 'founder@registration.test' } });
+    assert.equal(await m.OrganizationMembership.count({ where: { user_id: identity.user_id } }), 0, 'no talent or STECHAD membership');
+    assert.equal(await m.Talent.count({ where: { user_id: identity.user_id } }), 0);
+    assert.deepEqual(signup.data.organizations, []);
+    assert.equal((await request('/api/auth/signup', { email: 'referral@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', referral_code: 'ANY' })).status, 400);
+    assert.equal((await request('/api/auth/signup', { email: 'admin@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'super_admin' })).status, 400, 'workforce roles are refused at validation');
+    const founder = { token: signup.data.token };
+    const create = () => fetch(origin + '/api/organizations', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + founder.token }, body: JSON.stringify({ name: 'Founder Co', slug: 'founder-co' }) }).then(async (response) => ({ status: response.status, ...await response.json() }));
+    assert.equal((await create()).code, 'EMAIL_VERIFICATION_REQUIRED');
+    await identity.update({ is_verified: true });
+    const created = await create(); assert.equal(created.status, 201, JSON.stringify(created));
+  });
+  test('Google sign-in enrolls new identities as talent except in the business account flow', async () => {
+    const crypto = require('node:crypto'); const verifier = 'w'.repeat(64);
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const strategy = require('passport')._strategy('google');
+    strategy._oauth2.getOAuthAccessToken = (code, params, done) => done(null, 'fake-access', 'fake-refresh', {});
+    async function google(emailAddress, returnTo) {
+      strategy._oauth2.get = (target, token, done) => done(null, JSON.stringify({ sub: `sub-${emailAddress}`, email: emailAddress, email_verified: true, given_name: 'Google' }));
+      const start = await fetch(`${origin}/api/auth/google?code_challenge=${challenge}&return_to=${returnTo}`, { redirect: 'manual' });
+      assert.equal(start.status, 302);
+      const state = new URL(start.headers.get('location')).searchParams.get('state'); const cookie = start.headers.get('set-cookie').split(';')[0];
+      const callback = await fetch(`${origin}/api/auth/google/callback?code=fake&state=${state}`, { headers: { cookie }, redirect: 'manual' });
+      assert.equal(callback.status, 302); assert.equal(new URL(callback.headers.get('location'), origin).pathname, returnTo);
+      const user = await m.User.unscoped().findOne({ where: { email: emailAddress } });
+      return { verified: user.is_verified, memberships: await m.OrganizationMembership.count({ where: { user_id: user.user_id } }), talent: await m.Talent.count({ where: { user_id: user.user_id } }) };
+    }
+    assert.deepEqual(await google('business@registration.test', '/google-auth/account'), { verified: true, memberships: 0, talent: 0 });
+    assert.deepEqual(await google('candidate@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 });
+    assert.deepEqual(await google('business@registration.test', '/google-auth'), { verified: true, memberships: 0, talent: 0 }, 'returning business accounts are never enrolled');
+    const enrollment = require('../modules/hr/enrollment'), original = enrollment.enrollPublicTalent;
+    enrollment.enrollPublicTalent = async () => { throw new Error('enrollment unavailable'); };
+    try { await assert.rejects(google('retry@registration.test', '/google-auth')); } finally { enrollment.enrollPublicTalent = original; }
+    assert.equal(await m.User.unscoped().count({ where: { email: 'retry@registration.test' } }), 0, 'a failed enrollment leaves no identity behind');
+    assert.deepEqual(await google('retry@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 }, 'retrying enrolls the candidate');
   });
 }

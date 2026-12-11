@@ -115,10 +115,15 @@ else {
     const token = new URL(messages.at(-1).replacements.url).searchParams.get('token');
     assert.equal((await request(`/api/auth/accept-invite/${token}`, unverified, {})).status, 403);
   });
-  test('organization creation stays gated and provisions a separate basic HR role when enabled', async () => {
-    delete process.env.ENABLE_ORGANIZATION_CREATION;
+  test('organization creation is on by default, has an explicit off switch, and provisions a separate basic HR role', async () => {
+    process.env.ENABLE_ORGANIZATION_CREATION = 'false';
     assert.equal((await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' })).body.code, 'ORGANIZATION_CREATION_DISABLED');
-    process.env.ENABLE_ORGANIZATION_CREATION = 'true';
+    delete process.env.ENABLE_ORGANIZATION_CREATION;
+    const verified = (await models.User.unscoped().findByPk(member.user_id)).is_verified;
+    if (!verified) {
+      assert.equal((await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' })).body.code, 'EMAIL_VERIFICATION_REQUIRED');
+      await models.User.unscoped().update({ is_verified: true }, { where: { user_id: member.user_id } });
+    }
     const created = await request('/api/organizations', member, { name: 'New Company', slug: 'new-company' });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const org = created.body.data.organization;

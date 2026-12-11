@@ -21,7 +21,7 @@ const GoogleStrategy = require("passport-google-oauth20").Strategy;
 
 
 const { formatUserResponse } = require('../modules/hr/identity');
-const { publicTalentRole, createPublicTalent } = require('../modules/hr/enrollment');
+const { publicTalentRole, createPublicTalent, createAccount } = require('../modules/hr/enrollment');
 
 const backendUrl =
   process.env.NODE_ENV === "development"
@@ -47,12 +47,9 @@ passport.use(
         let user = await User.unscoped().findOne({ where: emailWhere(email), paranoid: false });
         if (user && (!user.is_active || user.deleted_at)) throw new Error("Account is unavailable");
 
-        if (!user) {
-          const talentRole = await publicTalentRole();
-          if (!talentRole) throw new Error("Talent system role is not seeded");
-          // Create a new user if they don't exist
-          user = await createPublicTalent({ email, first_name, last_name, is_verified: true }, talentRole);
-        }
+        // A new identity is created by the callback, together with talent enrollment
+        // when the browser chose the talent flow, so a failure leaves nothing behind.
+        if (!user) return done(null, { newGoogleIdentity: { email, first_name, last_name } });
 
         await sequelize.transaction(async (transaction) => {
           await user.update({ is_verified: true, last_login: new Date() }, { transaction });
@@ -81,13 +78,7 @@ const signup = async (req, res) => {
     } = req.body;
 
     if (googleSignIn) return res.status(403).json({ success: false, message: "Use the Google authentication redirect to sign in" });
-    if (role !== "talent") return res.status(403).json({ success: false, message: "Accounts for this role require an administrator invitation" });
-    if (!googleSignIn && role === "super_admin") {
-      return res.status(403).json({
-        success: false,
-        message: "Super Admin accounts can only be created with the manual seed command",
-      });
-    }
+    if (!["talent", "account"].includes(role)) return res.status(403).json({ success: false, message: "Accounts for this role require an administrator invitation" });
 
     // If Google sign-in is used, skip password check (no password needed for Google sign-in)
     if (!googleSignIn) {
@@ -130,14 +121,18 @@ const signup = async (req, res) => {
       }
     }
 
-    const roleKey = googleSignIn ? "talent" : role;
-    const assignedRole = await publicTalentRole();
-    if (!assignedRole || !assignedRole.is_system) {
-      return res.status(400).json({ success: false, message: "A valid system role is required" });
+    let user;
+    if (role === "account") {
+      // Business sign-up: an identity only. Organizations, products and HR come later, explicitly.
+      if (referral_code) return res.status(400).json({ success: false, message: "Referral codes apply to talent sign-up only" });
+      user = await createAccount({ email, password, first_name, last_name });
+    } else {
+      const assignedRole = await publicTalentRole();
+      if (!assignedRole || !assignedRole.is_system) {
+        return res.status(400).json({ success: false, message: "A valid system role is required" });
+      }
+      user = await createPublicTalent({ email, password, first_name, last_name }, assignedRole);
     }
-
-    // Create a new user record if Google sign-in is not used, or new user for Google login
-    const user = await createPublicTalent({ email, password, first_name, last_name }, assignedRole);
 
     // Create referral record if referral code was used
     if (referral_code) {

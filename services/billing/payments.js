@@ -14,14 +14,13 @@ function callbackUrl(reference) {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw d.fail(503, 'BILLING_CALLBACK_UNAVAILABLE');
   url.searchParams.set('payment_reference', reference); return url.href;
 }
-function checkoutUrl(value) {
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'https:' && !url.username && !url.password && (url.hostname === 'checkout.paystack.com' || url.hostname.endsWith('.paystack.com') || url.hostname === 'checkout.paystack.co')) return url.href;
-  } catch { /* Reject malformed provider URLs without echoing them. */ }
-  throw d.fail(502, 'PAYMENT_PROVIDER_INVALID_RESPONSE');
+function consent(value, provider) {
+  if (typeof value !== 'boolean') throw d.fail(400, 'BILLING_CONSENT_REQUIRED');
+  if (value && provider && !provider.recurring) throw d.fail(400, 'PAYMENT_PROVIDER_NO_RECURRING', `${provider.name} renewals are paid manually; turn off automatic renewal`);
+  if (value) providers.encryptionKey();
+  return value;
 }
-function consent(value) { if (typeof value !== 'boolean') throw d.fail(400, 'BILLING_CONSENT_REQUIRED'); if (value) providers.encryptionKey(); return value; }
+const displayName = (actor) => [actor?.first_name, actor?.last_name].filter(Boolean).join(' ');
 async function initialInvoice(actor, organizationId, input) {
   return db.transaction(async transaction => {
     const current = await subscriptions.prepare(actor, organizationId, transaction), row = current.subscription;
@@ -47,7 +46,7 @@ async function initialInvoice(actor, organizationId, input) {
 }
 async function checkout(actor, organizationId, input) {
   if (!actor.is_verified) throw d.fail(403, 'EMAIL_VERIFICATION_REQUIRED');
-  providers.get(input.provider_key); consent(input.auto_renew);
+  consent(input.auto_renew, await providers.requireCheckoutProvider(input.provider_key));
   callbackUrl('stechad_configuration_check');
   const invoice = await initialInvoice(actor, organizationId, input);
   return payInvoice(actor, organizationId, invoice.invoice_id, input);
@@ -71,7 +70,7 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
       const activation = await m.OrganizationProduct.findOne({ where: { organization_id: organizationId, activation_id: subscription.activation_id, status: 'active' }, transaction });
       if (!activation || !subscription.auto_renew || subscription.cancel_at_period_end || subscription.status === 'suspended' || !subscription.payment_method_id || invoice.purpose !== 'renewal') return null;
       method = await m.BillingPaymentMethod.findOne({ where: { organization_id: organizationId, payment_method_id: subscription.payment_method_id, reusable: true }, transaction });
-      if (!method) return null;
+      if (!method || !(await providers.available({ transaction })).some((entry) => entry.provider_key === method.provider_key && entry.automatic_renewal_available)) return null;
       const last = await m.BillingPayment.findOne({ where: { invoice_id: invoiceId }, order: [['created_at', 'DESC']], transaction });
       if (last && +new Date(last.created_at) + d.DAY > Date.now()) return null;
       await invoice.update({ next_attempt_at: new Date(Date.now() + d.DAY) }, { transaction });
@@ -82,20 +81,24 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
     return { payment, invoice, method, created: true };
   });
 }
-async function dispatch(claimed) {
+async function dispatch(claimed, actor) {
   const { payment, invoice, method } = claimed;
   if (!claimed.created) return paymentView(payment);
   const provider = providers.get(payment.provider_key);
-  const values = { email: payment.email, amount: d.amount(invoice.amount_minor), currency: invoice.currency, reference: payment.reference, metadata: { invoice_id: invoice.invoice_id, organization_id: invoice.organization_id } };
+  const values = { email: payment.email, name: displayName(actor), amount_minor: d.amount(invoice.amount_minor), currency: invoice.currency, reference: payment.reference, metadata: { invoice_id: invoice.invoice_id, organization_id: invoice.organization_id } };
   try {
     if (payment.automatic) {
       const credential = providers.decrypt(method.encrypted_authorization);
-      await provider.charge({ ...values, authorizationCode: credential.authorization_code });
-      return reconcile(payment);
+      const charged = await provider.charge({ ...values, authorizationCode: credential.authorization_code });
+      if (charged?.requires_action) {
+        // The saved card needs the customer present (3-D Secure): leave the invoice open for manual payment.
+        await m.BillingPayment.update({ status: 'failed', error_code: 'PAYMENT_AUTHENTICATION_REQUIRED', provider_transaction_id: charged.transaction_id, next_check_at: null }, { where: { payment_id: payment.payment_id, status: { [Op.in]: pending } } });
+        return paymentView(await m.BillingPayment.findByPk(payment.payment_id));
+      }
+      return reconcile(payment, { transactionId: charged?.transaction_id });
     }
     const initialized = await provider.initialize({ ...values, callbackUrl: callbackUrl(payment.reference) });
-    if (initialized.reference !== payment.reference) throw Object.assign(d.fail(502, 'PAYMENT_REFERENCE_MISMATCH'), { uncertain: true });
-    const url = checkoutUrl(initialized.authorization_url);
+    const url = initialized.checkout_url;
     // A webhook may already have settled this attempt while initialize returned.
     await m.BillingPayment.update({ checkout_url: url, status: 'pending', next_check_at: new Date(Date.now() + 60000) }, { where: { payment_id: payment.payment_id, status: 'initializing' } });
     return paymentView(await m.BillingPayment.findByPk(payment.payment_id));
@@ -107,9 +110,9 @@ async function dispatch(claimed) {
 async function payInvoice(actor, organizationId, invoiceId, input) {
   require('../productAccess').uuid(invoiceId);
   if (!actor.is_verified) throw d.fail(403, 'EMAIL_VERIFICATION_REQUIRED');
-  providers.get(input.provider_key); consent(input.auto_renew);
+  consent(input.auto_renew, await providers.requireCheckoutProvider(input.provider_key));
   callbackUrl('stechad_configuration_check');
-  return dispatch(await claim(invoiceId, actor, organizationId, input));
+  return dispatch(await claim(invoiceId, actor, organizationId, input), actor);
 }
 async function automatic(invoice) {
   const subscription = await m.BillingSubscription.findByPk(invoice.subscription_id);
@@ -120,10 +123,10 @@ async function automatic(invoice) {
   return claimed ? dispatch(claimed) : null;
 }
 function validatePayment(data, payment, invoice, provider) {
-  let metadata = data.metadata;
-  if (typeof metadata === 'string') { try { metadata = JSON.parse(metadata); } catch { metadata = null; } }
-  if (data.reference !== payment.reference || data.currency !== invoice.currency || data.amount !== d.amount(invoice.amount_minor) || data.domain !== provider.mode || data.customer?.email?.trim().toLowerCase() !== payment.email.trim().toLowerCase() || metadata?.invoice_id !== invoice.invoice_id || metadata?.organization_id !== invoice.organization_id) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
-  if (!/^[0-9]+$/.test(String(data.id)) || (typeof data.id === 'number' && !Number.isSafeInteger(data.id))) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH');
+  const email = (value) => String(value || '').trim().toLowerCase();
+  if (data.reference !== payment.reference || data.currency !== invoice.currency || data.amount_minor !== d.amount(invoice.amount_minor) || data.mode !== provider.mode || email(data.email) !== email(payment.email) || !data.transaction_id) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
+  // Processors that echo metadata must echo this invoice; others are bound by the unique reference.
+  if (data.metadata !== null && (data.metadata?.invoice_id !== invoice.invoice_id || data.metadata?.organization_id !== invoice.organization_id)) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
 }
 async function settle(paymentId, data, provider) {
   const original = await m.BillingPayment.findByPk(paymentId);
@@ -134,14 +137,19 @@ async function settle(paymentId, data, provider) {
     const payment = await m.BillingPayment.findByPk(paymentId, { transaction });
     if (payment.status === 'succeeded') return paymentView(payment);
     const invoice = await m.BillingInvoice.findOne({ where: { organization_id: payment.organization_id, invoice_id: payment.invoice_id }, transaction });
-    validatePayment(data, payment, invoice, provider);
+    if (data.status === 'pending') {
+      await payment.update({ status: 'pending', error_code: null, next_check_at: new Date(Date.now() + 60000) }, { transaction });
+      return paymentView(payment);
+    }
+    if (data.status === 'success') validatePayment(data, payment, invoice, provider);
+    else if (data.reference !== payment.reference) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
     const subscription = await m.BillingSubscription.findByPk(invoice.subscription_id, { transaction });
     if (data.status !== 'success') {
-      const failed = ['failed', 'abandoned', 'reversed'].includes(data.status);
+      const failed = data.status === 'failed';
       await payment.update({ status: failed ? 'failed' : 'pending', error_code: failed ? 'PAYMENT_NOT_SUCCESSFUL' : null, next_check_at: failed ? null : new Date(Date.now() + 60000) }, { transaction });
       return paymentView(payment);
     }
-    await payment.update({ status: 'succeeded', provider_transaction_id: String(data.id), error_code: invoice.status === 'open' ? null : 'PAYMENT_REQUIRES_REVIEW', next_check_at: null }, { transaction });
+    await payment.update({ status: 'succeeded', provider_transaction_id: data.transaction_id, error_code: invoice.status === 'open' ? null : 'PAYMENT_REQUIRES_REVIEW', next_check_at: null }, { transaction });
     if (invoice.status !== 'open') {
       await subscriptions.history(subscription, 'payment.review_required', { invoice_id: invoice.invoice_id, payment_id: paymentId }, null, transaction); return paymentView(payment);
     }
@@ -153,9 +161,9 @@ async function settle(paymentId, data, provider) {
       let methodId = subscription.payment_method_id;
       const canceledAtEnd = invoice.purpose === 'initial' ? false : subscription.cancel_at_period_end;
       const authorization = data.authorization;
-      if (authorization?.reusable === true && typeof authorization.authorization_code === 'string' && Buffer.from(process.env.BILLING_PAYMENT_ENCRYPTION_KEY || '', 'base64').length === 32) {
-        const fingerprint = createHash('sha256').update(`${provider.key}:${authorization.authorization_code}`).digest('hex');
-        const [method] = await m.BillingPaymentMethod.findOrCreate({ where: { organization_id: payment.organization_id, provider_key: provider.key, fingerprint }, defaults: { email: payment.email, mode: provider.mode, reusable: true, encrypted_authorization: providers.encrypt({ authorization_code: authorization.authorization_code }) }, transaction });
+      if (provider.recurring && authorization?.reusable === true && typeof authorization.code === 'string' && providers.encryptionConfigured()) {
+        const fingerprint = createHash('sha256').update(`${provider.key}:${authorization.code}`).digest('hex');
+        const [method] = await m.BillingPaymentMethod.findOrCreate({ where: { organization_id: payment.organization_id, provider_key: provider.key, fingerprint }, defaults: { email: payment.email, mode: provider.mode, reusable: true, encrypted_authorization: providers.encrypt({ authorization_code: authorization.code }) }, transaction });
         methodId = method.payment_method_id;
       }
       await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', period_start: start, period_end: end, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, payment_method_id: methodId, cancel_at_period_end: canceledAtEnd, auto_renew: (payment.consent_revision === subscription.renewal_consent_revision ? payment.consent_auto_renew : subscription.auto_renew) && Boolean(methodId) && !canceledAtEnd, revision: subscription.revision + 1 }, { transaction });
@@ -164,35 +172,40 @@ async function settle(paymentId, data, provider) {
     return paymentView(payment);
   });
 }
-async function reconcile(payment) {
+async function reconcile(payment, { transactionId, verified } = {}) {
   if (payment.status === 'succeeded') return paymentView(payment);
   const provider = providers.get(payment.provider_key);
-  try { return await settle(payment.payment_id, await provider.verify(payment.reference), provider); }
+  try { return await settle(payment.payment_id, verified || await provider.verify({ reference: payment.reference, transactionId: transactionId || payment.provider_transaction_id }), provider); }
   catch (error) {
     await m.BillingPayment.update({ error_code: error.code || 'PAYMENT_VERIFICATION_FAILED', next_check_at: new Date(Date.now() + 60000) }, { where: { payment_id: payment.payment_id, status: { [Op.in]: pending } } });
     throw error;
   }
 }
-async function verify(actor, organizationId, reference) {
+async function verify(actor, organizationId, reference, input = {}) {
   await subscriptions.manager(actor, organizationId);
   if (typeof reference !== 'string' || !/^stechad_[a-f0-9]{32}$/.test(reference)) throw d.fail(400, 'PAYMENT_REFERENCE_INVALID');
   const payment = await m.BillingPayment.findOne({ where: { organization_id: organizationId, reference } });
   if (!payment) throw d.fail(404, 'PAYMENT_NOT_FOUND');
-  return reconcile(payment);
+  // Flutterwave's redirect carries its transaction id; it is only a lookup hint.
+  const hint = input.transaction_id === undefined || input.transaction_id === null ? undefined : String(input.transaction_id);
+  if (hint !== undefined && !/^[0-9]{1,30}$/.test(hint)) throw d.fail(400, 'PAYMENT_REFERENCE_INVALID');
+  return reconcile(payment, { transactionId: hint });
 }
-async function webhook(raw, headers) {
-  if (!providers.validSignature(raw, headers)) throw d.fail(401, 'PAYMENT_WEBHOOK_SIGNATURE_INVALID');
+// Webhooks for disabled processors still settle payments already in flight.
+async function webhook(providerKey, raw, headers) {
+  if (!Buffer.isBuffer(raw)) throw d.fail(400, 'PAYMENT_WEBHOOK_INVALID');
+  const provider = providers.get(providerKey);
   let event;
-  try { event = JSON.parse(raw.toString('utf8')); } catch { throw d.fail(400, 'PAYMENT_WEBHOOK_INVALID'); }
-  if (typeof event.event !== 'string' || event.event.length > 80) throw d.fail(400, 'PAYMENT_WEBHOOK_INVALID');
-  const eventKey = createHash('sha256').update(raw).digest('hex');
-  const reference = /^stechad_[a-f0-9]{32}$/.test(event.data?.reference || '') ? event.data.reference : null;
-  const [entry] = await m.BillingWebhook.findOrCreate({ where: { provider_key: 'paystack', event_key: eventKey }, defaults: { event_type: event.event, reference, status: 'pending' } });
+  try { event = provider.webhook(raw, headers); } catch { throw d.fail(400, 'PAYMENT_WEBHOOK_INVALID'); }
+  if (!event) throw d.fail(401, 'PAYMENT_WEBHOOK_SIGNATURE_INVALID');
+  if (typeof event.event_type !== 'string' || event.event_type.length > 80) throw d.fail(400, 'PAYMENT_WEBHOOK_INVALID');
+  const reference = /^stechad_[a-f0-9]{32}$/.test(event.reference || '') ? event.reference : null;
+  const [entry] = await m.BillingWebhook.findOrCreate({ where: { provider_key: provider.key, event_key: event.event_key }, defaults: { event_type: event.event_type, reference, status: 'pending' } });
   if (['processed', 'ignored'].includes(entry.status)) return { received: true };
-  if (event.event !== 'charge.success' || !reference) { await entry.update({ status: 'ignored' }); return { received: true }; }
-  const payment = await m.BillingPayment.findOne({ where: { provider_key: 'paystack', reference } });
+  if (!event.success || !reference) { await entry.update({ status: 'ignored' }); return { received: true }; }
+  const payment = await m.BillingPayment.findOne({ where: { provider_key: provider.key, reference } });
   if (!payment) { await entry.update({ status: 'ignored' }); return { received: true }; }
-  try { await reconcile(payment); await entry.update({ status: 'processed', error_code: null }); }
+  try { await reconcile(payment, { transactionId: event.transaction_id || undefined, verified: event.verified || undefined }); await entry.update({ status: 'processed', error_code: null }); }
   catch (error) { await entry.update({ status: 'failed', error_code: error.code || 'PAYMENT_VERIFICATION_FAILED' }); throw d.fail(503, 'PAYMENT_WEBHOOK_RETRY_REQUIRED'); }
   return { received: true };
 }

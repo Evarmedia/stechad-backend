@@ -1,0 +1,55 @@
+# Roadmap
+
+This page tracks progress on the multi-tenant plan in [multitenant_Instructions.md](multitenant_Instructions.md). Day-to-day work is tracked in GitHub issues: one issue per phase per repository, with a PR into `multi-tenancy`. This page only records each phase's status and where its details live. A phase starts only when the owner explicitly approves it.
+
+| Phase | Status | Details |
+| --- | --- | --- |
+| 1. Multi-tenancy foundation | Done | [phase1](phase1-implementation.md), [tenancy foundation](tenancy-foundation.md), [memberships](organization-memberships.md) |
+| 2. Authentication and platform authorization | Done | [phase2](phase2-implementation.md), [sessions](managed-sessions.md), [platform administration](platform-administration.md) |
+| 3. Product management and access | Done | [phase3](phase3-implementation.md), [product cutover](product-access-cutover.md) |
+| 4. Subscriptions and entitlements | Done | [phase4](phase4-implementation.md) |
+| 5. Unified frontend | Done | [phase5](phase5-implementation.md); frontend `DESIGN.md` |
+| 6. HR modularization | Done | [phase6](phase6-implementation.md) |
+| 7. CRM | Not started; waiting for approval | — |
+| 8. Finance | Not started | — |
+| 9. Projects | Not started | — |
+| 10. Cross-product integrations | Not started | — |
+
+## Phase 1–6 remediation (December 2026)
+
+This work closed the gaps found in the Phase 1–6 review. It stayed within Phase 1–6 scope.
+
+**Backend:**
+- Organization join codes: owners and admins approve each request.
+- Runtime no longer uses the legacy user columns; an opt-in contraction script removes them.
+- Flutterwave and FairsurePay payments, with platform switches to enable or disable each provider.
+- Support access: time-boxed, read-only, approved by the customer.
+- Business account sign-up.
+- The lost Phase 3 fixes were recovered.
+
+**Frontend:**
+- TypeScript and lint pass, and CI enforces them.
+- A suite marketing site with an HR product page and careers page.
+- The `/get-started` business flow.
+- Organization settings for join codes and support access.
+- Platform-admin panels for payment providers and support access.
+
+Rollout order for a database:
+1. Back up the database.
+2. Run `db:migrate` up to and including `20261122110000-explicit-platform-authority.js`.
+3. Run the tenancy CLI: dry-run, apply, verify.
+4. Run the remaining migrations.
+5. Run the product-access cutover, then the billing cutover.
+6. Optionally, run the legacy-identity contraction.
+
+Each CLI takes an explicit `--database-url` and `--schema`. The product-access migration fails if it runs before the tenancy CLI.
+
+## Open follow-ups
+
+- **Flutterwave** uses API v3. v4 lacks hosted checkout and token charging. Revisit when v4 supports both.
+- **FairsurePay:**
+  - Confirm `verify_by_reference` against sandbox keys.
+  - Confirm webhook signing and amount fields against sandbox keys.
+  - Renewal is manual.
+- **Frontend lint:** 14 `react-hooks/exhaustive-deps` warnings remain under a fixed ceiling. Fixing them could change behavior, so each needs its own review.
+- **Platform admin:** stays on the app origin; the `admin.` host redirects there. Moving it to its own origin needs a session handoff design.

@@ -23,7 +23,8 @@ Migration `20261202120000-product-billing.js` adds plans, accounts, private paym
 | Billing `/plans` | Active-member public plan catalog. |
 | Billing `/products/hr/quote`, `/trial`, `/changes`, `/cancellation`, `/renewal-preference`, `/checkout` | Reviewed prices, explicit trials, subscription controls and first-term payments. |
 | Billing `/invoices/:invoiceId/payments`, `/payments/:reference/verify` | Scoped invoice checkout and server reconciliation. |
-| `/api/billing/webhooks/paystack` | Public signed raw-body payment events; no identity or tenant header. |
+| `/api/billing/webhooks/:providerKey` | Public signed raw-body payment events for `paystack`, `flutterwave` or `fairsure`; no identity or tenant header. |
+| `/api/platform/billing/providers` | `GET` lists each processor's switch, configuration and mode (`platform.billing.read`); `PATCH /:providerKey` with `{ enabled, reason }` turns it on or off (`platform.billing.manage`, MFA, audited). |
 | `/api/platform/billing/plans`, `/billing/products/hr/plans`, `/billing/plans/:planId` | MFA-protected catalog read, immutable publication and availability. |
 | `/api/platform/organizations/:organizationId/billing` and `/billing/products/hr` | Metadata read and reasoned subscription suspension/resumption. |
 
@@ -87,3 +88,18 @@ Independent review identified suspension bypass, revoked consent restoration, du
 Independent review identified consent restoration, duplicate initial checkout and free-quota reset defects. All were corrected with HTTP regressions. Follow-up covered atomic effective cancellation and a canceled-to-new-paid-term settlement retaining the old cancellation flag; the latter now clears the old flag and honors fresh consent. Final targeted Spec review reported no remaining actionable findings.
 
 Baseline frontend diagnostics remain an explicit gate: 20 existing TypeScript errors and 41 ESLint errors/14 warnings, never reported as passing checks. No production migration/deployment or real-account privilege grants are part of this phase. NGN monthly billing is supported; automated tax, refunds/credits, annual billing, coupons, additional implemented processors/products and the Phase 5 shell are outside this approved phase.
+
+## Payment providers (remediation)
+
+Three processors share one normalized adapter in `services/billing/providers.js`. Every settlement passes the same checks: reference, amount in kobo, currency, mode and customer email, plus invoice metadata when the processor echoes it.
+
+| Processor | Checkout | Automatic renewal | Settlement record |
+| --- | --- | --- | --- |
+| Paystack | Hosted checkout | Yes (saved authorization) | Transaction verify |
+| Flutterwave | v3 hosted link (`POST /v3/payments`) | Yes (card token, `POST /v3/tokenized-charges`) | `GET /v3/transactions/{id}/verify`; webhook `verif-hash` |
+| FairsurePay | Hosted checkout URL (GET with public key) | No: renewals are paid manually inside the grace period | Live: `GET /api/v1/transactions/{reference}`. Test: the HMAC-SHA512 signed webhook, because sandbox lookups only know a fixed reference |
+
+- Flutterwave uses **v3**. The v4 documentation covers OAuth but not hosted checkout or token charging. Its by-reference verify (`verify_by_reference`) is used only for background checks without a transaction id; confirm it against a sandbox account.
+- A Flutterwave tokenized charge that asks for 3-D Secure is recorded as failed with `PAYMENT_AUTHENTICATION_REQUIRED`. The invoice stays open for manual payment.
+- Migration `20261211130000-billing-payment-providers.js` adds `billing_payment_providers`. It seeds Paystack enabled and the other two disabled. Customers see a processor only when it is enabled and its keys are configured. Disabling blocks new checkouts and automatic charges; payments already in flight still settle through verify and webhooks.
+- Webhook URLs to register: `<API origin>/api/billing/webhooks/flutterwave` and `<API origin>/api/billing/webhooks/fairsure`. The Paystack URL is unchanged.

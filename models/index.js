@@ -409,7 +409,10 @@ OrganizationMembership.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 OrganizationMembership.hasOne(HRProfile, { foreignKey: 'membership_id', as: 'hr_profile', onDelete: 'RESTRICT' });
 HRProfile.belongsTo(OrganizationMembership, { foreignKey: 'membership_id', as: 'membership' });
 HRProfile.belongsTo(Role, { foreignKey: 'role_id', as: 'role', onDelete: 'RESTRICT' });
-Object.assign(module.exports, { Organization, OrganizationMembership, HRProfile });
+const OrganizationJoinRequest = require('./OrganizationJoinRequest');
+OrganizationJoinRequest.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
+OrganizationJoinRequest.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
+Object.assign(module.exports, { Organization, OrganizationMembership, HRProfile, OrganizationJoinRequest });
 
 // Explicit global platform authority and private MFA state.
 Object.assign(module.exports, {
@@ -423,3 +426,7 @@ const AuthSession = require('./AuthSession');
 Object.assign(module.exports, { AuthSession, AuthRefreshToken: User.sequelize.models.AuthRefreshToken, AuthLegacyExchange: User.sequelize.models.AuthLegacyExchange, AuthSecurityState: User.sequelize.models.AuthSecurityState, AuthOAuthAttempt: User.sequelize.models.AuthOAuthAttempt });
 Object.assign(module.exports, { Product: require('./Product'), ProductRoleTemplate: require('./ProductRoleTemplate'), OrganizationProduct: require('./OrganizationProduct'), ProductAssignment: require('./ProductAssignment') });
 Object.assign(module.exports, require('./Billing'));
+const SupportAccessGrant = require('./SupportAccessGrant');
+SupportAccessGrant.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
+SupportAccessGrant.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
+module.exports.SupportAccessGrant = SupportAccessGrant;

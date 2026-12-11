@@ -35,7 +35,7 @@ const validateRegistration = [
   body('confirm_password').custom((value, { req }) => value === req.body.password).withMessage('Passwords do not match'),
   // body('first_name').notEmpty().trim(),
   // body('last_name').notEmpty().trim(),
-  body('role').equals('talent').withMessage('Only talents can register directly; workforce roles require an invitation'),
+  body('role').isIn(['talent', 'account']).withMessage('Only talent and business accounts can register directly; workforce roles require an invitation'),
   handleValidationErrors
 ];
 

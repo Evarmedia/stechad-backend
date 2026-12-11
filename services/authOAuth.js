@@ -7,10 +7,12 @@ const bad = () => Object.assign(new Error('Invalid or expired OAuth exchange'), 
 const cookieName = 'stechad_oauth_state';
 const cookieOptions = () => ({ httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/auth/google/callback', maxAge: 600000 });
 const cookieFrom = req => (req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
+// /google-auth/account is the business sign-up flow: new identities are not enrolled as talent.
+const RETURN_PATHS = Object.freeze(['/google-auth', '/google-auth/account', '/platform-admin.html']);
 async function start(req, res) {
   const challenge = req.query.code_challenge;
   const returnTo = req.query.return_to || '/google-auth';
-  if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || !['/google-auth', '/platform-admin.html'].includes(returnTo)) throw bad();
+  if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || !RETURN_PATHS.includes(returnTo)) throw bad();
   const state = crypto.randomBytes(32).toString('base64url'); const browser = crypto.randomBytes(32).toString('base64url');
   await runWithoutTenant(() => AuthOAuthAttempt.create({ state_hash: hash(state), browser_hash: hash(browser), code_challenge: challenge, return_to: returnTo, expires_at: new Date(Date.now() + 600000) }));
   res.cookie(cookieName, browser, cookieOptions());
@@ -25,6 +27,9 @@ async function bindCallback(req) {
     await attempt.update({ callback_at: new Date() }, { transaction });
     return attempt.attempt_id;
   }));
+}
+async function returnPath(attemptId) {
+  return (await runWithoutTenant(() => AuthOAuthAttempt.findByPk(attemptId, { attributes: ['return_to'] })))?.return_to;
 }
 async function complete(attemptId, user) {
   if (!user.is_active || !user.is_verified || user.deleted_at) throw bad();
@@ -46,4 +51,4 @@ async function exchange(code, verifier, request) {
     return { ...await require('./organizationMembership').sessionView(user), ...credentials };
   }));
 }
-module.exports = { start, bindCallback, complete, exchange, cookieName, cookieOptions };
+module.exports = { returnPath, start, bindCallback, complete, exchange, cookieName, cookieOptions };

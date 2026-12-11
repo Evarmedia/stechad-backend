@@ -3,6 +3,13 @@ const { authenticateIdentity } = require('../middleware/auth');
 const service = require('../services/organizationMembership');
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code }); } };
 router.use(authenticateIdentity);
+const joins = require('../services/organizationJoinRequests');
+// Per-identity throttle: a join code is not a credential, but guessing must stay impractical.
+const joinLimiter = require('express-rate-limit').rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: (req) => req.user.user_id, handler: (req, res) => res.status(429).json({ success: false, message: 'Too many join attempts. Try again later.', code: 'JOIN_RATE_LIMITED' }) });
+// Identity-level join requests are registered before organization-scoped routes.
+router.get('/join-requests', wrap(async (req, res) => res.json({ success: true, data: { requests: await joins.listOwnJoinRequests(req.user) } })));
+router.post('/join-requests', joinLimiter, wrap(async (req, res) => { const result = await joins.submitJoinRequest(req.user, req.body); res.status(result.created ? 201 : 200).json({ success: true, data: { request: result.request } }); }));
+router.delete('/join-requests/:requestId', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.cancelOwnJoinRequest(req.user, req.params.requestId) } })));
 router.use('/:organizationId', (req, res, next) => {
   try {
     service.uuid(req.params.organizationId);
@@ -52,4 +59,13 @@ router.post('/:organizationId/invitations', wrap(async (req, res) => {
   });
   res.status(201).json({ success: true, data: { invitation: result.invitation } });
 }));
+router.get('/:organizationId/join-code', wrap(async (req, res) => res.json({ success: true, data: await joins.getJoinCode(req.user, req.params.organizationId) })));
+router.patch('/:organizationId/join-code', wrap(async (req, res) => res.json({ success: true, data: await joins.setJoinCodeEnabled(req.user, req.params.organizationId, req.body?.enabled) })));
+router.post('/:organizationId/join-code/rotate', wrap(async (req, res) => res.json({ success: true, data: await joins.rotateJoinCode(req.user, req.params.organizationId) })));
+router.get('/:organizationId/join-requests', wrap(async (req, res) => res.json({ success: true, data: { requests: await joins.listOrganizationJoinRequests(req.user, req.params.organizationId, req.query.status || 'pending') } })));
+router.post('/:organizationId/join-requests/:requestId/approve', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.decideJoinRequest(req.user, req.params.organizationId, req.params.requestId, 'approve') } })));
+router.post('/:organizationId/join-requests/:requestId/reject', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.decideJoinRequest(req.user, req.params.organizationId, req.params.requestId, 'reject') } })));
+const support = require('../services/supportAccess');
+router.get('/:organizationId/support-access', wrap(async (req, res) => res.json({ success: true, data: await support.listForOrganization(req.user, req.params.organizationId) })));
+for (const action of ['approve', 'reject', 'revoke']) router.post(`/:organizationId/support-access/:grantId/${action}`, wrap(async (req, res) => res.json({ success: true, data: await support.decide(req.user, req.params.organizationId, req.params.grantId, action, req.body || {}) })));
 module.exports = router;

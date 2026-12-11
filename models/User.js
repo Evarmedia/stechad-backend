@@ -238,7 +238,10 @@ User.beforeUpdate(async (user) => {
 });
 
 // Instance methods
+// Legacy global-role hooks. With product access enforced, HRProfile owns the
+// equivalent role hooks and the legacy users.role_id column is never written.
 User.beforeSave(async (user, options) => {
+  if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') return;
   if (user.isNewRecord || user.changed("role_id") || user.changed("auto_clock_out_enabled") || user.changed("auto_clock_out_time")) {
     const role = await Role.findByPk(user.role_id, { transaction: options.transaction });
     if (require("../utils/personalWorkforce").isAdmin(role?.role_key)) {
@@ -251,7 +254,7 @@ User.beforeBulkUpdate((options) => {
   if (options.attributes.role_id) options.individualHooks = true;
 });
 User.afterUpdate(async (user, options) => {
-  if (!user.changed("role_id")) return;
+  if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' || !user.changed("role_id")) return;
   const role = await Role.findByPk(user.role_id, { transaction: options.transaction });
   if (require("../utils/personalWorkforce").isAdmin(role?.role_key)) await require("../utils/personalWorkforce").cancelAdminAttendance(user.user_id, options.transaction);
 });

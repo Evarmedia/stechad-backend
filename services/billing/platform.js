@@ -36,6 +36,19 @@ async function availability(req) {
     return { plan: subscriptions.planView(plan) };
   });
 }
+// Disabling a processor stops new checkouts and automatic charges only;
+// payments already in flight still settle through verify and webhooks.
+async function provider(req) {
+  const providers = require('./providers');
+  providers.get(req.params.providerKey);
+  if (typeof req.body.enabled !== 'boolean') throw d.fail(400, 'BILLING_VALUE_INVALID');
+  return mutate(req, 'platform.billing.manage', async (transaction, reason) => {
+    const [row] = await m.BillingPaymentProvider.findOrCreate({ where: { provider_key: req.params.providerKey }, defaults: { enabled: false }, transaction, lock: transaction.LOCK.UPDATE });
+    await row.update({ enabled: req.body.enabled, updated_by_user_id: req.identity.user_id }, { transaction });
+    await authorization.audit(req.identity, 'platform.billing.provider_updated', 'BillingPaymentProvider', null, { provider_key: row.provider_key, enabled: row.enabled, reason }, transaction);
+    return { provider: (await providers.platformCatalog({ transaction })).find((entry) => entry.provider_key === row.provider_key) };
+  });
+}
 async function status(req) {
   require('../productAccess').productKey(req.params.productKey, true);
   if (!['active', 'suspended'].includes(req.body.status)) throw d.fail(400, 'BILLING_VALUE_INVALID');
@@ -56,4 +69,4 @@ async function status(req) {
     return { subscription_id: row.subscription_id, status };
   });
 }
-module.exports = { publish, availability, status };
+module.exports = { provider, publish, availability, status };
