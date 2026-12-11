@@ -16,7 +16,7 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'platform_role_grants', 'platform_mfa_credentials',
   'platform_recovery_codes', 'platform_session_assurances',
   'products', 'product_role_templates', 'product_access_migration_state',
-  'billing_plans', 'billing_webhooks', 'billing_migration_state',
+  'billing_plans', 'billing_webhooks', 'billing_migration_state', 'billing_payment_providers',
   // Last values of contracted legacy HR columns, keyed by global user (ADR 0001).
   'legacy_user_columns_archive',
 ]);

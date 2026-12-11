@@ -46,6 +46,8 @@ else {
     assert.equal((await health()).status, 503, 'additive platform storage migrations are required');
     await require('../migrations/20261211120000-organization-join-requests').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261211120000-organization-join-requests').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');

@@ -39,6 +39,8 @@ const billingPlatform = require('../services/billing/platform');
 protectedRoute('get', '/billing/plans', 'platform.billing.read', async () => ({ plans: await require('../services/billing/subscriptions').plans(undefined, true), features: require('../services/billing/domain').FEATURES }));
 protectedRoute('post', '/billing/products/:productKey/plans', 'platform.billing.manage', billingPlatform.publish);
 protectedRoute('patch', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.availability);
+protectedRoute('get', '/billing/providers', 'platform.billing.read', async () => ({ providers: await require('../services/billing/providers').platformCatalog() }));
+protectedRoute('patch', '/billing/providers/:providerKey', 'platform.billing.manage', billingPlatform.provider);
 protectedRoute('get', '/organizations/:organizationId/billing', 'platform.billing.read', req => require('../services/billing/subscriptions').summary(req.identity, req.params.organizationId, { platformRead: true }));
 protectedRoute('put', '/organizations/:organizationId/billing/products/:productKey', 'platform.billing.provision', billingPlatform.status);
 router.use(async (error, req, res, next) => {

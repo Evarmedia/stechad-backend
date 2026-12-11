@@ -32,6 +32,7 @@ async function assertApplicationReady(sequelize) {
 const PLATFORM_STORAGE = Object.freeze([
   { table: 'organizations', columns: ['join_code', 'join_code_enabled', 'join_code_rotated_at'], migration: '20261211120000-organization-join-requests.js' },
   { table: 'organization_join_requests', columns: ['request_id', 'status'], migration: '20261211120000-organization-join-requests.js' },
+  { table: 'billing_payment_providers', columns: ['provider_key', 'enabled'], migration: '20261211130000-billing-payment-providers.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;

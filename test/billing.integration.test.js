@@ -54,6 +54,7 @@ else {
     await execute(process.execPath, ['scripts/migrate-product-access.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
     await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
     assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
     const express = require('express'); const dependency = express(); dependency.use(express.json());
     dependency.use(async (req, res) => {
@@ -384,5 +385,80 @@ else {
     const resumed = await checkout(isolated.organization_id); assert.equal(resumed.status, 'unknown');
     assert.equal(providerCalls.filter(call => call.path === '/transaction/initialize').length, count);
     assert.equal((await subscribed(isolated.organization_id)).plan.plan_key, 'free');
+  });
+  test('platform switches Flutterwave and FairsurePay; each settles only through its verified processor record', async () => {
+    const flutterwave = new Map(), fairsure = new Map(); let flutterwaveId = 9000;
+    const express = require('express'); const fake = express(); fake.use(express.json());
+    fake.use((req, res) => {
+      if (req.path.startsWith('/v3/')) {
+        assert.equal(req.get('authorization'), 'Bearer FLWSECK_TEST-disposablefake-X');
+        if (req.path === '/v3/payments') { flutterwave.set(req.body.tx_ref, { id: ++flutterwaveId, tx_ref: req.body.tx_ref, status: 'pending', amount: Number(req.body.amount), currency: req.body.currency, customer: { email: req.body.customer.email }, card: { token: 'flw-t1nf-disposable' } }); res.json({ status: 'success', data: { link: `https://checkout.flutterwave.com/v3/hosted/pay/${req.body.tx_ref}` } }); return; }
+        const match = req.path.match(/^\/v3\/transactions\/(\d+)\/verify$/); const value = match && [...flutterwave.values()].find(row => String(row.id) === match[1]);
+        res.status(value ? 200 : 404).json({ status: value ? 'success' : 'error', data: value || null }); return;
+      }
+      if (req.path.startsWith('/api/v1/transactions/')) { assert.equal(req.get('authorization'), 'Bearer test_disposablefake'); const value = fairsure.get(decodeURIComponent(req.path.split('/').at(-1))); res.status(value ? 200 : 404).json({ status: Boolean(value), data: value || null }); return; }
+      res.status(501).json({ status: false });
+    });
+    const fakeServer = fake.listen(0, '127.0.0.1'); await new Promise(resolve => fakeServer.once('listening', resolve));
+    const fakeBase = `http://127.0.0.1:${fakeServer.address().port}`;
+    try {
+      const listed = await request('/platform/billing/providers', undefined, 'GET', operator, null); assert.equal(listed.status, 200, JSON.stringify(listed));
+      assert.deepEqual(listed.data.providers.map(row => [row.provider_key, row.enabled, row.configuration]), [['paystack', true, 'configured'], ['flutterwave', false, 'missing'], ['fairsure', false, 'missing']]);
+      const target = await organization('billing-providers'); await activate(target.organization_id);
+      const orgBase = base(target.organization_id); const pay = (provider_key, auto_renew = false) => request(orgBase + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key, auto_renew }, 'POST', owner, target.organization_id);
+      assert.deepEqual((await request(orgBase, undefined, 'GET', owner, target.organization_id)).data.providers.map(row => row.provider_key), ['paystack']);
+      assert.equal((await pay('flutterwave')).code, 'PAYMENT_PROVIDER_DISABLED');
+      assert.equal((await pay('stripe')).code, 'PAYMENT_PROVIDER_UNSUPPORTED');
+      Object.assign(process.env, { FLUTTERWAVE_SECRET_KEY: 'FLWSECK_TEST-disposablefake-X', FLUTTERWAVE_WEBHOOK_SECRET_HASH: 'disposable-flutterwave-hash', FLUTTERWAVE_API_BASE_URL: fakeBase, FAIRSURE_PUBLIC_KEY: 'TEST_disposablefake', FAIRSURE_PRIVATE_KEY: 'test_disposablefake', FAIRSURE_API_BASE_URL: fakeBase });
+      const toggle = (key, body, actor = operator) => request(`/platform/billing/providers/${key}`, body, 'PATCH', actor, null);
+      assert.equal((await toggle('flutterwave', { enabled: true })).code, 'AUDIT_REASON_REQUIRED');
+      assert.equal((await toggle('flutterwave', { enabled: true, reason: 'Owner request' }, owner)).status, 403);
+      const enabled = await toggle('flutterwave', { enabled: true, reason: 'Sandbox keys added' }); assert.equal(enabled.status, 200, JSON.stringify(enabled));
+      assert.deepEqual([enabled.data.provider.enabled, enabled.data.provider.configuration, enabled.data.provider.mode], [true, 'configured', 'test']);
+      assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.billing.provider_updated' } }), 1);
+      assert.equal((await toggle('fairsure', { enabled: true, reason: 'Sandbox keys added' })).status, 200);
+      assert.deepEqual((await request(orgBase, undefined, 'GET', owner, target.organization_id)).data.providers.map(row => [row.provider_key, row.automatic_renewal_available]), [['paystack', true], ['flutterwave', true], ['fairsure', false]]);
+
+      assert.equal((await pay('fairsure', true)).code, 'PAYMENT_PROVIDER_NO_RECURRING', 'FairsurePay renewals are manual');
+      const started = await pay('flutterwave', true); assert.equal(started.status, 200, JSON.stringify(started));
+      assert.match(started.data.checkout_url, /^https:\/\/checkout\.flutterwave\.com\//);
+      const charge = flutterwave.get(started.data.reference); assert.equal(charge.amount, 1200, 'naira at the processor boundary');
+      const flutterwaveHook = (body, hash = 'disposable-flutterwave-hash') => fetch(origin + '/api/billing/webhooks/flutterwave', { method: 'POST', headers: { 'content-type': 'application/json', 'verif-hash': hash }, body: JSON.stringify(body) });
+      assert.equal((await flutterwaveHook({ event: 'charge.completed', data: { id: charge.id, tx_ref: charge.tx_ref } }, 'wrong-hash-of-same-size-xx')).status, 401);
+      assert.equal((await disable('flutterwave')).status, 200, 'disabling stops new checkouts only');
+      assert.equal((await pay('flutterwave')).code, 'PAYMENT_PROVIDER_DISABLED');
+      charge.status = 'successful'; charge.amount = 1;
+      assert.equal((await flutterwaveHook({ event: 'charge.completed', data: { id: charge.id, tx_ref: charge.tx_ref } })).status, 503, 'a forged amount never settles');
+      assert.equal((await subscribed(target.organization_id)).plan.plan_key, 'free');
+      charge.amount = 1200;
+      assert.equal((await flutterwaveHook({ event: 'charge.completed', data: { id: charge.id, tx_ref: charge.tx_ref, retry: 1 } })).status, 200, 'in-flight payments still settle after disabling');
+      const active = await subscribed(target.organization_id); assert.equal(active.plan.plan_id, plan.plan_id); assert.equal(active.auto_renew, true);
+      const method = await m.BillingPaymentMethod.findOne({ where: { organization_id: target.organization_id, provider_key: 'flutterwave' } }); assert.ok(method); assert.equal(method.encrypted_authorization.includes('flw-t1nf'), false);
+      assert.equal((await request(orgBase + '/payments/' + started.data.reference + '/verify', { transaction_id: 'x;drop' }, 'POST', owner, target.organization_id)).code, 'PAYMENT_REFERENCE_INVALID');
+
+      const manual = await organization('billing-fairsure'); await activate(manual.organization_id);
+      const manualBase = base(manual.organization_id);
+      const opened = await request(manualBase + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'fairsure', auto_renew: false }, 'POST', owner, manual.organization_id);
+      assert.equal(opened.status, 200, JSON.stringify(opened));
+      const hosted = new URL(opened.data.checkout_url); assert.equal(hosted.origin, fakeBase);
+      assert.deepEqual(['key', 'amount', 'currency', 'ref', 'email'].map(key => hosted.searchParams.get(key)), ['TEST_disposablefake', '1200.00', 'NGN', opened.data.reference, owner.email]);
+      assert.equal(hosted.searchParams.has('test_disposablefake'), false); assert.equal(opened.data.checkout_url.includes('test_disposablefake'), false, 'the private key never leaves the server');
+      const verifyPending = await request(manualBase + '/payments/' + opened.data.reference + '/verify', {}, 'POST', owner, manual.organization_id);
+      assert.equal(verifyPending.data.status, 'pending', 'an unknown sandbox reference stays pending');
+      const event = (amount) => JSON.stringify({ event_id: `evt_${opened.data.reference}_${amount}`, event: 'payment.success', merchant_reference: opened.data.reference, transaction_reference: 'FSP-disposable-1', amount, status: 'SUCCESS', customer_email: owner.email, timestamp: '2026-01-01T00:00:00Z' });
+      const fairsureHook = (raw, key = 'test_disposablefake') => fetch(origin + '/api/billing/webhooks/fairsure', { method: 'POST', headers: { 'content-type': 'application/json', 'x-paysure-signature': createHmac('sha512', key).update(raw).digest('hex') }, body: raw });
+      assert.equal((await fairsureHook(event(1200), 'test_forged')).status, 401);
+      assert.equal((await fairsureHook(event(12))).status, 503, 'a signed but mismatched amount never settles');
+      assert.equal((await fairsureHook(event(1200))).status, 200, 'an old frozen timestamp is still accepted');
+      assert.equal((await fairsureHook(event(1200))).status, 200, 'duplicate deliveries are idempotent');
+      const settled = await subscribed(manual.organization_id); assert.equal(settled.plan.plan_id, plan.plan_id); assert.equal(settled.auto_renew, false);
+      assert.equal(await m.BillingHistory.count({ where: { organization_id: manual.organization_id, action: 'payment.settled' } }), 1);
+      assert.equal(await m.BillingPaymentMethod.count({ where: { organization_id: manual.organization_id } }), 0);
+      assert.equal((await disable('fairsure')).status, 200);
+    } finally {
+      for (const key of ['FLUTTERWAVE_SECRET_KEY', 'FLUTTERWAVE_WEBHOOK_SECRET_HASH', 'FLUTTERWAVE_API_BASE_URL', 'FAIRSURE_PUBLIC_KEY', 'FAIRSURE_PRIVATE_KEY', 'FAIRSURE_API_BASE_URL']) delete process.env[key];
+      fakeServer.closeAllConnections(); await new Promise(resolve => fakeServer.close(resolve));
+    }
+    async function disable(key) { return request(`/platform/billing/providers/${key}`, { enabled: false, reason: 'Pause new payments' }, 'PATCH', operator, null); }
   });
 }
