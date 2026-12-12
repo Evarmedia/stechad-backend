@@ -199,6 +199,9 @@ const initializeDatabase = async () => {
 
   await migrationRunner.up();
   console.log('Migration completed');
+  // Names only, never key values: production refuses test payment keys.
+  const refusedPaymentProviders = require('./services/billing/providers').refusedTestKeys();
+  if (refusedPaymentProviders.length) console.warn(`Payment providers disabled: test keys are not allowed in production (${refusedPaymentProviders.join(', ')})`);
   installAuditing(require('./models'));
 
   await migrateChatStorage();

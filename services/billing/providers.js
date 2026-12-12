@@ -237,6 +237,11 @@ async function available(options = {}) {
     catch { return []; }
   });
 }
+// Providers whose keys are set but refused because they are test keys in production.
+const refusedTestKeys = () => keys().filter((key) => {
+  if (!catalog[key].configured()) return false;
+  try { get(key); return false; } catch (error) { return error.code === 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN'; }
+});
 async function platformCatalog(options = {}) {
   const rows = await require('../../models').BillingPaymentProvider.findAll(options);
   return keys().map((key) => {
@@ -246,4 +251,4 @@ async function platformCatalog(options = {}) {
     return { provider_key: key, name: catalog[key].name, enabled: Boolean(row?.enabled), configuration, mode, automatic_renewal_supported: catalog[key].recurring, updated_at: row?.updated_at || null };
   });
 }
-module.exports = { get, keys, testModeAllowed, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };
+module.exports = { get, keys, testModeAllowed, refusedTestKeys, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };

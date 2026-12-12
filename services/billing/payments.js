@@ -61,7 +61,8 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
     const subscription = await m.BillingSubscription.findOne({ where: { organization_id: organizationId, subscription_id: invoice.subscription_id }, transaction });
     if (invoice.purpose === 'initial' && invoice.period_key !== `initial:${subscription.revision}`) throw d.fail(409, 'BILLING_INVOICE_OBSOLETE');
     const existing = await m.BillingPayment.findOne({ where: { organization_id: organizationId, invoice_id: invoiceId, status: { [Op.in]: pending } }, transaction });
-    if (existing) {
+    if (existing && modeRetired(existing)) await existing.update({ status: 'failed', error_code: 'PAYMENT_MODE_RETIRED', next_check_at: null }, { transaction });
+    else if (existing) {
       if (existing.provider_key !== input.provider_key) throw d.fail(409, 'BILLING_PAYMENT_PENDING');
       return { payment: existing, invoice, created: false };
     }
@@ -74,6 +75,8 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
       const last = await m.BillingPayment.findOne({ where: { invoice_id: invoiceId }, order: [['created_at', 'DESC']], transaction });
       if (last && +new Date(last.created_at) + d.DAY > Date.now()) return null;
       await invoice.update({ next_attempt_at: new Date(Date.now() + d.DAY) }, { transaction });
+      // A saved test card cannot be charged with live keys: the renewal stays open for manual payment.
+      if (modeRetired(method)) { await subscriptions.history(subscription, 'payment_method.mode_retired', { invoice_id: invoice.invoice_id, payment_method_id: method.payment_method_id }, null, transaction); return null; }
     }
     const provider = providers.get(method?.provider_key || input.provider_key);
     const payment = await m.BillingPayment.create({ organization_id: organizationId, invoice_id: invoiceId, provider_key: provider.key, mode: provider.mode, reference: `stechad_${randomUUID().replaceAll('-', '')}`, email: method?.email || actor.email, status: 'initializing', automatic, consent_auto_renew: automatic ? true : consent(input.auto_renew), consent_revision: subscription.renewal_consent_revision, next_check_at: new Date(Date.now() + 60000) }, { transaction });
@@ -121,6 +124,14 @@ async function automatic(invoice) {
   if (!method) return null;
   const claimed = await claim(invoice.invoice_id, null, invoice.organization_id, { provider_key: method.provider_key }, true);
   return claimed ? dispatch(claimed) : null;
+}
+// A payment or saved card keeps the key mode it was made with. Once the provider's keys
+// change mode, or production refuses test keys, it can never settle or be charged.
+// Rows without a recorded mode predate this check and are left alone.
+function modeRetired(row) {
+  if (!row.mode) return false;
+  try { return providers.get(row.provider_key).mode !== row.mode; }
+  catch (error) { return error.code === 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN'; }
 }
 function validatePayment(data, payment, invoice, provider) {
   const email = (value) => String(value || '').trim().toLowerCase();
@@ -174,6 +185,10 @@ async function settle(paymentId, data, provider) {
 }
 async function reconcile(payment, { transactionId, verified } = {}) {
   if (payment.status === 'succeeded') return paymentView(payment);
+  if (modeRetired(payment)) {
+    await m.BillingPayment.update({ status: 'failed', error_code: 'PAYMENT_MODE_RETIRED', next_check_at: null }, { where: { payment_id: payment.payment_id, status: { [Op.in]: pending } } });
+    return paymentView(await payment.reload());
+  }
   const provider = providers.get(payment.provider_key);
   try { return await settle(payment.payment_id, verified || await provider.verify({ reference: payment.reference, transactionId: transactionId || payment.provider_transaction_id }), provider); }
   catch (error) {
