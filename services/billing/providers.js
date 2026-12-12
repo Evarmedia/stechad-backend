@@ -211,7 +211,15 @@ const catalog = Object.freeze({
   fairsure: { name: 'FairsurePay', factory: fairsure, configured: fairsureConfigured, recurring: false },
 });
 const keys = () => Object.keys(catalog);
-function get(key) { if (!Object.hasOwn(catalog, key)) throw d.fail(400, 'PAYMENT_PROVIDER_UNSUPPORTED'); return catalog[key].factory(); }
+// Sandbox keys give real plan value, so production refuses them outright: a
+// test-mode provider can neither start nor settle a payment there.
+const testModeAllowed = () => process.env.NODE_ENV !== 'production';
+function get(key) {
+  if (!Object.hasOwn(catalog, key)) throw d.fail(400, 'PAYMENT_PROVIDER_UNSUPPORTED');
+  const provider = catalog[key].factory();
+  if (provider.mode === 'test' && !testModeAllowed()) throw d.fail(503, 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN', 'Test payment keys are not allowed in production');
+  return provider;
+}
 // Enabled processors are a platform decision stored in billing_payment_providers.
 async function enabledKeys(options = {}) {
   const rows = await require('../../models').BillingPaymentProvider.findAll({ where: { enabled: true }, attributes: ['provider_key'], ...options });
@@ -229,13 +237,18 @@ async function available(options = {}) {
     catch { return []; }
   });
 }
+// Providers whose keys are set but refused because they are test keys in production.
+const refusedTestKeys = () => keys().filter((key) => {
+  if (!catalog[key].configured()) return false;
+  try { get(key); return false; } catch (error) { return error.code === 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN'; }
+});
 async function platformCatalog(options = {}) {
   const rows = await require('../../models').BillingPaymentProvider.findAll(options);
   return keys().map((key) => {
     const row = rows.find((entry) => entry.provider_key === key);
     let mode = null, configuration = catalog[key].configured() ? 'configured' : 'missing';
-    if (configuration === 'configured') { try { mode = get(key).mode; } catch { configuration = 'invalid'; } }
+    if (configuration === 'configured') { try { mode = get(key).mode; } catch (error) { configuration = error.code === 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN' ? 'test_mode_blocked' : 'invalid'; mode = configuration === 'test_mode_blocked' ? 'test' : null; } }
     return { provider_key: key, name: catalog[key].name, enabled: Boolean(row?.enabled), configuration, mode, automatic_renewal_supported: catalog[key].recurring, updated_at: row?.updated_at || null };
   });
 }
-module.exports = { get, keys, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };
+module.exports = { get, keys, testModeAllowed, refusedTestKeys, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };

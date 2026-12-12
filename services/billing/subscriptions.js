@@ -92,6 +92,15 @@ async function prepare(actor, organizationId, transaction) {
   } else await ensureSubscription(activation, transaction);
   return context(organizationId, 'hr', transaction);
 }
+// An invoice's mode is the mode of the payment that settled it (null when free or legacy).
+async function settledModes(where) {
+  const rows = await m.BillingPayment.findAll({ where: { ...where, status: 'succeeded' }, attributes: ['invoice_id', 'mode'] });
+  return new Map(rows.map(row => [row.invoice_id, row.mode]));
+}
+async function paymentMode(subscription) {
+  const latest = await m.BillingInvoice.findOne({ where: { subscription_id: subscription.subscription_id, status: 'paid', purpose: { [Op.ne]: 'usage' } }, attributes: ['invoice_id'], order: [['paid_at', 'DESC'], ['created_at', 'DESC']] });
+  return latest ? (await settledModes({ organization_id: subscription.organization_id, invoice_id: latest.invoice_id })).get(latest.invoice_id) || null : null;
+}
 async function summary(actor, organizationId, { platformRead = false } = {}) {
   product().uuid(organizationId);
   if (!platformRead) { await manager(actor, organizationId); await require('./renewals').advanceOrganization(organizationId); }
@@ -99,10 +108,11 @@ async function summary(actor, organizationId, { platformRead = false } = {}) {
   const data = [];
   for (const row of subscriptions) {
     const current = await context(organizationId, row.product_key);
-    data.push({ ...row.get({ plain: true }), payment_method_id: undefined, status: current.state.status, stored_status: row.status, can_access: current.state.allowed, grace_end: current.state.grace_end || null, plan: planView(current.plan), pending_plan: current.pending ? planView(current.pending) : null, seats_used: await seatCount(organizationId, row.product_key), usage: await require('./usage').usageView(row), has_payment_method: Boolean(row.payment_method_id) });
+    data.push({ ...row.get({ plain: true }), payment_method_id: undefined, status: current.state.status, stored_status: row.status, can_access: current.state.allowed, grace_end: current.state.grace_end || null, plan: planView(current.plan), pending_plan: current.pending ? planView(current.pending) : null, seats_used: await seatCount(organizationId, row.product_key), usage: await require('./usage').usageView(row), has_payment_method: Boolean(row.payment_method_id), payment_mode: await paymentMode(row) });
   }
   const account = await m.BillingAccount.findOne({ where: { organization_id: organizationId } });
-  return { subscriptions: data, plans: await plans(), account: { email: account?.email || actor.email }, providers: await require('./providers').available(), features: d.FEATURES, invoices: (await m.BillingInvoice.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] })).map(invoiceView), history: await m.BillingHistory.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] }), payments: (await m.BillingPayment.findAll({ where: { organization_id: organizationId }, attributes: ['payment_id', 'invoice_id', 'provider_key', 'reference', 'status', 'automatic', 'created_at'], limit: 100, order: [['created_at', 'DESC']] })).map(row => row.get({ plain: true })) };
+  const modes = await settledModes({ organization_id: organizationId });
+  return { subscriptions: data, plans: await plans(), account: { email: account?.email || actor.email }, providers: await require('./providers').available(), features: d.FEATURES, invoices: (await m.BillingInvoice.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] })).map(invoiceView).map(invoice => ({ ...invoice, mode: modes.get(invoice.invoice_id) || null })), history: await m.BillingHistory.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] }), payments: (await m.BillingPayment.findAll({ where: { organization_id: organizationId }, attributes: ['payment_id', 'invoice_id', 'provider_key', 'mode', 'reference', 'status', 'automatic', 'created_at'], limit: 100, order: [['created_at', 'DESC']] })).map(row => row.get({ plain: true })) };
 }
 async function trial(actor, organizationId, input) {
   return db.transaction(async transaction => {

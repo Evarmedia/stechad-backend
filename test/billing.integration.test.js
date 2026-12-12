@@ -55,10 +55,12 @@ else {
     await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261202120000-product-billing').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
     assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
     const express = require('express'); const dependency = express(); dependency.use(express.json());
     dependency.use(async (req, res) => {
-      assert.equal(req.get('authorization'), 'Bearer sk_test_disposablefake');
+      assert.match(req.get('authorization'), /^Bearer sk_(test|live)_disposablefake$/);
       providerCalls.push({ path: req.path, method: req.method, body: req.body });
       if (hang && req.method === 'POST') { req.on('close', () => {}); return; }
       if (req.path === '/transaction/initialize' || req.path === '/transaction/charge_authorization') {
@@ -205,6 +207,10 @@ else {
     const settled = await webhook(payment.reference, value => { value.amount = 120000; }); assert.equal(settled.status, 200, JSON.stringify(settled));
     assert.equal((await webhook(payment.reference)).status, 200);
     const active = await subscribed(other.organization_id); assert.equal(active.plan.plan_id, plan.plan_id); assert.equal(active.auto_renew, true); assert.equal(active.seats_used, 0);
+    assert.equal(active.payment_mode, 'test', 'a sandbox-paid term is labelled as test');
+    assert.equal((await m.BillingPayment.findOne({ where: { reference: payment.reference } })).mode, 'test');
+    const listing = (await request(base(other.organization_id), undefined, 'GET', owner, other.organization_id)).data;
+    assert.equal(listing.payments.find(row => row.reference === payment.reference).mode, 'test'); assert.equal(listing.invoices.find(row => row.invoice_id === payment.invoice_id).mode, 'test');
     assert.equal(await m.BillingHistory.count({ where: { organization_id: other.organization_id, action: 'payment.settled' } }), 1);
     const method = await m.BillingPaymentMethod.findOne({ where: { organization_id: other.organization_id } }); assert.ok(method); assert.equal(method.encrypted_authorization.includes('AUTH_disposable'), false);
     assert.equal(JSON.stringify((await request(base(other.organization_id), undefined, 'GET', owner, other.organization_id)).data).includes('AUTH_disposable'), false);
@@ -460,5 +466,47 @@ else {
       fakeServer.closeAllConnections(); await new Promise(resolve => fakeServer.close(resolve));
     }
     async function disable(key) { return request(`/platform/billing/providers/${key}`, { enabled: false, reason: 'Pause new payments' }, 'PATCH', operator, null); }
+  });
+  test('production refuses test-mode keys for checkout, settlement and the checkout catalog', async () => {
+    const sandbox = await organization('billing-production-guard'); await activate(sandbox.organization_id);
+    const pending = await checkout(sandbox.organization_id);
+    const loopback = process.env.PAYSTACK_API_BASE_URL;
+    const production = async (work) => { process.env.NODE_ENV = 'production'; delete process.env.PAYSTACK_API_BASE_URL; try { return await work(); } finally { process.env.NODE_ENV = 'test'; process.env.PAYSTACK_API_BASE_URL = loopback; } };
+    await production(async () => {
+      assert.deepEqual((await request(base(sandbox.organization_id), undefined, 'GET', owner, sandbox.organization_id)).data.providers, [], 'test keys are never offered at checkout');
+      const refused = await request(base(sandbox.organization_id) + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'paystack', auto_renew: false }, 'POST', owner, sandbox.organization_id);
+      assert.equal(refused.code, 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN');
+      const listed = (await request('/platform/billing/providers', undefined, 'GET', operator, null)).data.providers.find(row => row.provider_key === 'paystack');
+      assert.deepEqual([listed.configuration, listed.mode], ['test_mode_blocked', 'test']);
+      assert.notEqual((await webhook(pending.reference, value => { value.status = 'success'; })).status, 200, 'a sandbox payment cannot settle in production');
+    });
+    assert.notEqual((await m.BillingPayment.findOne({ where: { reference: pending.reference } })).status, 'succeeded');
+    assert.notEqual((await subscribed(sandbox.organization_id)).plan.plan_id, plan.plan_id, 'the paid plan was never granted');
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: sandbox.organization_id, action: 'payment.settled' } }), 0);
+  });
+  test('switching to live keys retires pending test payments and never charges a saved test card', async () => {
+    const stale = await organization('billing-mode-switch'); await activate(stale.organization_id);
+    const blocked = await checkout((await m.Organization.findOne({ where: { slug: 'billing-production-guard' } })).organization_id);
+    const orphan = await checkout(stale.organization_id);
+    const renewing = await m.BillingSubscription.findOne({ where: { organization_id: other.organization_id } });
+    const card = await m.BillingPaymentMethod.findOne({ where: { organization_id: other.organization_id } }); assert.equal(card.mode, 'test');
+    await renewing.update({ status: 'active', auto_renew: true, cancel_at_period_end: false, payment_method_id: card.payment_method_id, period_start: new Date(Date.now() - 86400000), period_end: new Date(Date.now() - 1000), last_billing_check_at: null });
+    const testKeys = [process.env.PAYSTACK_SECRET_KEY, process.env.PAYSTACK_PUBLIC_KEY];
+    process.env.PAYSTACK_SECRET_KEY = 'sk_live_disposablefake'; process.env.PAYSTACK_PUBLIC_KEY = 'pk_live_disposablefake';
+    try {
+      const guard = (await m.Organization.findOne({ where: { slug: 'billing-production-guard' } })).organization_id;
+      const fresh = await checkout(guard);
+      assert.notEqual(fresh.reference, blocked.reference, 'live checkout is not sent back to the stale test checkout');
+      const retired = await m.BillingPayment.findOne({ where: { reference: blocked.reference } });
+      assert.deepEqual([retired.status, retired.error_code], ['failed', 'PAYMENT_MODE_RETIRED']);
+      assert.equal((await m.BillingPayment.findOne({ where: { reference: fresh.reference } })).mode, 'live');
+      const checked = await request(base(stale.organization_id) + '/payments/' + orphan.reference + '/verify', {}, 'POST', owner, stale.organization_id);
+      assert.deepEqual([checked.data.status, checked.data.error_code], ['failed', 'PAYMENT_MODE_RETIRED'], 'reconciliation stops retrying a test payment under live keys');
+      const charges = providerCalls.filter(call => call.path.includes('charge_authorization')).length;
+      await execute(process.execPath, ['scripts/run-billing.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
+      assert.equal(providerCalls.filter(call => call.path.includes('charge_authorization')).length, charges, 'a saved test card is never sent to live keys');
+      assert.equal(await m.BillingInvoice.count({ where: { organization_id: other.organization_id, purpose: 'renewal', status: 'open' } }), 1, 'the renewal stays open for manual payment');
+      assert.equal(await m.BillingHistory.count({ where: { organization_id: other.organization_id, action: 'payment_method.mode_retired' } }), 1);
+    } finally { [process.env.PAYSTACK_SECRET_KEY, process.env.PAYSTACK_PUBLIC_KEY] = testKeys; }
   });
 }
