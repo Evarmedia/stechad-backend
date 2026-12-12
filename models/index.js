@@ -430,3 +430,4 @@ const SupportAccessGrant = require('./SupportAccessGrant');
 SupportAccessGrant.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
 SupportAccessGrant.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
 module.exports.SupportAccessGrant = SupportAccessGrant;
+module.exports.DemoRequest = require('./DemoRequest');

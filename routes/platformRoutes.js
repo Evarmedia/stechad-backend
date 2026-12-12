@@ -49,6 +49,9 @@ protectedRoute('patch', '/billing/providers/:providerKey', 'platform.billing.man
 protectedRoute('get', '/organizations/:organizationId/billing', 'platform.billing.read', req => require('../services/billing/subscriptions').summary(req.identity, req.params.organizationId, { platformRead: true }));
 protectedRoute('put', '/organizations/:organizationId/billing/products/:productKey', 'platform.billing.provision', billingPlatform.status);
 protectedRoute('put', '/organizations/:organizationId/billing/products/:productKey/legacy', 'platform.billing.provision', billingPlatform.legacy);
+const demoRequests = require('../services/demoRequests');
+protectedRoute('get', '/sales/requests', 'platform.sales.read', (req) => demoRequests.list(req.query));
+protectedRoute('patch', '/sales/requests/:requestId', 'platform.sales.manage', demoRequests.update);
 router.use(async (error, req, res, next) => {
   if (error.status && req.identity && !req.platformDenialAudited) {
     try { await audit(req.identity, 'platform.access.denied', 'Platform', null, { code: error.code || 'PLATFORM_REQUEST_FAILED' }, undefined, 'denied'); } catch { /* Preserve the denial even if the audit store is unavailable. */ }

@@ -225,6 +225,7 @@ const startServer = async () => {
 
     hr.startSchedulers();
     require('./services/billing/renewals').startScheduler();
+    require('./services/demoRequests').startScheduler();
 
     server.listen(PORT, () => {
       console.log(`Running in ${process.env.NODE_ENV} mode`);
