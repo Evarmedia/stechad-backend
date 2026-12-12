@@ -1,0 +1,21 @@
+// Routes for the public marketing sites: no sign-in and never an organization.
+const router = require('express').Router();
+const rateLimit = require('express-rate-limit');
+const subscriptions = require('../services/billing/subscriptions');
+const access = require('../services/productAccess');
+
+const PLAN_FIELDS = ['plan_id', 'product_key', 'plan_key', 'version', 'name', 'currency', 'base_amount_minor', 'seat_amount_minor', 'included_seats', 'max_seats', 'trial_days', 'features'];
+const publicPlan = plan => Object.fromEntries(PLAN_FIELDS.map(key => [key, plan[key] ?? null]));
+const fail = (res, error) => res.status(error.status || 500).json({ success: false, code: error.code || 'PUBLIC_REQUEST_FAILED', message: error.status ? error.message : 'Request failed' });
+
+router.get('/billing/plans', rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
+  try {
+    const product = access.productKey(String(req.query.product || 'hr'));
+    const plans = (await subscriptions.plans()).filter(plan => plan.product_key === product).map(publicPlan);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({ success: true, data: { product_key: product, plans } });
+  } catch (error) { fail(res, error); }
+});
+
+module.exports = router;
+module.exports.fail = fail;

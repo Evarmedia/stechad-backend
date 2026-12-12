@@ -147,6 +147,7 @@ if (process.env.VERCEL) app.use(async (req, res, next) => {
 const { auditContext, installAuditing } = require("./utils/audit");
 app.use("/api", auditContext);
 // Routes
+app.use('/api/public', require('./routes/publicRoutes'));
 app.use('/api/auth', authRoutes);
 app.use('/api/platform', require('./routes/platformRoutes'));
 app.use('/api', require('./routes/productRoutes'));

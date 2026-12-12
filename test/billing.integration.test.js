@@ -81,7 +81,7 @@ else {
     org = await organization('billing-alpha'); other = await organization('billing-beta');
     await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: member.user_id });
     const app = express(); app.use('/api/billing/webhooks', require('../routes/billingWebhook')); app.use(express.json());
-    app.use('/api', require('../routes/billingRoutes')); app.use('/api', require('../routes/productRoutes')); app.use('/api/platform', require('../routes/platformRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes'));
+    app.use('/api', require('../routes/billingRoutes')); app.use('/api', require('../routes/productRoutes')); app.use('/api/platform', require('../routes/platformRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes')); app.use('/api/public', require('../routes/publicRoutes'));
     app.use('/api/staff', require('../routes/staffRoutes')); app.use('/api/projects', require('../routes/projectRoutes')); app.use('/api/jobs', require('../routes/jobsRoutes')); app.use('/api/pm', require('../routes/pmRoutes'));
     app.get('/api/sign', require('../middleware/auth').authenticate, async (req, res) => { try { await require('../services/fileAccess').assertFileOwnership(req.query.name); res.json({ success: true }); } catch (error) { res.status(error.status || 500).json({ code: error.code }); } });
     server = require('node:http').createServer(app); io = new (require('socket.io').Server)(server); require('../utils/events').setRealtime(io); require('../utils/chatSocket').initializeChatSocket(io);
@@ -100,6 +100,17 @@ else {
     else if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     if (providerServer) { providerServer.closeAllConnections(); await new Promise(resolve => providerServer.close(resolve)); }
     try { await db.dropSchema(schema, { cascade: true }); } finally { await db.close(); }
+  });
+  test('public plans list only public, available plans with a fixed set of fields and need no sign-in', async () => {
+    const response = await fetch(origin + '/api/public/billing/plans?product=hr'); const body = await response.json();
+    assert.equal(response.status, 200); assert.match(response.headers.get('cache-control'), /public/);
+    const listed = body.data.plans.find(row => row.plan_id === plan.plan_id);
+    assert.ok(listed); assert.equal(listed.seat_amount_minor, 10000); assert.equal(listed.trial_days, 14);
+    for (const row of body.data.plans) { assert.deepEqual(Object.keys(row).sort(), ['base_amount_minor', 'currency', 'features', 'included_seats', 'max_seats', 'name', 'plan_id', 'plan_key', 'product_key', 'seat_amount_minor', 'trial_days', 'version']); assert.notEqual(row.plan_key, 'legacy'); }
+    const hidden = await m.BillingPlan.create({ ...template, product_key: 'hr', plan_key: 'hidden_fixture', visibility: 'internal' });
+    assert.ok(!(await (await fetch(origin + '/api/public/billing/plans')).json()).data.plans.some(row => row.plan_id === hidden.plan_id));
+    assert.deepEqual((await (await fetch(origin + '/api/public/billing/plans?product=crm')).json()).data.plans, []);
+    assert.equal((await fetch(origin + '/api/public/billing/plans?product=nope')).status, 404);
   });
   test('billing administration is membership-scoped, works without HR, and activation grants five seats without assignments', async () => {
     assert.equal((await request(base(), undefined, 'GET', member)).status, 403);
