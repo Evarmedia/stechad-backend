@@ -47,7 +47,7 @@ async function listOrganization(userId, organizationId, { platformRead = false }
     if (canManage && require('./billing/subscriptions').enabled()) {
       try {
         const current = await require('./billing/subscriptions').context(organizationId);
-        subscription = { status: current.state.status, can_access: current.state.allowed, plan_name: current.effectivePlan.name, seat_quantity: current.effectivePlan.plan_id !== current.plan.plan_id ? current.subscription.pending_seat_quantity : current.subscription.seat_quantity, seats_used: await require('./billing/subscriptions').seatCount(organizationId), period_end: current.subscription.period_end };
+        subscription = { status: current.state.status, can_access: current.state.allowed, plan_name: current.effectivePlan.name, seat_quantity: current.effectivePlan.plan_id !== current.plan.plan_id ? current.subscription.pending_seat_quantity : current.subscription.seat_quantity, seats_used: await require('./billing/subscriptions').seatCount(organizationId), period_end: current.subscription.period_end, trial_end: current.state.status === 'trialing' ? current.subscription.trial_end : null };
       } catch (error) { if (error.code !== 'SUBSCRIPTION_REQUIRED') throw error; }
     }
   }

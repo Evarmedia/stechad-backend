@@ -18,8 +18,18 @@ async function invoice({ subscription, plan, seats, purpose, periodKey, start, e
   await subscriptions.history(subscription, 'invoice.created', { invoice_id: result.invoice_id, amount_minor: d.total(lines), currency: plan.currency, purpose }, actor, transaction);
   return result;
 }
+// An ended trial moves to HR Free when everyone using HR fits its seats; otherwise
+// access stays stopped until the organization pays, picks a plan or removes people.
+async function endTrial(row, transaction) {
+  const free = await subscriptions.trialFallback(row, transaction);
+  if (!free) return;
+  const now = new Date(), seats = free.max_seats ?? free.included_seats;
+  await row.update({ plan_id: free.plan_id, seat_quantity: seats, status: 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, revision: row.revision + 1 }, { transaction });
+  await subscriptions.history(row, 'trial.ended', { moved_to_plan_id: free.plan_id, seats }, null, transaction);
+}
 async function advanceLocked(row, transaction) {
-  if (['suspended', 'canceled', 'incomplete', 'trialing'].includes(row.status) || +new Date(row.period_end) > Date.now()) return;
+  if (row.status === 'trialing') return endTrial(row, transaction);
+  if (['suspended', 'canceled', 'incomplete'].includes(row.status) || +new Date(row.period_end) > Date.now()) return;
   const plan = await m.BillingPlan.findByPk(row.plan_id, { transaction });
   const pending = row.pending_plan_id && await m.BillingPlan.findByPk(row.pending_plan_id, { transaction });
   const target = pending || plan, seats = pending ? row.pending_seat_quantity : row.seat_quantity;
@@ -54,7 +64,7 @@ async function run({ limit = 100 } = {}) {
   d.integer(limit, 'batch limit', { min: 1, max: 1000 });
   const quote = model => db.getQueryInterface().queryGenerator.quoteTable(model.getTableName());
   const organizationActive = literal(`EXISTS (SELECT 1 FROM ${quote(m.Organization)} o WHERE o.organization_id="BillingSubscription".organization_id AND o.status='active')`);
-  const rows = await m.BillingSubscription.findAll({ where: { [Op.and]: organizationActive, status: { [Op.in]: ['active', 'past_due'] }, period_end: { [Op.lte]: new Date() }, [Op.or]: [{ last_billing_check_at: null }, { last_billing_check_at: { [Op.lt]: new Date(Date.now() - 60000) } }] }, limit, order: [['last_billing_check_at', 'ASC NULLS FIRST'], ['period_end', 'ASC']] });
+  const rows = await m.BillingSubscription.findAll({ where: { [Op.and]: organizationActive, status: { [Op.in]: ['active', 'past_due', 'trialing'] }, period_end: { [Op.lte]: new Date() }, [Op.or]: [{ last_billing_check_at: null }, { last_billing_check_at: { [Op.lt]: new Date(Date.now() - 60000) } }] }, limit, order: [['last_billing_check_at', 'ASC NULLS FIRST'], ['period_end', 'ASC']] });
   let processed = 0, failed = 0;
   for (const organizationId of [...new Set(rows.map(row => row.organization_id))]) {
     try { await advanceOrganization(organizationId); processed++; } catch { failed++; }

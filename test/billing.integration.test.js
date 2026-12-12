@@ -31,6 +31,8 @@ else {
   const base = organization => `/organizations/${organization || org.organization_id}/billing`;
   async function identity(email) { const row = await m.User.create({ email, is_verified: true, role_id: null }); row.token = (await require('../services/authSessions').createSession(row)).token; return row; }
   async function organization(slug) { const row = await m.Organization.create({ name: slug, slug }); await m.OrganizationMembership.create({ organization_id: row.organization_id, user_id: owner.user_id, membership_role: 'owner' }); return row; }
+  // A second owner, for organizations whose test needs a trial: each person gets one.
+  async function manager(organizationId) { const row = await identity(`manager-${randomUUID()}@billing.example.test`); await m.OrganizationMembership.create({ organization_id: organizationId, user_id: row.user_id, membership_role: 'owner' }); return row; }
   async function activate(organizationId) { const response = await request(`/organizations/${organizationId}/products/hr/activate`, {}, 'POST', owner, organizationId); assert.equal(response.status, 200, JSON.stringify(response)); return response.data; }
   async function subscribed(organizationId) { return (await request(base(organizationId), undefined, 'GET', owner, organizationId)).data.subscriptions[0]; }
   async function checkout(organizationId, autoRenew = false) {
@@ -191,21 +193,22 @@ else {
     assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${unused.membership_id}`, { role_id: staff.role_id }, 'PUT')).status, 200);
     assert.equal((await request(`/organizations/${org.organization_id}/members/${first.membership_id}`, { status: 'active' }, 'PATCH')).code, 'SUBSCRIPTION_SEAT_LIMIT');
   });
-  test('explicit one-time trials expire without a scheduler or payment and preserve billing access', async () => {
+  test('explicit one-time trials end without a scheduler or payment and fall back to HR Free when everyone fits', async () => {
     await activate(other.organization_id);
     assert.equal((await request(base(other.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, other.organization_id)).status, 200);
     const row = await m.BillingSubscription.findOne({ where: { organization_id: other.organization_id } });
-    await row.update({ trial_end: new Date(Date.now() - 1000) });
-    const expired = await subscribed(other.organization_id); assert.equal(expired.status, 'trial_expired'); assert.equal(expired.can_access, false); assert.equal(expired.auto_renew, false);
+    await row.update({ period_start: new Date(Date.now() - 15 * 86400000), trial_end: new Date(Date.now() - 1000), period_end: new Date(Date.now() - 1000) });
+    const ended = await subscribed(other.organization_id); assert.equal(ended.status, 'active'); assert.equal(ended.plan.plan_key, 'free'); assert.equal(ended.can_access, true); assert.equal(ended.trial_end, null); assert.equal(ended.auto_renew, false);
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: other.organization_id, action: 'trial.ended' } }), 1);
     assert.equal((await request(base(other.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, other.organization_id)).status, 409);
   });
   test('checkout and callbacks grant no access until server verification; duplicate signed webhooks settle exactly once', async () => {
     const payment = await checkout(other.organization_id, true);
-    const before = await subscribed(other.organization_id); assert.equal(before.status, 'trial_expired');
+    const before = await subscribed(other.organization_id); assert.equal(before.plan.plan_key, 'free');
     const invoice = await m.BillingInvoice.findByPk(payment.invoice_id); assert.equal(Number(invoice.amount_minor), 120000); assert.equal(invoice.lines[1].quantity, 2);
     assert.equal((await request(base() + '/payments/' + payment.reference + '/verify', {})).status, 404, 'another organization cannot verify this reference');
     assert.equal((await webhook(payment.reference, value => { value.status = 'success'; value.amount = 1; })).status, 503);
-    assert.equal((await subscribed(other.organization_id)).can_access, false);
+    assert.equal((await subscribed(other.organization_id)).plan.plan_key, 'free', 'a mismatched payment grants nothing');
     const settled = await webhook(payment.reference, value => { value.amount = 120000; }); assert.equal(settled.status, 200, JSON.stringify(settled));
     assert.equal((await webhook(payment.reference)).status, 200);
     const active = await subscribed(other.organization_id); assert.equal(active.plan.plan_id, plan.plan_id); assert.equal(active.auto_renew, true); assert.equal(active.seats_used, 0);
@@ -282,7 +285,8 @@ else {
     assert.equal((await request(base())).status, 200);
     const restricted = await organization('restricted-features'), features = structuredClone(template.features); features['hr.recruitment'].enabled = false;
     const published = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'restricted', version: 1, features, reason: 'Restricted disposable feature fixture' }, 'POST', operator, null); assert.equal(published.status, 200);
-    assert.equal((await request(base(restricted.organization_id) + '/products/hr/trial', { plan_id: published.data.plan.plan_id, seats: 5 }, 'POST', owner, restricted.organization_id)).status, 200);
+    const restrictedOwner = await manager(restricted.organization_id);
+    assert.equal((await request(base(restricted.organization_id) + '/products/hr/trial', { plan_id: published.data.plan.plan_id, seats: 5 }, 'POST', restrictedOwner, restricted.organization_id)).status, 200);
     const access = (await request(`/organizations/${restricted.organization_id}/products/hr/access`, undefined, 'GET', owner, restricted.organization_id)).data;
     const own = access.members.find(member => member.user_id === owner.user_id), admin = access.roles.find(role => role.role_key === 'super_admin');
     assert.equal((await request(`/organizations/${restricted.organization_id}/products/hr/assignments/${own.membership_id}`, { role_id: admin.role_id }, 'PUT', owner, restricted.organization_id)).status, 200);
@@ -292,13 +296,13 @@ else {
     assert.equal((await request('/sign?name=restricted-resume.pdf', undefined, 'GET', owner, restricted.organization_id)).code, 'FEATURE_NOT_ENTITLED');
   });
   test('platform suspension cannot be bypassed by starting a trial', async () => {
-    const isolated = await organization('suspended-trial'); await activate(isolated.organization_id);
+    const isolated = await organization('suspended-trial'); await activate(isolated.organization_id); const trialist = await manager(isolated.organization_id);
     const path = `/platform/organizations/${isolated.organization_id}/billing/products/hr`;
     assert.equal((await request(path, { status: 'suspended', reason: 'Disposable suspension regression' }, 'PUT', operator, null)).status, 200);
-    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, isolated.organization_id)).code, 'SUBSCRIPTION_UNAVAILABLE');
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, isolated.organization_id)).code, 'SUBSCRIPTION_UNAVAILABLE');
     assert.equal((await subscribed(isolated.organization_id)).can_access, false);
     assert.equal((await request(path, { status: 'active', reason: 'Explicit operator resume' }, 'PUT', operator, null)).status, 200);
-    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, isolated.organization_id)).status, 200);
+    assert.equal((await request(base(isolated.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, isolated.organization_id)).status, 200);
   });
   test('late manual and automatic settlements preserve a newer renewal opt-out', async () => {
     const isolated = await organization('revoked-consent'); await activate(isolated.organization_id);
@@ -599,5 +603,40 @@ else {
     await m.BillingSubscription.update({ period_start: new Date(Date.now() - 40 * 86400000), period_end: new Date(Date.now() - 1000) }, { where: { organization_id: id } });
     now = await subscribed(id); assert.equal(now.plan.plan_key, 'free'); assert.equal(now.seat_quantity, cap); assert.equal(now.can_access, true);
     assert.equal((await request(legacyPath, { enabled: false, reason: 'Twice' }, 'PUT', operator, null)).code, 'BILLING_LEGACY_UNCHANGED');
+  });
+
+  test('a person gets one free trial across organizations; an ended trial falls back to HR Free only when everyone fits', async () => {
+    const first = await organization('trial-person-a'), second = await organization('trial-person-b');
+    const access = await activate(first.organization_id); await activate(second.organization_id);
+    const staff = access.roles.find(row => row.role_key === 'staff');
+    const trialist = await manager(first.organization_id);
+    await m.OrganizationMembership.create({ organization_id: second.organization_id, user_id: trialist.user_id, membership_role: 'owner' });
+    const free = await m.BillingPlan.findOne({ where: { product_key: 'hr', plan_key: 'free', visibility: 'public', available: true }, order: [['version', 'DESC']] });
+    const cap = free.max_seats ?? free.included_seats;
+    assert.equal((await request(base(first.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: cap + 3 }, 'POST', trialist, first.organization_id)).status, 200);
+    const card = (await request(`/organizations/${first.organization_id}/products`, undefined, 'GET', trialist, first.organization_id)).data.products[0].subscription;
+    assert.equal(card.status, 'trialing'); assert.ok(card.trial_end);
+    // The same person in another organization: no trial offered, and the server refuses one.
+    const quoted = await request(base(second.organization_id) + '/products/hr/quote', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, second.organization_id);
+    assert.equal(quoted.data.trial_available, false);
+    assert.equal((await request(base(second.organization_id), undefined, 'GET', trialist, second.organization_id)).data.account.trial_used, true);
+    const refused = await request(base(second.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, second.organization_id);
+    assert.equal(refused.code, 'BILLING_TRIAL_UNAVAILABLE'); assert.equal(refused.message, "You've already used a free trial with another organization.");
+    const colleague = await manager(second.organization_id);
+    assert.equal((await request(base(second.organization_id) + '/products/hr/quote', { plan_id: plan.plan_id, seats: 5 }, 'POST', colleague, second.organization_id)).data.trial_available, true);
+    // More people than HR Free allows: the ended trial stops access instead of falling back.
+    const people = [];
+    for (let i = 0; i <= cap; i++) { const user = await identity(`trial-seat-${i}@billing.example.test`); people.push(await m.OrganizationMembership.create({ organization_id: first.organization_id, user_id: user.user_id })); }
+    for (const row of people) assert.equal((await request(`/organizations/${first.organization_id}/products/hr/assignments/${row.membership_id}`, { role_id: staff.role_id }, 'PUT', trialist, first.organization_id)).status, 200);
+    await m.BillingSubscription.update({ period_start: new Date(Date.now() - 15 * 86400000), trial_end: new Date(Date.now() - 1000), period_end: new Date(Date.now() - 1000), last_billing_check_at: null }, { where: { organization_id: first.organization_id } });
+    await require('../services/billing/renewals').run();
+    let now = await subscribed(first.organization_id);
+    assert.equal(now.status, 'trial_expired'); assert.equal(now.can_access, false); assert.equal(now.plan.plan_key, 'professional');
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: first.organization_id, action: 'trial.ended' } }), 0);
+    // Once one person is removed, everyone fits and the next check moves it to HR Free.
+    assert.equal((await request(`/organizations/${first.organization_id}/members/${people[0].membership_id}`, { status: 'suspended' }, 'PATCH', trialist, first.organization_id)).status, 200);
+    now = await subscribed(first.organization_id);
+    assert.equal(now.plan.plan_key, 'free'); assert.equal(now.status, 'active'); assert.equal(now.seat_quantity, cap); assert.equal(now.trial_used, true);
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: first.organization_id, action: 'trial.ended' } }), 1);
   });
 }
