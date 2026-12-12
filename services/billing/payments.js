@@ -34,7 +34,7 @@ async function initialInvoice(actor, organizationId, input) {
     // of preference revisions made before the provider responds.
     const open = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, purpose: 'initial', status: 'open' }, transaction });
     if (open) {
-      if (open.plan_id !== plan.plan_id || open.seat_quantity !== seats) throw d.fail(409, 'BILLING_PAYMENT_PENDING');
+      if (open.plan_id !== plan.plan_id || open.seat_quantity !== seats) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'Finish or discard the unfinished checkout before choosing different terms');
       return open;
     }
     const key = `initial:${row.revision}`;
@@ -65,6 +65,12 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
     else if (existing) {
       if (existing.provider_key !== input.provider_key) throw d.fail(409, 'BILLING_PAYMENT_PENDING');
       return { payment: existing, invoice, created: false };
+    }
+    // Seats are held only while a payment is in progress, so they may have grown since
+    // this checkout was created: never take money for a plan that is already too small.
+    if (invoice.purpose === 'initial' && invoice.seat_quantity !== null) {
+      const used = await subscriptions.seatCount(organizationId, 'hr', transaction);
+      if (used > invoice.seat_quantity) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', `You now have ${used} people using HR but this checkout covers ${invoice.seat_quantity} seats. Discard it and start a new checkout with more seats.`);
     }
     let method;
     if (automatic) {
@@ -133,6 +139,38 @@ function modeRetired(row) {
   try { return providers.get(row.provider_key).mode !== row.mode; }
   catch (error) { return error.code === 'PAYMENT_PROVIDER_TEST_MODE_FORBIDDEN'; }
 }
+// A payment with no final answer after a day stops holding seats and stops being polled.
+// It stays 'expired' while the provider still has no answer; a late success still settles.
+const EXPIRY = d.DAY;
+const expiring = payment => payment.status === 'expired' || (pending.includes(payment.status) && +new Date(payment.created_at) + EXPIRY <= Date.now());
+async function expire(payment, invoice, transaction) {
+  if (payment.status === 'expired') return paymentView(payment);
+  await payment.update({ status: 'expired', error_code: 'PAYMENT_EXPIRED', next_check_at: null }, { transaction });
+  const subscription = await m.BillingSubscription.findByPk(invoice.subscription_id, { transaction });
+  await subscriptions.history(subscription, 'payment.expired', { invoice_id: invoice.invoice_id, payment_id: payment.payment_id, provider_key: payment.provider_key }, null, transaction);
+  return paymentView(payment);
+}
+// Discarding voids an unfinished first-term checkout. Invoices are kept, never deleted.
+async function discardCheckout(actor, organizationId, invoiceId) {
+  require('../productAccess').uuid(invoiceId);
+  return db.transaction(async transaction => {
+    await require('../productAccess').lockOrganization(organizationId, transaction);
+    await subscriptions.manager(actor, organizationId, transaction);
+    const invoice = await m.BillingInvoice.findOne({ where: { organization_id: organizationId, invoice_id: invoiceId }, transaction });
+    if (!invoice) throw d.fail(404, 'BILLING_INVOICE_NOT_FOUND');
+    if (invoice.purpose !== 'initial') throw d.fail(409, 'BILLING_INVOICE_NOT_DISCARDABLE', 'Only an unfinished checkout can be discarded');
+    if (invoice.status !== 'open') throw d.fail(409, 'BILLING_INVOICE_NOT_OPEN');
+    const inFlight = await m.BillingPayment.findAll({ where: { invoice_id: invoiceId, status: { [Op.in]: pending } }, transaction });
+    if (inFlight.some(payment => !modeRetired(payment))) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'A payment for this checkout is still in progress. Check its status first.');
+    for (const payment of inFlight) await payment.update({ status: 'failed', error_code: 'PAYMENT_MODE_RETIRED', next_check_at: null }, { transaction });
+    await invoice.update({ status: 'void' }, { transaction });
+    // A new revision lets the next checkout choose different terms.
+    const subscription = await m.BillingSubscription.findByPk(invoice.subscription_id, { transaction });
+    await subscription.update({ revision: subscription.revision + 1 }, { transaction });
+    await subscriptions.history(subscription, 'checkout.discarded', { invoice_id: invoiceId }, actor, transaction);
+    return { invoice_id: invoiceId, status: 'void' };
+  });
+}
 function validatePayment(data, payment, invoice, provider) {
   const email = (value) => String(value || '').trim().toLowerCase();
   if (data.reference !== payment.reference || data.currency !== invoice.currency || data.amount_minor !== d.amount(invoice.amount_minor) || data.mode !== provider.mode || (data.mode === 'test' && !providers.testModeAllowed()) || email(data.email) !== email(payment.email) || !data.transaction_id) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
@@ -149,6 +187,7 @@ async function settle(paymentId, data, provider) {
     if (payment.status === 'succeeded') return paymentView(payment);
     const invoice = await m.BillingInvoice.findOne({ where: { organization_id: payment.organization_id, invoice_id: payment.invoice_id }, transaction });
     if (data.status === 'pending') {
+      if (expiring(payment)) return expire(payment, invoice, transaction);
       await payment.update({ status: 'pending', error_code: null, next_check_at: new Date(Date.now() + 60000) }, { transaction });
       return paymentView(payment);
     }
@@ -157,6 +196,7 @@ async function settle(paymentId, data, provider) {
     const subscription = await m.BillingSubscription.findByPk(invoice.subscription_id, { transaction });
     if (data.status !== 'success') {
       const failed = data.status === 'failed';
+      if (!failed && expiring(payment)) return expire(payment, invoice, transaction);
       await payment.update({ status: failed ? 'failed' : 'pending', error_code: failed ? 'PAYMENT_NOT_SUCCESSFUL' : null, next_check_at: failed ? null : new Date(Date.now() + 60000) }, { transaction });
       return paymentView(payment);
     }
@@ -192,6 +232,13 @@ async function reconcile(payment, { transactionId, verified } = {}) {
   const provider = providers.get(payment.provider_key);
   try { return await settle(payment.payment_id, verified || await provider.verify({ reference: payment.reference, transactionId: transactionId || payment.provider_transaction_id }), provider); }
   catch (error) {
+    if (expiring(payment) && error.code !== 'PAYMENT_VERIFICATION_MISMATCH') {
+      await db.transaction(async transaction => {
+        const row = await m.BillingPayment.findByPk(payment.payment_id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (pending.includes(row.status)) await expire(row, await m.BillingInvoice.findByPk(row.invoice_id, { transaction }), transaction);
+      });
+      return paymentView(await payment.reload());
+    }
     await m.BillingPayment.update({ error_code: error.code || 'PAYMENT_VERIFICATION_FAILED', next_check_at: new Date(Date.now() + 60000) }, { where: { payment_id: payment.payment_id, status: { [Op.in]: pending } } });
     throw error;
   }
@@ -224,4 +271,4 @@ async function webhook(providerKey, raw, headers) {
   catch (error) { await entry.update({ status: 'failed', error_code: error.code || 'PAYMENT_VERIFICATION_FAILED' }); throw d.fail(503, 'PAYMENT_WEBHOOK_RETRY_REQUIRED'); }
   return { received: true };
 }
-module.exports = { paymentView, checkout, payInvoice, verify, reconcile, automatic, webhook };
+module.exports = { paymentView, checkout, payInvoice, discardCheckout, verify, reconcile, automatic, webhook };

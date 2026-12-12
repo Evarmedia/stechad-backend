@@ -24,5 +24,6 @@ router.post(base + '/products/:productKey/cancellation', wrap(req => subscriptio
 router.post(base + '/products/:productKey/renewal-preference', wrap(req => subscriptions.renewalPreference(req.identity, req.params.organizationId, req.body)));
 router.post(base + '/products/:productKey/checkout', wrap(req => payments.checkout(req.identity, req.params.organizationId, req.body)));
 router.post(base + '/invoices/:invoiceId/payments', wrap(req => payments.payInvoice(req.identity, req.params.organizationId, req.params.invoiceId, req.body)));
+router.post(base + '/invoices/:invoiceId/discard', wrap(req => payments.discardCheckout(req.identity, req.params.organizationId, req.params.invoiceId)));
 router.post(base + '/payments/:reference/verify', wrap(req => payments.verify(req.identity, req.params.organizationId, req.params.reference, req.body || {})));
 module.exports = router;

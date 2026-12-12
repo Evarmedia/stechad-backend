@@ -54,18 +54,26 @@ async function seatCount(organizationId, key = 'hr', transaction) {
   const memberships = await m.OrganizationMembership.findAll({ where: { organization_id: organizationId, status: 'active' }, attributes: ['membership_id'], transaction });
   return memberships.length ? m.ProductAssignment.count({ where: { organization_id: organizationId, product_key: key, status: 'active', membership_id: { [Op.in]: memberships.map(row => row.membership_id) } }, transaction }) : 0;
 }
+// Seat capacity is the smallest of: the plan's seats, a scheduled reduction, and a
+// first-term checkout whose payment is in progress (it may settle at its seat count).
+// A checkout whose payment failed, expired or never started holds no seats.
+async function seatLimit(organizationId, current, transaction) {
+  const row = current.subscription, limits = [];
+  if (row.seat_quantity !== null) limits.push({ seats: row.seat_quantity, message: seats => `All ${seats} seats on your plan are in use. Add seats or remove someone first.` });
+  if (row.pending_plan_id && row.pending_seat_quantity !== null) limits.push({ seats: row.pending_seat_quantity, message: seats => `Your plan changes to ${seats} seats on ${new Date(row.period_end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}, and every assignment must fit it.` });
+  const checkout = await m.BillingInvoice.findOne({ where: { organization_id: organizationId, subscription_id: row.subscription_id, purpose: 'initial', status: 'open' }, transaction });
+  if (checkout?.seat_quantity != null && await m.BillingPayment.count({ where: { invoice_id: checkout.invoice_id, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) limits.push({ seats: checkout.seat_quantity, message: seats => `A payment for a plan with ${seats} seats is in progress. Wait for it to finish, or check its status in Billing.` });
+  return limits.reduce((low, entry) => (!low || entry.seats < low.seats ? entry : low), null);
+}
 async function assertSeats(organizationId, { transaction, membershipId, restoring = false } = {}) {
   if (!enabled()) return;
   const current = await requireAccess(organizationId, 'hr', { transaction });
-  let limit = current.subscription.seat_quantity;
-  if (current.subscription.pending_plan_id && current.subscription.pending_seat_quantity !== null) limit = limit === null ? current.subscription.pending_seat_quantity : Math.min(limit, current.subscription.pending_seat_quantity);
-  const checkout = await m.BillingInvoice.findOne({ where: { organization_id: organizationId, subscription_id: current.subscription.subscription_id, purpose: 'initial', status: 'open' }, transaction });
-  if (checkout?.seat_quantity !== null && checkout?.seat_quantity !== undefined) limit = limit === null ? checkout.seat_quantity : Math.min(limit, checkout.seat_quantity);
-  if (limit === null) return;
+  const limit = await seatLimit(organizationId, current, transaction);
+  if (!limit) return;
   const existing = membershipId && await m.ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membershipId, status: 'active' }, transaction });
   const count = await seatCount(organizationId, 'hr', transaction);
   const needsSeat = restoring ? Boolean(existing) : !existing;
-  if (count + (needsSeat ? 1 : 0) > limit) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', 'Product seat capacity is full, including any scheduled reduction');
+  if (count + (needsSeat ? 1 : 0) > limit.seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', limit.message(limit.seats));
 }
 async function assertMembershipRestore(organizationId, membershipId, transaction) {
   if (enabled() && await m.ProductAssignment.findOne({ where: { organization_id: organizationId, membership_id: membershipId, product_key: 'hr', status: 'active' }, transaction })) await assertSeats(organizationId, { membershipId, restoring: true, transaction });
