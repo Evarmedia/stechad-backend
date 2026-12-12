@@ -150,7 +150,7 @@ else {
     await models.Organization.create({ organization_id: organizationId, name: 'Stechad', slug: 'stechad' });
     await models.Role.create({ organization_id: organizationId, role_key: 'talent', name: 'Talent', is_system: true });
     await db.query(`CREATE TABLE "${schema}".tenancy_migration_state (id integer)`);
-    const registered = await request('/api/auth/signup', null, { email: 'signup@example.test', password: 'Signup-pass123!', confirm_password: 'Signup-pass123!', first_name: 'Signup', role: 'talent' });
+    const registered = await request('/api/auth/signup', null, { accept_terms: true, terms_version: 1, email: 'signup@example.test', password: 'Signup-pass123!', confirm_password: 'Signup-pass123!', first_name: 'Signup', role: 'talent' });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     assert.equal(registered.body.data.active_organization_id, organizationId);
     assert.equal(registered.body.data.user.role, 'talent');

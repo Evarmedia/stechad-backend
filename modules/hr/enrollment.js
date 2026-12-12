@@ -26,7 +26,7 @@ async function enrollPublicTalent(user, role, { transaction, profile = {} } = {}
   await Talent.findOrCreate({ where: { user_id: user.user_id, organization_id: role.organization_id }, transaction });
 }
 // A business account: a global identity with no organization, product or talent membership.
-async function createAccount({ email, password, first_name, last_name }) {
-  return User.unscoped().create({ email, password, first_name, last_name });
+async function createAccount({ email, password, first_name, last_name, terms_version, terms_accepted_at }) {
+  return User.unscoped().create({ email, password, first_name, last_name, terms_version, terms_accepted_at });
 }
 module.exports = { publicTalentRole, createPublicTalent, enrollPublicTalent, createAccount };

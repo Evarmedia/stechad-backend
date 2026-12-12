@@ -33,7 +33,7 @@ else {
   });
   after(async () => { if (server) await new Promise((resolve) => server.close(resolve)); await db.dropSchema(schema, { cascade: true }); await db.close(); });
   test('public Talent registration explicitly enrolls HR and creates no platform authority', async () => {
-    const signup = await request('/api/auth/signup', { email: 'talent@registration.test', password: 'Talent-registration-123!', confirm_password: 'Talent-registration-123!', role: 'talent', first_name: 'New', last_name: 'Talent' });
+    const signup = await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'talent@registration.test', password: 'Talent-registration-123!', confirm_password: 'Talent-registration-123!', role: 'talent', first_name: 'New', last_name: 'Talent' });
     assert.equal(signup.status, 201, JSON.stringify(signup)); assert.equal(signup.data.user.role, 'talent'); assert.equal(signup.data.user.effective_permissions.includes('hr.talent'), true);
     const user = { token: signup.data.token }; const view = await request('/api/auth/me', undefined, user); assert.equal(view.status, 200); assert.equal(view.data.user.role_details.permissions_managed, true);
     assert.equal((await request('/api/talents/dashboard', undefined, user)).status, 200); assert.equal(await m.PlatformRoleGrant.count(), 0);
@@ -42,14 +42,21 @@ else {
     assert.equal(JSON.parse((await command('scripts/migrate-product-access.js', 'apply')).stdout).ok, true); assert.equal((await products()).data.products[0].can_access, true);
   });
   test('business sign-up creates an identity only; organization creation waits for email verification', async () => {
-    const signup = await request('/api/auth/signup', { email: 'founder@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', first_name: 'New', last_name: 'Founder' });
+    const signup = await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'founder@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', first_name: 'New', last_name: 'Founder' });
     assert.equal(signup.status, 201, JSON.stringify(signup));
     const identity = await m.User.unscoped().findOne({ where: { email: 'founder@registration.test' } });
     assert.equal(await m.OrganizationMembership.count({ where: { user_id: identity.user_id } }), 0, 'no talent or STECHAD membership');
     assert.equal(await m.Talent.count({ where: { user_id: identity.user_id } }), 0);
     assert.deepEqual(signup.data.organizations, []);
-    assert.equal((await request('/api/auth/signup', { email: 'referral@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', referral_code: 'ANY' })).status, 400);
-    assert.equal((await request('/api/auth/signup', { email: 'admin@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'super_admin' })).status, 400, 'workforce roles are refused at validation');
+    assert.equal(identity.terms_version, 1, 'the accepted terms version is recorded');
+    assert.ok(identity.terms_accepted_at instanceof Date);
+    const refused = await request('/api/auth/signup', { email: 'noterms@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account' });
+    assert.equal(refused.status, 400); assert.match(refused.errors.accept_terms, /Accept the Terms/);
+    const stale = await request('/api/auth/signup', { accept_terms: true, terms_version: 0, email: 'stale@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account' });
+    assert.equal(stale.status, 400); assert.match(stale.errors.terms_version, /terms have changed/);
+    assert.equal(await m.User.unscoped().count({ where: { email: ['noterms@registration.test', 'stale@registration.test'] } }), 0, 'nothing is created without acceptance');
+    assert.equal((await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'referral@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', referral_code: 'ANY' })).status, 400);
+    assert.equal((await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'admin@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'super_admin' })).status, 400, 'workforce roles are refused at validation');
     const founder = { token: signup.data.token };
     const create = () => fetch(origin + '/api/organizations', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + founder.token }, body: JSON.stringify({ name: 'Founder Co', slug: 'founder-co' }) }).then(async (response) => ({ status: response.status, ...await response.json() }));
     assert.equal((await create()).code, 'EMAIL_VERIFICATION_REQUIRED');
@@ -69,15 +76,15 @@ else {
       const callback = await fetch(`${origin}/api/auth/google/callback?code=fake&state=${state}`, { headers: { cookie }, redirect: 'manual' });
       assert.equal(callback.status, 302); assert.equal(new URL(callback.headers.get('location'), origin).pathname, returnTo);
       const user = await m.User.unscoped().findOne({ where: { email: emailAddress } });
-      return { verified: user.is_verified, memberships: await m.OrganizationMembership.count({ where: { user_id: user.user_id } }), talent: await m.Talent.count({ where: { user_id: user.user_id } }) };
+      return { verified: user.is_verified, terms: user.terms_version, memberships: await m.OrganizationMembership.count({ where: { user_id: user.user_id } }), talent: await m.Talent.count({ where: { user_id: user.user_id } }) };
     }
-    assert.deepEqual(await google('business@registration.test', '/google-auth/account'), { verified: true, memberships: 0, talent: 0 });
-    assert.deepEqual(await google('candidate@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 });
-    assert.deepEqual(await google('business@registration.test', '/google-auth'), { verified: true, memberships: 0, talent: 0 }, 'returning business accounts are never enrolled');
+    assert.deepEqual(await google('business@registration.test', '/google-auth/account'), { verified: true, terms: 1, memberships: 0, talent: 0 });
+    assert.deepEqual(await google('candidate@registration.test', '/google-auth'), { verified: true, terms: 1, memberships: 1, talent: 1 });
+    assert.deepEqual(await google('business@registration.test', '/google-auth'), { verified: true, terms: 1, memberships: 0, talent: 0 }, 'returning business accounts are never enrolled');
     const enrollment = require('../modules/hr/enrollment'), original = enrollment.enrollPublicTalent;
     enrollment.enrollPublicTalent = async () => { throw new Error('enrollment unavailable'); };
     try { await assert.rejects(google('retry@registration.test', '/google-auth')); } finally { enrollment.enrollPublicTalent = original; }
     assert.equal(await m.User.unscoped().count({ where: { email: 'retry@registration.test' } }), 0, 'a failed enrollment leaves no identity behind');
-    assert.deepEqual(await google('retry@registration.test', '/google-auth'), { verified: true, memberships: 1, talent: 1 }, 'retrying enrolls the candidate');
+    assert.deepEqual(await google('retry@registration.test', '/google-auth'), { verified: true, terms: 1, memberships: 1, talent: 1 }, 'retrying enrolls the candidate');
   });
 }
