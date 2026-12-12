@@ -17,5 +17,10 @@ router.get('/billing/plans', rateLimit({ windowMs: 60 * 1000, max: 60, standardH
   } catch (error) { fail(res, error); }
 });
 
+const demoRequests = require('../services/demoRequests');
+router.post('/demo-requests', rateLimit({ windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
+  try { res.status(201).json({ success: true, data: await demoRequests.submit(req) }); } catch (error) { fail(res, error); }
+});
+
 module.exports = router;
 module.exports.fail = fail;
