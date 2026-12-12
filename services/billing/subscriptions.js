@@ -109,7 +109,9 @@ async function quote(actor, organizationId, input) {
   const currentPlan = subscription && await m.BillingPlan.findByPk(subscription.plan_id);
   const atRenewal = subscription && d.paidPlan(currentPlan) && subscription.status !== 'trialing' && d.accessState(subscription, currentPlan).allowed;
   const lines = d.recurringLines(plan, seats);
-  return { plan: planView(plan), seats, currency: plan.currency, amount_minor: d.total(lines), lines, effective_at: atRenewal ? subscription.period_end : null, trial_available: Boolean(d.paidPlan(plan) && plan.trial_days && !subscription?.trial_used && (!currentPlan || !d.paidPlan(currentPlan)) && !await trialUsedBy(actor)) };
+  // Paying for the plan being trialed keeps the unused trial days: the paid month starts at the trial's end.
+  const keeping = subscription?.status === 'trialing' && subscription.plan_id === plan.plan_id && subscription.trial_end && +new Date(subscription.trial_end) > Date.now();
+  return { plan: planView(plan), seats, paid_until: keeping ? d.monthAfter(new Date(subscription.trial_end)) : null, currency: plan.currency, amount_minor: d.total(lines), lines, effective_at: atRenewal ? subscription.period_end : null, trial_available: Boolean(d.paidPlan(plan) && plan.trial_days && !subscription?.trial_used && (!currentPlan || !d.paidPlan(currentPlan)) && !await trialUsedBy(actor)) };
 }
 async function prepare(actor, organizationId, transaction) {
   await product().lockOrganization(organizationId, transaction);

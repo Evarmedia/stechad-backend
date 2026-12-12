@@ -639,4 +639,48 @@ else {
     assert.equal(now.plan.plan_key, 'free'); assert.equal(now.status, 'active'); assert.equal(now.seat_quantity, cap); assert.equal(now.trial_used, true);
     assert.equal(await m.BillingHistory.count({ where: { organization_id: first.organization_id, action: 'trial.ended' } }), 1);
   });
+
+  test('trial reminders link to keeping the plan; keeping it carries the trial days over; each email is sent once', async () => {
+    const previous = process.env.BILLING_EMAILS_ENABLED; process.env.BILLING_EMAILS_ENABLED = 'true';
+    try {
+      const isolated = await organization('keep-after-trial'), id = isolated.organization_id; await activate(id);
+      await m.Organization.update({ name: 'Keep <b>Co</b>' }, { where: { organization_id: id } });
+      const trialist = await manager(id);
+      assert.equal((await request(base(id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, id)).status, 200);
+      const soon = new Date(Date.now() + 2.5 * 86400000);
+      await m.BillingSubscription.update({ trial_end: soon, period_end: soon }, { where: { organization_id: id } });
+      const mails = () => invitationMessages.filter(mail => mail.replacements?.organization === 'Keep &lt;b&gt;Co&lt;/b&gt;');
+      const runner = require('../services/billing/renewals');
+      await runner.run(); await runner.run();
+      assert.equal(mails().length, 1, 'a reminder is sent once however often the runner runs');
+      const reminder = mails()[0];
+      assert.equal(reminder.subject, 'Your Fixture Professional trial ends in 3 days');
+      assert.deepEqual([...reminder.to].sort(), [owner.email, trialist.email].sort());
+      assert.equal(reminder.replacements.cta_url, `http://127.0.0.1:8080/organization/billing?organization=${id}&amp;keep=1`);
+      assert.match(reminder.replacements.message, /Keep &lt;b&gt;Co&lt;\/b&gt; ends on/);
+      // Keeping the plan: the quote and the paid period both run to a month after the trial's end.
+      const quoted = await request(base(id) + '/products/hr/quote', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, id);
+      const until = require('../services/billing/domain').monthAfter(soon);
+      assert.equal(new Date(quoted.data.paid_until).toISOString(), until.toISOString());
+      const paid = await request(base(id) + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 5, provider_key: 'paystack', auto_renew: true }, 'POST', trialist, id);
+      assert.equal(paid.status, 200, JSON.stringify(paid));
+      assert.equal((await webhook(paid.data.reference, value => { value.status = 'success'; })).status, 200);
+      const kept = await subscribed(id);
+      assert.equal(kept.status, 'active'); assert.equal(kept.trial_end, null); assert.equal(kept.plan.plan_id, plan.plan_id);
+      assert.equal(new Date(kept.period_end).toISOString(), until.toISOString());
+      assert.equal(await m.BillingHistory.count({ where: { organization_id: id, action: 'trial.kept' } }), 1);
+      await runner.run(); await runner.run();
+      assert.equal(mails().length, 2);
+      assert.equal(mails()[1].subject, 'Fixture Professional continues after your trial'); assert.equal(mails()[1].replacements.cta_display, 'none');
+      // A trial that ends and fits HR Free gets one "trial has ended" email.
+      const other = await organization('trial-ended-email'), otherId = other.organization_id; await activate(otherId);
+      const second = await manager(otherId);
+      assert.equal((await request(base(otherId) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', second, otherId)).status, 200);
+      await m.BillingSubscription.update({ period_start: new Date(Date.now() - 15 * 86400000), trial_end: new Date(Date.now() - 1000), period_end: new Date(Date.now() - 1000) }, { where: { organization_id: otherId } });
+      assert.equal((await subscribed(otherId)).plan.plan_key, 'free');
+      await runner.run(); await runner.run();
+      const ended = invitationMessages.filter(mail => mail.replacements?.organization === 'trial-ended-email');
+      assert.equal(ended.length, 1); assert.equal(ended[0].subject, 'Your Fixture Professional trial has ended');
+    } finally { if (previous === undefined) delete process.env.BILLING_EMAILS_ENABLED; else process.env.BILLING_EMAILS_ENABLED = previous; }
+  });
 }

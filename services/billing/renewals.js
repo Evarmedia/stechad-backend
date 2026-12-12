@@ -23,9 +23,9 @@ async function invoice({ subscription, plan, seats, purpose, periodKey, start, e
 async function endTrial(row, transaction) {
   const free = await subscriptions.trialFallback(row, transaction);
   if (!free) return;
-  const now = new Date(), seats = free.max_seats ?? free.included_seats;
+  const now = new Date(), seats = free.max_seats ?? free.included_seats, ended = { trial_plan_id: row.plan_id, trial_end: new Date(row.trial_end).toISOString() };
   await row.update({ plan_id: free.plan_id, seat_quantity: seats, status: 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, revision: row.revision + 1 }, { transaction });
-  await subscriptions.history(row, 'trial.ended', { moved_to_plan_id: free.plan_id, seats }, null, transaction);
+  await subscriptions.history(row, 'trial.ended', { moved_to_plan_id: free.plan_id, seats, ...ended }, null, transaction);
 }
 async function advanceLocked(row, transaction) {
   if (row.status === 'trialing') return endTrial(row, transaction);
@@ -76,7 +76,8 @@ async function run({ limit = 100 } = {}) {
   const automaticEligible = literal(`EXISTS (SELECT 1 FROM ${quote(m.BillingSubscription)} s JOIN ${quote(m.Organization)} o ON o.organization_id=s.organization_id WHERE s.subscription_id="BillingInvoice".subscription_id AND o.status='active' AND s.auto_renew=true AND s.cancel_at_period_end=false AND s.status IN ('active','past_due'))`);
   const due = await m.BillingInvoice.findAll({ where: { status: 'open', purpose: 'renewal', [Op.and]: automaticEligible, [Op.or]: [{ next_attempt_at: null }, { next_attempt_at: { [Op.lte]: new Date() } }] }, limit, order: [['next_attempt_at', 'ASC NULLS FIRST'], ['created_at', 'ASC']] });
   for (const row of due) { try { await require('./payments').automatic(row); } catch { failed++; } }
-  return { processed_organizations: processed, reconciled_payments: payments.length, failed };
+  const emails = await require('./trialEmails').run({ limit });
+  return { processed_organizations: processed, reconciled_payments: payments.length, trial_emails: emails.sent, failed: failed + emails.failed };
 }
 function startScheduler() {
   let running = false;

@@ -206,7 +206,10 @@ async function settle(paymentId, data, provider) {
     }
     const now = new Date();
     let start = new Date(invoice.period_start), end = new Date(invoice.period_end);
-    if (invoice.purpose === 'initial' || (invoice.purpose === 'renewal' && +end <= +now)) { start = now; end = d.monthAfter(now); }
+    // Keeping the trial plan: paid from now, and the unused trial days carry over.
+    const trialEnd = subscription.status === 'trialing' && subscription.trial_end && +new Date(subscription.trial_end) > +now ? new Date(subscription.trial_end) : null;
+    const keeping = invoice.purpose === 'initial' && trialEnd && invoice.plan_id === subscription.plan_id;
+    if (invoice.purpose === 'initial' || (invoice.purpose === 'renewal' && +end <= +now)) { start = now; end = d.monthAfter(keeping ? trialEnd : now); }
     await invoice.update({ status: 'paid', paid_at: now, period_start: start, period_end: end }, { transaction });
     if (invoice.purpose !== 'usage') {
       let methodId = subscription.payment_method_id;
@@ -219,6 +222,7 @@ async function settle(paymentId, data, provider) {
       }
       await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', period_start: start, period_end: end, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, payment_method_id: methodId, cancel_at_period_end: canceledAtEnd, auto_renew: (payment.consent_revision === subscription.renewal_consent_revision ? payment.consent_auto_renew : subscription.auto_renew) && Boolean(methodId) && !canceledAtEnd, revision: subscription.revision + 1 }, { transaction });
     }
+    if (keeping) await subscriptions.history(subscription, 'trial.kept', { plan_id: invoice.plan_id, trial_end: trialEnd.toISOString(), paid_until: end.toISOString() }, null, transaction);
     await subscriptions.history(subscription, 'payment.settled', { invoice_id: invoice.invoice_id, payment_id: paymentId, amount_minor: d.amount(invoice.amount_minor), currency: invoice.currency, provider_key: payment.provider_key }, null, transaction);
     return paymentView(payment);
   });
