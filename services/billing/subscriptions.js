@@ -75,6 +75,11 @@ async function assertSeats(organizationId, { transaction, membershipId, restorin
   const needsSeat = restoring ? Boolean(existing) : !existing;
   if (count + (needsSeat ? 1 : 0) > limit.seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', limit.message(limit.seats));
 }
+// The seats chosen for a plan must cover everyone already using HR.
+async function assertFits(organizationId, seats, transaction) {
+  const used = await seatCount(organizationId, 'hr', transaction);
+  if (used > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', `${used} people use HR now, more than the ${seats} seats chosen. Choose more seats or remove someone from HR first.`);
+}
 async function assertMembershipRestore(organizationId, membershipId, transaction) {
   if (enabled() && await m.ProductAssignment.findOne({ where: { organization_id: organizationId, membership_id: membershipId, product_key: 'hr', status: 'active' }, transaction })) await assertSeats(organizationId, { membershipId, restoring: true, transaction });
 }
@@ -84,7 +89,7 @@ async function manager(actor, organizationId, transaction) {
 async function quote(actor, organizationId, input) {
   await manager(actor, organizationId);
   const plan = await publicPlan(input.plan_id), seats = d.seatsFor(plan, input.seats);
-  if (await seatCount(organizationId) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
+  await assertFits(organizationId, seats);
   const subscription = await m.BillingSubscription.findOne({ where: { organization_id: organizationId, product_key: 'hr' } });
   const currentPlan = subscription && await m.BillingPlan.findByPk(subscription.plan_id);
   const atRenewal = subscription && d.paidPlan(currentPlan) && subscription.status !== 'trialing' && d.accessState(subscription, currentPlan).allowed;
@@ -129,7 +134,7 @@ async function trial(actor, organizationId, input) {
     if (!d.paidPlan(plan) || !plan.trial_days || current.subscription.trial_used || d.paidPlan(current.plan)) throw d.fail(409, 'BILLING_TRIAL_UNAVAILABLE');
     await prepareTermsChange(current.subscription, transaction);
     const seats = d.seatsFor(plan, input.seats);
-    if (await seatCount(organizationId, 'hr', transaction) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
+    await assertFits(organizationId, seats, transaction);
     const now = new Date(), end = new Date(+now + plan.trial_days * d.DAY);
     await current.subscription.update({ plan_id: plan.plan_id, seat_quantity: seats, status: 'trialing', trial_used: true, trial_end: end, period_start: now, period_end: end, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: current.subscription.renewal_consent_revision + 1, revision: current.subscription.revision + 1 }, { transaction });
     await history(current.subscription, 'trial.started', { plan_id: plan.plan_id, ends_at: end }, actor, transaction);
@@ -147,11 +152,12 @@ async function change(actor, organizationId, input) {
     await prepareTermsChange(row, transaction);
     if (d.paidPlan(current.plan) && !['trialing', 'canceled'].includes(row.status) && +new Date(row.period_end) <= Date.now()) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Settle the current renewal before changing its terms');
     if (input.clear === true) {
+      if (current.plan.plan_id === d.LEGACY_PLAN_ID && row.pending_plan_id) throw d.fail(409, 'BILLING_LEGACY_ENDING', 'STECHAD support scheduled the end of Preserved legacy HR; contact them to change it');
       await row.update({ pending_plan_id: null, pending_seat_quantity: null, revision: row.revision + 1 }, { transaction });
       await history(row, 'change.cleared', {}, actor, transaction); return {};
     }
     const plan = await publicPlan(input.plan_id, transaction), seats = d.seatsFor(plan, input.seats);
-    if (await seatCount(organizationId, 'hr', transaction) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
+    await assertFits(organizationId, seats, transaction);
     if (!d.paidPlan(current.plan) || row.status === 'trialing' || !current.state.allowed) {
       if (d.paidPlan(plan)) throw d.fail(409, 'BILLING_CHECKOUT_REQUIRED');
       const now = new Date();
@@ -188,4 +194,4 @@ async function renewalPreference(actor, organizationId, input) {
     await row.update({ auto_renew: input.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1 }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
   });
 }
-module.exports = { enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };
+module.exports = { assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };

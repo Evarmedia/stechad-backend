@@ -29,7 +29,7 @@ async function initialInvoice(actor, organizationId, input) {
     const plan = await subscriptions.publicPlan(input.plan_id, transaction), seats = d.seatsFor(plan, input.seats);
     if (await m.BillingInvoice.count({ where: { organization_id: organizationId, subscription_id: row.subscription_id, purpose: 'renewal', status: 'open' }, transaction })) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Pay the outstanding renewal invoice before starting a new paid term');
     if (!d.paidPlan(plan)) throw d.fail(400, 'BILLING_CHECKOUT_NOT_REQUIRED');
-    if (await subscriptions.seatCount(organizationId, 'hr', transaction) > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT');
+    await subscriptions.assertFits(organizationId, seats, transaction);
     // An organization can own only one payable first-term checkout, regardless
     // of preference revisions made before the provider responds.
     const open = await m.BillingInvoice.findOne({ where: { subscription_id: row.subscription_id, purpose: 'initial', status: 'open' }, transaction });
