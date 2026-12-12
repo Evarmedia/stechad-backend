@@ -3,6 +3,7 @@ const m = require('../../models');
 const authorization = require('../platformAuthorization');
 const subscriptions = require('./subscriptions');
 const d = require('./domain');
+const { Op } = require('sequelize');
 async function mutate(req, permission, work) {
   return db.transaction(async transaction => {
     await authorization.serialize(transaction);
@@ -69,4 +70,39 @@ async function status(req) {
     return { subscription_id: row.subscription_id, status };
   });
 }
-module.exports = { provider, publish, availability, status };
+// Platform operators grant or end Preserved legacy HR. Granting takes effect now:
+// unlimited seats, a fresh period, and unpaid first-term and renewal invoices voided
+// (usage already incurred stays payable). Ending schedules the free plan for the end
+// of the current period, the same as a customer's own downgrade.
+async function legacy(req) {
+  require('../productAccess').productKey(req.params.productKey, true);
+  if (typeof req.body.enabled !== 'boolean') throw d.fail(400, 'BILLING_VALUE_INVALID');
+  return mutate(req, 'platform.billing.provision', async (transaction, reason) => {
+    await require('../productAccess').lockOrganization(req.params.organizationId, transaction);
+    const row = await m.BillingSubscription.findOne({ where: { organization_id: req.params.organizationId, product_key: req.params.productKey }, transaction });
+    if (!row) throw d.fail(404, 'SUBSCRIPTION_REQUIRED');
+    const onLegacy = row.plan_id === d.LEGACY_PLAN_ID;
+    if (onLegacy === req.body.enabled) throw d.fail(409, 'BILLING_LEGACY_UNCHANGED', onLegacy ? 'The organization is already on Preserved legacy HR' : 'The organization is not on Preserved legacy HR');
+    const audit = (action, details) => Promise.all([
+      subscriptions.history(row, action, { ...details, reason, platform_actor_user_id: req.identity.user_id }, null, transaction),
+      authorization.audit(req.identity, `platform.billing.${action.replace('platform.', '')}`, 'BillingSubscription', row.subscription_id, { organization_id: row.organization_id, ...details, reason }, transaction),
+    ]);
+    if (req.body.enabled) {
+      const open = await m.BillingInvoice.findAll({ where: { subscription_id: row.subscription_id, status: 'open', purpose: { [Op.in]: ['initial', 'renewal'] } }, transaction });
+      if (open.length && await m.BillingPayment.count({ where: { invoice_id: { [Op.in]: open.map(invoice => invoice.invoice_id) }, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'A payment is in progress for this organization; wait for it to finish or expire');
+      for (const invoice of open) await invoice.update({ status: 'void' }, { transaction });
+      const now = new Date();
+      await row.update({ plan_id: d.LEGACY_PLAN_ID, seat_quantity: null, status: row.status === 'suspended' ? 'suspended' : 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
+      await audit('platform.legacy_granted', { voided_invoice_ids: open.map(invoice => invoice.invoice_id) });
+      return { subscription_id: row.subscription_id, legacy: true, effective_at: now };
+    }
+    const free = await m.BillingPlan.findOne({ where: { product_key: req.params.productKey, plan_key: 'free', visibility: 'public', available: true }, order: [['version', 'DESC']], transaction });
+    if (!free) throw d.fail(409, 'BILLING_FREE_PLAN_REQUIRED');
+    const seats = free.max_seats ?? free.included_seats, used = await subscriptions.seatCount(row.organization_id, req.params.productKey, transaction);
+    if (used > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', `${used} people use HR in this organization; ${free.name} allows ${seats}. Ask them to reduce HR seats or buy a plan first.`);
+    await row.update({ pending_plan_id: free.plan_id, pending_seat_quantity: seats, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
+    await audit('platform.legacy_ended', { plan_id: free.plan_id, seats, effective_at: row.period_end });
+    return { subscription_id: row.subscription_id, legacy: false, effective_at: row.period_end };
+  });
+}
+module.exports = { provider, publish, availability, status, legacy };

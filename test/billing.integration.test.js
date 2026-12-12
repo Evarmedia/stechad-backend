@@ -559,4 +559,45 @@ else {
     assert.equal((await webhook(second.data.reference, value => { value.status = 'success'; })).status, 200);
     const now = await subscribed(id); assert.equal(now.plan.plan_key, 'professional'); assert.equal(now.seat_quantity, 4);
   });
+
+  test('platform operators grant and end Preserved legacy HR; seat errors explain the allowed range', async () => {
+    const isolated = await organization('legacy-platform-toggle'), id = isolated.organization_id, path = base(id);
+    const legacyPath = `/platform/organizations/${id}/billing/products/hr/legacy`;
+    const access = await activate(id), staff = access.roles.find(row => row.role_key === 'staff');
+    const free = await m.BillingPlan.findOne({ where: { product_key: 'hr', plan_key: 'free', visibility: 'public', available: true }, order: [['version', 'DESC']] });
+    const cap = free.max_seats ?? free.included_seats;
+    const tooMany = await request(path + '/products/hr/quote', { plan_id: free.plan_id, seats: cap + 4 }, 'POST', owner, id);
+    assert.equal(tooMany.code, 'BILLING_SEATS_INVALID'); assert.ok([`${free.name} allows exactly ${cap} seats.`, `${free.name} allows ${free.included_seats}–${cap} seats.`].includes(tooMany.message), tooMany.message);
+    assert.equal((await request(path + '/products/hr/quote', { plan_id: plan.plan_id, seats: 2 }, 'POST', owner, id)).message, 'Fixture Professional allows 3–20 seats.');
+    // A payment in progress blocks the grant; once abandoned, the grant voids its checkout.
+    const started = await request(path + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 3, provider_key: 'paystack', auto_renew: false }, 'POST', owner, id);
+    assert.equal(started.status, 200, JSON.stringify(started));
+    assert.equal((await request(legacyPath, { enabled: true, reason: 'Founding customer' }, 'PUT', operator, null)).code, 'BILLING_PAYMENT_PENDING');
+    transactions.get(started.data.reference).status = 'abandoned';
+    await request(path + `/payments/${started.data.reference}/verify`, {}, 'POST', owner, id);
+    assert.equal((await request(legacyPath, { enabled: true, reason: 'Founding customer' }, 'PUT', owner, null)).status, 403, 'organization owners cannot grant legacy');
+    assert.equal((await request(legacyPath, { enabled: true }, 'PUT', operator, null)).code, 'AUDIT_REASON_REQUIRED');
+    const granted = await request(legacyPath, { enabled: true, reason: 'Founding customer' }, 'PUT', operator, null);
+    assert.equal(granted.status, 200, JSON.stringify(granted));
+    let now = await subscribed(id); assert.equal(now.plan.plan_key, 'legacy'); assert.equal(now.seat_quantity, null); assert.equal(now.status, 'active');
+    assert.equal(await m.BillingInvoice.count({ where: { organization_id: id, status: 'open' } }), 0, 'the abandoned checkout is voided');
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: id, action: 'platform.legacy_granted' } }), 1);
+    assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.billing.legacy_granted', target_id: now.subscription_id } }), 1);
+    assert.equal((await request(legacyPath, { enabled: true, reason: 'Again' }, 'PUT', operator, null)).code, 'BILLING_LEGACY_UNCHANGED');
+    // Ending legacy is scheduled and must fit the free plan's seats.
+    const people = [];
+    for (let i = 0; i <= cap; i++) { const user = await identity(`legacy-${i}@billing.example.test`); people.push(await m.OrganizationMembership.create({ organization_id: id, user_id: user.user_id })); }
+    for (const row of people) assert.equal((await request(`/organizations/${id}/products/hr/assignments/${row.membership_id}`, { role_id: staff.role_id }, 'PUT', owner, id)).status, 200);
+    const full = await request(legacyPath, { enabled: false, reason: 'Founding offer over' }, 'PUT', operator, null);
+    assert.equal(full.code, 'SUBSCRIPTION_SEAT_LIMIT'); assert.equal(full.message, `${cap + 1} people use HR in this organization; ${free.name} allows ${cap}. Ask them to reduce HR seats or buy a plan first.`);
+    assert.equal((await request(`/organizations/${id}/members/${people[0].membership_id}`, { status: 'suspended' }, 'PATCH', owner, id)).status, 200);
+    const ended = await request(legacyPath, { enabled: false, reason: 'Founding offer over' }, 'PUT', operator, null);
+    assert.equal(ended.status, 200, JSON.stringify(ended));
+    now = await subscribed(id); assert.equal(now.plan.plan_key, 'legacy'); assert.equal(now.pending_plan.plan_key, 'free'); assert.equal(now.pending_seat_quantity, cap);
+    assert.equal((await request(path + '/products/hr/changes', { clear: true }, 'POST', owner, id)).code, 'BILLING_LEGACY_ENDING');
+    assert.equal(await m.IdentityAuditLog.count({ where: { action: 'platform.billing.legacy_ended' } }), 1);
+    await m.BillingSubscription.update({ period_start: new Date(Date.now() - 40 * 86400000), period_end: new Date(Date.now() - 1000) }, { where: { organization_id: id } });
+    now = await subscribed(id); assert.equal(now.plan.plan_key, 'free'); assert.equal(now.seat_quantity, cap); assert.equal(now.can_access, true);
+    assert.equal((await request(legacyPath, { enabled: false, reason: 'Twice' }, 'PUT', operator, null)).code, 'BILLING_LEGACY_UNCHANGED');
+  });
 }

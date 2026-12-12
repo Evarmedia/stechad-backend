@@ -50,7 +50,10 @@ function paidPlan(plan) { return amount(plan.base_amount_minor) > 0 || amount(pl
 function seatsFor(plan, requested) {
   if (plan.plan_id === LEGACY_PLAN_ID) return null;
   const seats = integer(requested ?? plan.included_seats, 'seats', { min: 1, max: 1000000 });
-  if (seats < plan.included_seats || (plan.max_seats !== null && seats > plan.max_seats)) throw fail(400, 'BILLING_SEATS_INVALID');
+  if (seats < plan.included_seats || (plan.max_seats !== null && seats > plan.max_seats)) {
+    const range = plan.max_seats === null ? `at least ${plan.included_seats}` : plan.max_seats === plan.included_seats ? `exactly ${plan.max_seats}` : `${plan.included_seats}–${plan.max_seats}`;
+    throw fail(400, 'BILLING_SEATS_INVALID', `${plan.name} allows ${range} seats.`);
+  }
   return seats;
 }
 function recurringLines(plan, seats) {
