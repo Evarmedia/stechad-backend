@@ -7,7 +7,7 @@ const subscriptions = require('./subscriptions');
 const providers = require('./providers');
 const renewals = require('./renewals');
 const pending = ['initializing', 'pending', 'unknown'];
-const paymentView = row => ({ payment_id: row.payment_id, invoice_id: row.invoice_id, provider_key: row.provider_key, reference: row.reference, status: row.status, checkout_url: row.checkout_url, automatic: row.automatic, error_code: row.error_code });
+const paymentView = row => ({ payment_id: row.payment_id, invoice_id: row.invoice_id, provider_key: row.provider_key, mode: row.mode, reference: row.reference, status: row.status, checkout_url: row.checkout_url, automatic: row.automatic, error_code: row.error_code });
 function callbackUrl(reference) {
   let url;
   try { url = new URL('/organization/billing', process.env.FRONTEND_URL); } catch { throw d.fail(503, 'BILLING_CALLBACK_UNAVAILABLE'); }
@@ -76,7 +76,7 @@ async function claim(invoiceId, actor, organizationId, input, automatic = false)
       await invoice.update({ next_attempt_at: new Date(Date.now() + d.DAY) }, { transaction });
     }
     const provider = providers.get(method?.provider_key || input.provider_key);
-    const payment = await m.BillingPayment.create({ organization_id: organizationId, invoice_id: invoiceId, provider_key: provider.key, reference: `stechad_${randomUUID().replaceAll('-', '')}`, email: method?.email || actor.email, status: 'initializing', automatic, consent_auto_renew: automatic ? true : consent(input.auto_renew), consent_revision: subscription.renewal_consent_revision, next_check_at: new Date(Date.now() + 60000) }, { transaction });
+    const payment = await m.BillingPayment.create({ organization_id: organizationId, invoice_id: invoiceId, provider_key: provider.key, mode: provider.mode, reference: `stechad_${randomUUID().replaceAll('-', '')}`, email: method?.email || actor.email, status: 'initializing', automatic, consent_auto_renew: automatic ? true : consent(input.auto_renew), consent_revision: subscription.renewal_consent_revision, next_check_at: new Date(Date.now() + 60000) }, { transaction });
     await subscriptions.history(subscription, 'payment.started', { invoice_id: invoiceId, payment_id: payment.payment_id, provider_key: provider.key, automatic, auto_renew_consent: payment.consent_auto_renew }, actor, transaction);
     return { payment, invoice, method, created: true };
   });
@@ -124,7 +124,7 @@ async function automatic(invoice) {
 }
 function validatePayment(data, payment, invoice, provider) {
   const email = (value) => String(value || '').trim().toLowerCase();
-  if (data.reference !== payment.reference || data.currency !== invoice.currency || data.amount_minor !== d.amount(invoice.amount_minor) || data.mode !== provider.mode || email(data.email) !== email(payment.email) || !data.transaction_id) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
+  if (data.reference !== payment.reference || data.currency !== invoice.currency || data.amount_minor !== d.amount(invoice.amount_minor) || data.mode !== provider.mode || (data.mode === 'test' && !providers.testModeAllowed()) || email(data.email) !== email(payment.email) || !data.transaction_id) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
   // Processors that echo metadata must echo this invoice; others are bound by the unique reference.
   if (data.metadata !== null && (data.metadata?.invoice_id !== invoice.invoice_id || data.metadata?.organization_id !== invoice.organization_id)) throw d.fail(409, 'PAYMENT_VERIFICATION_MISMATCH', 'The payment does not match this invoice');
 }

@@ -48,6 +48,7 @@ else {
     await require('../migrations/20261211120000-organization-join-requests').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261211140000-support-access-grants').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
