@@ -96,7 +96,7 @@ async function legacy(req) {
       await audit('platform.legacy_granted', { voided_invoice_ids: open.map(invoice => invoice.invoice_id) });
       return { subscription_id: row.subscription_id, legacy: true, effective_at: now };
     }
-    const free = await m.BillingPlan.findOne({ where: { product_key: req.params.productKey, plan_key: 'free', visibility: 'public', available: true }, order: [['version', 'DESC']], transaction });
+    const free = await subscriptions.freePlan(req.params.productKey, transaction);
     if (!free) throw d.fail(409, 'BILLING_FREE_PLAN_REQUIRED');
     const seats = free.max_seats ?? free.included_seats, used = await subscriptions.seatCount(row.organization_id, req.params.productKey, transaction);
     if (used > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', `${used} people use HR in this organization; ${free.name} allows ${seats}. Ask them to reduce HR seats or buy a plan first.`);

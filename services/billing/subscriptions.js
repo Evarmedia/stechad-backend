@@ -10,6 +10,19 @@ async function history(subscription, action, details, actor, transaction) {
   await m.BillingHistory.create({ organization_id: subscription.organization_id, product_key: subscription.product_key, subscription_id: subscription.subscription_id, action, details }, { transaction });
   await m.AuditLog.create({ organization_id: subscription.organization_id, actor_user_id: actor?.user_id || null, actor_name: actor?.email || null, action: `billing.${action}`, target_type: 'ProductSubscription', target_id: subscription.subscription_id, changes: { product_key: subscription.product_key, ...details } }, { transaction });
 }
+// The newest public HR Free version: where ended trials and ended legacy terms land.
+async function freePlan(productKey = 'hr', transaction) {
+  return m.BillingPlan.findOne({ where: { product_key: productKey, plan_key: 'free', visibility: 'public', available: true }, order: [['version', 'DESC']], transaction });
+}
+async function trialFallback(subscription, transaction) {
+  if (subscription.status !== 'trialing' || !subscription.trial_end || +new Date(subscription.trial_end) > Date.now()) return null;
+  const free = await freePlan(subscription.product_key, transaction);
+  return free && await seatCount(subscription.organization_id, subscription.product_key, transaction) <= (free.max_seats ?? free.included_seats) ? free : null;
+}
+// A person gets one free trial across every organization, as well as one per organization.
+async function trialUsedBy(actor, transaction) {
+  return Boolean(actor?.user_id) && await m.AuditLog.count({ where: { actor_user_id: actor.user_id, action: 'billing.trial.started' }, transaction }) > 0;
+}
 async function plans(transaction, internal = false) {
   const rows = await m.BillingPlan.findAll({ where: internal ? {} : { available: true, visibility: 'public' }, order: [['plan_key', 'ASC'], ['version', 'DESC']], transaction });
   const latest = new Map();
@@ -39,8 +52,10 @@ async function context(organizationId, key = 'hr', transaction) {
   const pending = subscription.pending_plan_id && await m.BillingPlan.findByPk(subscription.pending_plan_id, { transaction });
   // A scheduled free downgrade becomes effective on time even without a timer.
   const freeDue = pending && !d.paidPlan(pending) && +new Date(subscription.period_end) <= Date.now() && !subscription.cancel_at_period_end && subscription.status !== 'suspended';
-  const effectivePlan = freeDue ? pending : plan;
-  const state = freeDue ? { allowed: true, status: 'active' } : d.accessState(subscription, plan);
+  // An ended trial falls back to HR Free when everyone using HR fits, even before the runner records it.
+  const fallback = await trialFallback(subscription, transaction);
+  const effectivePlan = fallback || (freeDue ? pending : plan);
+  const state = fallback || freeDue ? { allowed: true, status: 'active' } : d.accessState(subscription, plan);
   return { subscription, plan, pending, effectivePlan, state };
 }
 async function requireAccess(organizationId, key = 'hr', { transaction, feature } = {}) {
@@ -94,7 +109,7 @@ async function quote(actor, organizationId, input) {
   const currentPlan = subscription && await m.BillingPlan.findByPk(subscription.plan_id);
   const atRenewal = subscription && d.paidPlan(currentPlan) && subscription.status !== 'trialing' && d.accessState(subscription, currentPlan).allowed;
   const lines = d.recurringLines(plan, seats);
-  return { plan: planView(plan), seats, currency: plan.currency, amount_minor: d.total(lines), lines, effective_at: atRenewal ? subscription.period_end : null, trial_available: Boolean(d.paidPlan(plan) && plan.trial_days && !subscription?.trial_used && (!currentPlan || !d.paidPlan(currentPlan))) };
+  return { plan: planView(plan), seats, currency: plan.currency, amount_minor: d.total(lines), lines, effective_at: atRenewal ? subscription.period_end : null, trial_available: Boolean(d.paidPlan(plan) && plan.trial_days && !subscription?.trial_used && (!currentPlan || !d.paidPlan(currentPlan)) && !await trialUsedBy(actor)) };
 }
 async function prepare(actor, organizationId, transaction) {
   await product().lockOrganization(organizationId, transaction);
@@ -125,13 +140,14 @@ async function summary(actor, organizationId, { platformRead = false } = {}) {
   }
   const account = await m.BillingAccount.findOne({ where: { organization_id: organizationId } });
   const modes = await settledModes({ organization_id: organizationId });
-  return { subscriptions: data, plans: await plans(), account: { email: account?.email || actor.email }, providers: await require('./providers').available(), features: d.FEATURES, invoices: (await m.BillingInvoice.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] })).map(invoiceView).map(invoice => ({ ...invoice, mode: modes.get(invoice.invoice_id) || null })), history: await m.BillingHistory.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] }), payments: (await m.BillingPayment.findAll({ where: { organization_id: organizationId }, attributes: ['payment_id', 'invoice_id', 'provider_key', 'mode', 'reference', 'status', 'automatic', 'created_at'], limit: 100, order: [['created_at', 'DESC']] })).map(row => row.get({ plain: true })) };
+  return { subscriptions: data, plans: await plans(), account: { email: account?.email || actor.email, trial_used: await trialUsedBy(actor) }, providers: await require('./providers').available(), features: d.FEATURES, invoices: (await m.BillingInvoice.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] })).map(invoiceView).map(invoice => ({ ...invoice, mode: modes.get(invoice.invoice_id) || null })), history: await m.BillingHistory.findAll({ where: { organization_id: organizationId }, limit: 100, order: [['created_at', 'DESC']] }), payments: (await m.BillingPayment.findAll({ where: { organization_id: organizationId }, attributes: ['payment_id', 'invoice_id', 'provider_key', 'mode', 'reference', 'status', 'automatic', 'created_at'], limit: 100, order: [['created_at', 'DESC']] })).map(row => row.get({ plain: true })) };
 }
 async function trial(actor, organizationId, input) {
   return db.transaction(async transaction => {
     const current = await prepare(actor, organizationId, transaction), plan = await publicPlan(input.plan_id, transaction);
     if (current.subscription.status === 'suspended') throw d.fail(409, 'SUBSCRIPTION_UNAVAILABLE');
     if (!d.paidPlan(plan) || !plan.trial_days || current.subscription.trial_used || d.paidPlan(current.plan)) throw d.fail(409, 'BILLING_TRIAL_UNAVAILABLE');
+    if (await trialUsedBy(actor, transaction)) throw d.fail(409, 'BILLING_TRIAL_UNAVAILABLE', "You've already used a free trial with another organization.");
     await prepareTermsChange(current.subscription, transaction);
     const seats = d.seatsFor(plan, input.seats);
     await assertFits(organizationId, seats, transaction);
@@ -194,4 +210,4 @@ async function renewalPreference(actor, organizationId, input) {
     await row.update({ auto_renew: input.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1 }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
   });
 }
-module.exports = { assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };
+module.exports = { freePlan, trialFallback, assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };
