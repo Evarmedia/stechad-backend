@@ -57,6 +57,8 @@ else {
     await require('../migrations/20261211130000-billing-payment-providers').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261212130000-billing-payment-expired').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261212130000-billing-payment-expired').up(db.getQueryInterface(), Sequelize);
     assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
     const express = require('express'); const dependency = express(); dependency.use(express.json());
     dependency.use(async (req, res) => {
@@ -508,5 +510,53 @@ else {
       assert.equal(await m.BillingInvoice.count({ where: { organization_id: other.organization_id, purpose: 'renewal', status: 'open' } }), 1, 'the renewal stays open for manual payment');
       assert.equal(await m.BillingHistory.count({ where: { organization_id: other.organization_id, action: 'payment_method.mode_retired' } }), 1);
     } finally { [process.env.PAYSTACK_SECRET_KEY, process.env.PAYSTACK_PUBLIC_KEY] = testKeys; }
+  });
+
+  test('an unfinished checkout holds seats only while its payment is in progress; it can be discarded and expires', async () => {
+    // A legacy (unlimited) organization with four people using HR, one of them later suspended.
+    const isolated = await organization('legacy-checkout-hold'), id = isolated.organization_id, path = base(id);
+    const access = await activate(id), staff = access.roles.find(row => row.role_key === 'staff');
+    await m.BillingSubscription.update({ plan_id: require('../services/billing/domain').LEGACY_PLAN_ID, seat_quantity: null }, { where: { organization_id: id } });
+    const people = [];
+    for (let i = 0; i < 6; i++) { const user = await identity(`hold-${i}@billing.example.test`); people.push(await m.OrganizationMembership.create({ organization_id: id, user_id: user.user_id })); }
+    const assign = row => request(`/organizations/${id}/products/hr/assignments/${row.membership_id}`, { role_id: staff.role_id }, 'PUT', owner, id);
+    const membership = (row, status) => request(`/organizations/${id}/members/${row.membership_id}`, { status }, 'PATCH', owner, id);
+    for (const row of people.slice(0, 4)) assert.equal((await assign(row)).status, 200);
+    assert.equal((await membership(people[3], 'suspended')).status, 200);
+    // Checkout for 3 seats while 3 are in use: the payment is in progress, so its seats are held.
+    const started = await request(path + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 3, provider_key: 'paystack', auto_renew: false }, 'POST', owner, id);
+    assert.equal(started.status, 200, JSON.stringify(started));
+    const held = await membership(people[3], 'active');
+    assert.equal(held.code, 'SUBSCRIPTION_SEAT_LIMIT'); assert.match(held.message, /payment for a plan with 3 seats is in progress/);
+    const invoice = await m.BillingInvoice.findOne({ where: { organization_id: id, purpose: 'initial', status: 'open' } });
+    assert.equal((await request(path + `/invoices/${invoice.invoice_id}/discard`, {}, 'POST', owner, id)).code, 'BILLING_PAYMENT_PENDING');
+    assert.equal((await request(path + `/invoices/${invoice.invoice_id}/discard`, {}, 'POST', member, id)).status, 403);
+    // The customer abandons the provider page: the checkout stays open but holds nothing.
+    transactions.get(started.data.reference).status = 'abandoned';
+    assert.equal((await request(path + `/payments/${started.data.reference}/verify`, {}, 'POST', owner, id)).data.status, 'failed');
+    assert.equal((await membership(people[3], 'active')).status, 200, 'legacy seats are unlimited again');
+    // Continuing the old checkout would buy 3 seats for 4 people.
+    const resumed = await request(path + `/invoices/${invoice.invoice_id}/payments`, { provider_key: 'paystack', auto_renew: false }, 'POST', owner, id);
+    assert.equal(resumed.code, 'SUBSCRIPTION_SEAT_LIMIT'); assert.match(resumed.message, /now have 4 people using HR but this checkout covers 3 seats/);
+    const discarded = await request(path + `/invoices/${invoice.invoice_id}/discard`, {}, 'POST', owner, id);
+    assert.equal(discarded.status, 200, JSON.stringify(discarded)); assert.equal((await invoice.reload()).status, 'void');
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: id, action: 'checkout.discarded' } }), 1);
+    assert.equal((await request(path + `/invoices/${invoice.invoice_id}/discard`, {}, 'POST', owner, id)).code, 'BILLING_INVOICE_NOT_OPEN');
+    // A payment with no final answer after a day expires and stops holding seats.
+    const second = await request(path + '/products/hr/checkout', { plan_id: plan.plan_id, seats: 4, provider_key: 'paystack', auto_renew: false }, 'POST', owner, id);
+    assert.equal(second.status, 200, JSON.stringify(second));
+    assert.equal((await assign(people[4])).code, 'SUBSCRIPTION_SEAT_LIMIT');
+    await db.query(`UPDATE "${schema}".billing_payments SET created_at = now() - interval '25 hours', next_check_at = now() - interval '1 minute' WHERE reference = :reference`, { replacements: { reference: second.data.reference } });
+    const ran = await require('../services/billing/renewals').run();
+    assert.equal(ran.reconciled_payments >= 1, true);
+    const expired = await m.BillingPayment.findOne({ where: { reference: second.data.reference } });
+    assert.equal(expired.status, 'expired'); assert.equal(expired.next_check_at, null);
+    assert.equal(await m.BillingHistory.count({ where: { organization_id: id, action: 'payment.expired' } }), 1);
+    assert.equal((await request(path + `/payments/${second.data.reference}/verify`, {}, 'POST', owner, id)).data.status, 'expired', 'still no answer: stays expired');
+    assert.equal((await assign(people[4])).status, 200, 'an expired payment holds no seats');
+    // A late success on a still-open checkout settles normally.
+    await membership(people[4], 'suspended');
+    assert.equal((await webhook(second.data.reference, value => { value.status = 'success'; })).status, 200);
+    const now = await subscribed(id); assert.equal(now.plan.plan_key, 'professional'); assert.equal(now.seat_quantity, 4);
   });
 }
