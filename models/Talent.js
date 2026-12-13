@@ -111,6 +111,18 @@ Talent.init(
     onboarded_at: {
       type: DataTypes.DATE,
     },
+    // Joining from a talent page needs the organization's approval when its page asks for it.
+    pool_status: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: "approved",
+      validate: { isIn: [["pending", "approved", "declined"]] },
+    },
+    pool_decided_at: { type: DataTypes.DATE },
+    pool_decided_by_user_id: { type: DataTypes.UUID },
+    consented_at: { type: DataTypes.DATE },
+    joined_via: { type: DataTypes.STRING(30) },
+    interested_job_id: { type: DataTypes.UUID },
   },
   {
     sequelize,

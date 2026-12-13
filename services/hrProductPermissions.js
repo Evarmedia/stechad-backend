@@ -30,6 +30,7 @@ const capabilityLabels = {
   'hr.chat.contacts_workforce': 'Start conversations with workforce members (excludes talent)',
   'hr.chat.contacts_project_manager': 'Start conversations with workforce and talent members',
   'hr.talent_page.manage': 'Manage the public talent page and its sign-ups',
+  'hr.recruitment.publish': 'Publish jobs publicly',
 };
 const catalog = Object.freeze([...workforce.map(({ permission_key, name }) => ({ permission_key, name })), ...Object.entries(capabilityLabels).map(([permission_key, name]) => ({ permission_key, name }))]);
 function normalizeProductPermissions(values) {

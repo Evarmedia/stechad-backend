@@ -143,7 +143,8 @@ async function setAssignment({ actor, organizationId, membershipId, roleId, stat
   if (!['active', 'revoked'].includes(status)) throw fail(400, 'PRODUCT_ASSIGNMENT_INVALID');
   const work = async (tx) => {
     await lockOrganization(organizationId, tx);
-    if (authority !== 'legacy_enrollment') await requireMember(actor.user_id, organizationId, { manage: true, transaction: tx });
+    // Enrollment and an open talent page (no approval step) assign the talent role without an administrator.
+    if (!['legacy_enrollment', 'talent_page'].includes(authority)) await requireMember(actor.user_id, organizationId, { manage: true, transaction: tx });
     const activation = await OrganizationProduct.findOne({ where: { organization_id: organizationId, product_key: 'hr', status: 'active' }, transaction: tx });
     if (!activation) throw fail(409, 'PRODUCT_ACTIVATION_REQUIRED');
     const target = await OrganizationMembership.findOne({ where: { organization_id: organizationId, membership_id: membershipId }, transaction: tx });

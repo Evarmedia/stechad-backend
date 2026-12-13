@@ -70,6 +70,12 @@ Job.init(
       type: DataTypes.BOOLEAN,
       defaultValue: false,
     },
+    // Public jobs appear on the talent page and public job board; the rest only to approved talent.
+    show_on_talent_page: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
     status: {
       type: DataTypes.ENUM('active', 'closed', 'draft'),
       defaultValue: 'active',

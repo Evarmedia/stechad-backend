@@ -40,6 +40,16 @@ _Avoid_: HR super admin
 A candidate or contractor represented in an organization's HR recruitment and delivery workflows; their vetting and onboarding belong to that organization.
 _Avoid_: Global candidate pool
 
+**Talent page**:
+An organization's public page, edited by its managers, where people join that organization's talent pool. It is the HR plan feature `hr.talent_page`.
+
+**Talent pool**:
+The talent of one organization. Someone who joins from a talent page is pending until the organization approves them, unless its page needs no approval; pending talent have no HR access.
+_Avoid_: Shared talent pool
+
+**Public job**:
+A job marked to show on the talent page and the public job board. Other open jobs are seen only by the organization's approved talent. Publishing needs `hr.recruitment.publish`, which organization owners, admins and HR administrators have.
+
 **HR project**:
 A project managed by the existing HR product, including its managers and talent assignments. It is distinct from a future standalone Projects product.
 
