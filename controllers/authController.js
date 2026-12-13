@@ -4,11 +4,6 @@ const { generateOTP, generateOTPExpiry } = require("../utils/otpGenerator");
 const path = require("path");
 const Sequelize = require("sequelize");
 const sequelize = require("../config/database");
-const {
-  createReferral,
-  validateReferralCode,
-} = require("../utils/referralUtil");
-
 const { Op } = require("sequelize");
 
 const { generateUniqueEmployeeId } = require("../utils/employeeId");
@@ -74,7 +69,6 @@ const signup = async (req, res) => {
       first_name,
       last_name,
       role,
-      referral_code,
       company_name,
       googleSignIn, // Add this field to differentiate normal signup vs Google login
     } = req.body;
@@ -110,23 +104,9 @@ const signup = async (req, res) => {
       }
     }
 
-    // Validate referral code if provided (only for normal signup)
-    if (referral_code) {
-      const { OrganizationMembership } = require('../models');
-      const referrer = await User.unscoped().findOne({ where: { referral_code, is_active: true } });
-      const isValidReferral = referrer && await OrganizationMembership.findOne({ where: { organization_id: require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID, user_id: referrer.user_id, status: 'active' } });
-      if (!isValidReferral) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid referral code",
-        });
-      }
-    }
-
     let user;
     if (role === "account") {
       // Business sign-up: an identity only. Organizations, products and HR come later, explicitly.
-      if (referral_code) return res.status(400).json({ success: false, message: "Referral codes apply to talent sign-up only" });
       user = await createAccount({ email, password, first_name, last_name, ...acceptance(), pending_organization_name: typeof company_name === 'string' ? company_name.trim() : null });
     } else {
       const assignedRole = await publicTalentRole();
@@ -134,17 +114,6 @@ const signup = async (req, res) => {
         return res.status(400).json({ success: false, message: "A valid system role is required" });
       }
       user = await createPublicTalent({ email, password, first_name, last_name, ...acceptance() }, assignedRole);
-    }
-
-    // Create referral record if referral code was used
-    if (referral_code) {
-      try {
-        const { resolveTenantContext, runWithTenant } = require('../services/tenantContext');
-        const context = await resolveTenantContext({ userId: user.user_id, organizationId: require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID });
-        await runWithTenant(context, () => createReferral(referral_code, user.user_id));
-      } catch (referralError) {
-        console.error("Error processing referral:", referralError);
-      }
     }
 
     const { token, refreshToken, session: managedSession } = await require('../services/authSessions').createSession(user, { request: req });

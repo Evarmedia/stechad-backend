@@ -17,11 +17,9 @@ const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpecs = require('./config/swagger');
-const createDefaultRewards = require('./seeders/referralRewards');
 const PORT = process.env.PORT || 5000;
 
 const sequelize = require('./config/database');
-const { Reward } = require('./models');
 const authRoutes = require('./routes/authRoutes');
 const hr = require('./modules/hr');
 const { migrateRoleStorage } = require('./utils/roleMigration');
@@ -210,12 +208,6 @@ const initializeDatabase = async () => {
   console.log('Role storage verified');
 
   await require('./services/tenancyReadiness').assertApplicationReady(sequelize);
-  const { STECHAD_ORGANIZATION_ID } = require('./services/tenancyInventory');
-  const existingRewards = await Reward.count({ where: { organization_id: STECHAD_ORGANIZATION_ID } });
-
-  if (existingRewards === 0) {
-    await createDefaultRewards();
-  }
 };
 
 // Traditional server startup

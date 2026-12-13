@@ -225,10 +225,6 @@ router.get('/google/callback', asyncRoute(async (req, res, next) => {
  *                 type: string
  *                 enum: [talent]
  *                 example: talent
- *               referral_code:
- *                 type: string
- *                 description: Referral code (optional)
- *                 example: "ionX23"
  *               googleSignIn:
  *                 type: boolean
  *                 description: Sign up using Google OAuth

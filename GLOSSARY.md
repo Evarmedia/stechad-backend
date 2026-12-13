@@ -12,6 +12,10 @@ _Avoid_: Employee account, tenant user
 A company using the platform, with its own members, configuration and business records.
 _Avoid_: Company profile, project-manager company
 
+**Referral code**:
+A global user's own sign-up code (`users.referral_code`), with `users.referred_by` naming who referred them. Kept for a future platform-wide referral program; no HR product rewards referrals.
+_Avoid_: HR referral, reward balance
+
 **Membership**:
 The relationship between a global user and an organization, including whether that relationship is active, suspended or removed.
 _Avoid_: Global account, employee

@@ -26,10 +26,9 @@ if (!databaseUrl) {
     loaded: true,
     exports: database,
   };
-  const { Chat, Message, User, Role, Reward } = require("../models");
+  const { Chat, Message, User, Role } = require("../models");
   const chat = require("../utils/chatUtil");
   const { migrateRoleStorage } = require("../utils/roleMigration");
-  const createDefaultRewards = require("../seeders/referralRewards");
   const express = require("express");
   const http = require("node:http");
   const { Server } = require("socket.io");
@@ -49,14 +48,6 @@ if (!databaseUrl) {
     await database.sync({ alter: false, force: false });
     await require("../utils/chatMigration").migrateChatStorage();
     await migrateRoleStorage();
-    if ((await Reward.count()) === 0) await createDefaultRewards();
-    assert.equal(
-      await Reward.count(),
-      2,
-      "fresh database seeds default rewards",
-    );
-    if ((await Reward.count()) === 0) await createDefaultRewards();
-    assert.equal(await Reward.count(), 2, "restart does not duplicate rewards");
     const role = await Role.findOne({ where: { role_key: "staff" } });
     [alice, bob, outsider, inactive] = await Promise.all(
       ["Alice", "Bob", "Outsider", "Inactive"].map(async (first_name) =>

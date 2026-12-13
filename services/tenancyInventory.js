@@ -5,9 +5,9 @@ const TENANT_TABLES = Object.freeze([
   'ChatParticipants', 'chat_user_states', 'departments', 'expense_claims',
   'holidays', 'interviews', 'invites', 'invoices', 'jobs', 'kpis', 'kpi_appraisals',
   'messages', 'notifications', 'notification_broadcasts', 'projects',
-  'project_managers', 'referrals', 'rewards', 'role_permissions', 'roles',
+  'project_managers', 'role_permissions', 'roles',
   'organization_products', 'product_assignments',
-  'settings', 'talents', 'talent_project', 'user_rewards', 'leave_requests', 'stored_files',
+  'settings', 'talents', 'talent_project', 'leave_requests', 'stored_files',
 ]);
 // These security records belong to global identity/platform authority, never HR.
 const GLOBAL_SECURITY_TABLES = Object.freeze([
@@ -34,6 +34,9 @@ const PROFILE_FIELDS = Object.freeze([
   'browser_latitude', 'browser_longitude', 'browser_location_accuracy',
   'browser_location_updated_at', 'browser_location_address', 'browser_location_city',
   'browser_location_state', 'browser_location_country', 'browser_location_country_code',
-  'reward', 'deleted_at', 'deleted_by_user_id',
+  'deleted_at', 'deleted_by_user_id',
 ]);
-module.exports = { STECHAD_ORGANIZATION_ID, TENANT_TABLES, GLOBAL_SECURITY_TABLES, PLATFORM_TENANT_TABLES, PROFILE_FIELDS };
+// Removed HR tables (migration 20261213210000). A database that still holds them,
+// before that migration runs, must not fail the unclassified-table check.
+const RETIRED_TABLES = Object.freeze(['referrals', 'rewards', 'user_rewards']);
+module.exports = { STECHAD_ORGANIZATION_ID, RETIRED_TABLES, TENANT_TABLES, GLOBAL_SECURITY_TABLES, PLATFORM_TENANT_TABLES, PROFILE_FIELDS };

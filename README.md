@@ -31,7 +31,7 @@ The STECHAD backend is the REST and realtime API for the STECHAD talent, project
 - Admin dashboards, workforce management, custom roles, and database-backed permissions
 - Staff attendance, location-aware clock-ins, leave requests, expense claims, holidays, and KPIs
 - Direct and group chat with typing indicators, presence, read receipts, and message history
-- Notifications, referrals, reward tracking, analytics, audit logs, and data exports
+- Notifications, analytics, audit logs, and data exports
 - Google OAuth, OTP/password recovery, access tokens, refresh tokens, and session invalidation
 - Google Cloud Storage uploads and Zoho Books billing integrations
 
@@ -77,7 +77,7 @@ flowchart LR
     CTRL --> GEO[Geoapify]
 ```
 
-Startup performs database authentication, role/chat storage reconciliation, migration execution, audit-hook installation, default reward seeding, scheduler startup, and HTTP server initialization.
+Startup performs database authentication, role/chat storage reconciliation, migration execution, audit-hook installation, scheduler startup, and HTTP server initialization.
 
 For a detailed code-level architecture, data model, startup sequence, and permission design, see [docs/architecture.md](docs/architecture.md).
 
@@ -297,7 +297,6 @@ The API emits JSON responses. Common response shapes include an `success` flag, 
 | `/api/chat` | Chats, messages, conversation state, read state, and membership |
 | `/api/notifications` | Personal notifications and broadcast notifications |
 | `/api/upload` | Managed file uploads and removal |
-| `/api/referrals` | Referrals, rewards, claims, and leaderboard |
 
 Route implementations are in `routes/`; use-case logic is in `controllers/`; database entities are in `models/`.
 
@@ -425,7 +424,7 @@ stechad-backend/
 ├── middleware/             # Auth, permissions, validation, uploads
 ├── models/                 # Sequelize models and associations
 ├── migrations/             # Versioned schema and data migrations
-├── seeders/                # Roles, super admin, and rewards
+├── seeders/                # Roles and super admin
 ├── scripts/                # Maintenance scripts
 ├── utils/                  # Chat, audit, schedulers, integrations, permissions
 ├── templates/              # Email templates

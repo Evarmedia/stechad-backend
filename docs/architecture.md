@@ -48,7 +48,7 @@ flowchart LR
 | Platform | `/api/platform`, `/api/organizations`, product/billing routes | Explicit internal authority, memberships, product catalog and subscription management |
 | Workforce | `/api/staff` | Attendance, leave, expenses, invoices, KPI appraisals, holidays and profiles |
 | Messaging | `/api/chat`, `/api/notifications`, Socket.IO | Direct/group chat, membership, message state and realtime notifications |
-| Supporting features | `/api/upload`, `/api/referrals` | Managed uploads, referrals and rewards |
+| Supporting features | `/api/upload` | Managed uploads |
 
 Swagger UI is served at `/api-docs`; health checks are available at `/api/health` and `/`.
 
@@ -88,10 +88,6 @@ erDiagram
     USER ||--o{ INVOICE : submits
     USER ||--o{ KPI : receives
     KPI ||--o{ KPI_APPRAISAL : contains
-
-    USER ||--o{ REFERRAL : creates
-    REWARD ||--o{ USER_REWARD : grants
-    USER ||--o{ USER_REWARD : receives
 ```
 
 Chat membership is stored through `ChatParticipants`; `ChatUserState` stores each participant's personal clear/delete and read boundaries. The `talent_project` join table stores Talent-to-Project assignments.
@@ -120,8 +116,7 @@ flowchart LR
     B --> C[Reconcile chat storage]
     C --> D[Run pending Umzug migrations]
     D --> E[Verify chat and roles]
-    E --> F[Seed default rewards]
-    F --> G[Start schedulers and HTTP server]
+    E --> G[Start schedulers and HTTP server]
 ```
 
 Versioned Sequelize migrations live in `migrations/` and are recorded in `SequelizeMeta`. The role and chat reconcilers are idempotent compatibility steps for fresh and upgraded installations. Automatic `sequelize.sync()` is currently disabled, so schema changes should be delivered as migrations.
@@ -137,7 +132,7 @@ Versioned Sequelize migrations live in `migrations/` and are recorded in `Sequel
 | `utils/` | Chat, notifications, roles, schedulers and external-service helpers |
 | `middleware/` | Authentication, authorization, validation and uploads |
 | `migrations/` | Transactional schema and stored-value changes |
-| `seeders/` | System roles, super admin and default rewards |
+| `seeders/` | System roles and super admin |
 | `templates/` | Transactional email templates |
 | `test/` | Node and PostgreSQL integration tests |
 

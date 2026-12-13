@@ -396,7 +396,6 @@ const modelNames = [
   'User', 'Talent', 'ProjectManager', 'Admin', 'Job', 'Application', 'Project',
   'Interview', 'Chat', 'ChatUserState', 'Message', 'Notification', 'Setting',
   'Invite', 'Department', 'Attendance', 'LeaveRequest', 'ExpenseClaim', 'Holiday',
-  'Kpi', 'KpiAppraisal', 'Invoice', 'RolePermission', 'Role', 'Referral', 'Reward',
-  'UserReward', 'AuditLog', 'NotificationBroadcast', 'StoredFile',
+  'Kpi', 'KpiAppraisal', 'Invoice', 'RolePermission', 'Role', 'AuditLog', 'NotificationBroadcast', 'StoredFile',
 ];
 module.exports = Object.freeze(Object.fromEntries(modelNames.map(name => [name, facade(models[name])])));

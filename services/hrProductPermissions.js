@@ -6,8 +6,8 @@ const surfaces = {
 };
 const common = ['hr.chat.contacts_workforce'];
 const resources = {
-  super_admin: ['hr.recruitment', 'hr.recruitment.manage_all', 'hr.analytics', 'hr.referrals.manage', 'hr.projects.manage_all', 'hr.projects.manage_assigned', 'hr.users.manage_protected', 'hr.files.recruitment.read', 'hr.chat.manage_groups', 'hr.chat.contacts_all', ...common],
-  admin: ['hr.recruitment', 'hr.recruitment.manage_all', 'hr.analytics', 'hr.referrals.manage', 'hr.projects.manage_all', 'hr.files.recruitment.read', 'hr.chat.manage_groups', 'hr.chat.contacts_all', ...common],
+  super_admin: ['hr.recruitment', 'hr.recruitment.manage_all', 'hr.analytics', 'hr.projects.manage_all', 'hr.projects.manage_assigned', 'hr.users.manage_protected', 'hr.files.recruitment.read', 'hr.chat.manage_groups', 'hr.chat.contacts_all', ...common],
+  admin: ['hr.recruitment', 'hr.recruitment.manage_all', 'hr.analytics', 'hr.projects.manage_all', 'hr.files.recruitment.read', 'hr.chat.manage_groups', 'hr.chat.contacts_all', ...common],
   project_manager: ['hr.recruitment', 'hr.projects.manage_assigned', 'hr.files.recruitment.read', 'hr.chat.manage_groups', 'hr.chat.contacts_project_manager'],
   staff: common, talent: [],
 };
@@ -20,7 +20,6 @@ const capabilityLabels = {
   'hr.recruitment': 'Recruitment workspace',
   'hr.recruitment.manage_all': 'Read and manage all recruitment records',
   'hr.analytics': 'Read organization-wide HR analytics',
-  'hr.referrals.manage': 'Manage referral reports and leaderboards',
   'hr.projects.manage_all': 'Read and manage all HR projects',
   'hr.projects.manage_assigned': 'Manage assigned HR projects',
   'hr.users.manage_protected': 'Manage protected HR accounts',

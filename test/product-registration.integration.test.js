@@ -56,7 +56,7 @@ else {
     const stale = await request('/api/auth/signup', { accept_terms: true, terms_version: 0, email: 'stale@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account' });
     assert.equal(stale.status, 400); assert.match(stale.errors.terms_version, /terms have changed/);
     assert.equal(await m.User.unscoped().count({ where: { email: ['noterms@registration.test', 'stale@registration.test'] } }), 0, 'nothing is created without acceptance');
-    assert.equal((await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'referral@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', referral_code: 'ANY' })).status, 400);
+    assert.equal((await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'referral@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', referral_code: 'ANY' })).status, 201, 'a retired referral code is ignored, not an error');
     assert.equal((await request('/api/auth/signup', { accept_terms: true, terms_version: 1, email: 'admin@registration.test', password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'super_admin' })).status, 400, 'workforce roles are refused at validation');
     const founder = { token: signup.data.token };
     const create = () => fetch(origin + '/api/organizations', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + founder.token }, body: JSON.stringify({ name: 'Founder Co', slug: 'founder-co' }) }).then(async (response) => ({ status: response.status, ...await response.json() }));

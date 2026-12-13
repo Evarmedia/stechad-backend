@@ -25,8 +25,15 @@ function getTable(queryInterface, tableName) {
   };
 }
 
+// Removed with the HR referral program (20261213210000); a newer database never has them.
+const retiredTables = ["referrals", "user_rewards"];
+
 async function setNullability(queryInterface, tableName, columnName, nullable, transaction) {
   const table = getTable(queryInterface, tableName);
+  if (retiredTables.includes(tableName)) {
+    const [[{ present }]] = await queryInterface.sequelize.query("SELECT to_regclass(:name) present", { transaction, replacements: { name: `${table.schema}.${tableName}` } });
+    if (!present) return;
+  }
   const columns = await queryInterface.describeTable(table, { transaction });
   if (!columns[columnName]) {
     throw new Error(`Missing ${tableName}.${columnName} required by permanent user deletion`);
