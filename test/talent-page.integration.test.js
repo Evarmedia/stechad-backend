@@ -571,4 +571,19 @@ else {
     const last = await request(page(vela.organization_id) + '/invites', { body: { emails: ['a@vela.example.test'] }, actor: velaOwner });
     assert.equal(last.status, 200); assert.equal(last.data.limits.left_today, 0);
   });
+
+  test('a database past the tenancy cutover gets the talent pool same-organization constraints from a migration, so startup verifies', async () => {
+    const qi = db.getQueryInterface();
+    const migration = require('../migrations/20261213200000-talent-pool-same-organization');
+    const verify = () => execute(process.execPath, ['scripts/migrate-tenancy.js', '--verify', '--database-url', url, '--schema', schema], { cwd: root }).then(() => null, (error) => error.stdout + error.stderr);
+    // As on a database that ran 20261213150000 after the cutover: plain foreign keys only.
+    await migration.down(qi, Sequelize);
+    const failure = await verify();
+    assert.match(failure, /talents\.pool_decided_by_user_id: missing same-organization constraint/);
+    assert.match(failure, /talents\.interested_job_id: missing same-organization constraint/);
+    await migration.up(qi, Sequelize);
+    assert.equal(await verify(), null);
+    await migration.up(qi, Sequelize); // running it again changes nothing
+    assert.equal(await verify(), null);
+  });
 }
