@@ -10,6 +10,8 @@ const joinLimiter = require('express-rate-limit').rateLimit({ windowMs: 15 * 60 
 router.get('/join-requests', wrap(async (req, res) => res.json({ success: true, data: { requests: await joins.listOwnJoinRequests(req.user) } })));
 router.post('/join-requests', joinLimiter, wrap(async (req, res) => { const result = await joins.submitJoinRequest(req.user, req.body); res.status(result.created ? 201 : 200).json({ success: true, data: { request: result.request } }); }));
 router.delete('/join-requests/:requestId', wrap(async (req, res) => res.json({ success: true, data: { request: await joins.cancelOwnJoinRequest(req.user, req.params.requestId) } })));
+// Create an organization with HR on and the caller as its administrator (business sign-up and "add organization").
+router.post('/setup', wrap(async (req, res) => res.status(201).json({ success: true, data: await require('../services/organizationSetup').setup(req.user, req.body || {}) })));
 router.use('/:organizationId', (req, res, next) => {
   try {
     service.uuid(req.params.organizationId);
