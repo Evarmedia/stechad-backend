@@ -361,6 +361,25 @@ const getLeaveBalance = async (user) => {
   return { allowance, used, remaining: Math.max(0, allowance - used) };
 };
 
+const APPROVED_EXPENSE_STATUSES = ["approved", "receipt_verified", "paid"];
+// Totals over all of a person's claims, one row per currency: amounts in different
+// currencies are never added together. Most-used currency first.
+const getExpenseTotals = async (userId) => {
+  const rows = await ExpenseClaim.findAll({
+    where: { user_id: userId },
+    attributes: [
+      "currency",
+      [ExpenseClaim.sequelize.fn("COUNT", ExpenseClaim.sequelize.col("expense_claim_id")), "claims"],
+      [ExpenseClaim.sequelize.fn("SUM", ExpenseClaim.sequelize.col("amount")), "amount"],
+      [ExpenseClaim.sequelize.literal(`COALESCE(SUM(amount) FILTER (WHERE status IN (${APPROVED_EXPENSE_STATUSES.map((status) => `'${status}'`).join(", ")})), 0)`), "approved"],
+    ],
+    group: ["currency"],
+    order: [[ExpenseClaim.sequelize.literal("claims"), "DESC"], ["currency", "ASC"]],
+    raw: true,
+  });
+  return rows.map((row) => ({ currency: row.currency, claims: Number(row.claims), amount: Number(row.amount), approved: Number(row.approved) }));
+};
+
 const getDashboard = async (req, res) => {
   try {
     const roleKey = getRoleKey(req.user);
@@ -373,6 +392,7 @@ const getDashboard = async (req, res) => {
       holidays,
       permissions,
       leaveBalance,
+      expenseTotals,
     ] = await Promise.all([
       getAttendanceData(req.user.user_id),
       LeaveRequest.findAll({
@@ -413,10 +433,10 @@ const getDashboard = async (req, res) => {
       }),
       RolePermission.findAll({ order: [["name", "ASC"]] }),
       getLeaveBalance(req.user),
+      getExpenseTotals(req.user.user_id),
     ]);
     const effective = await require("../utils/permissions").effectivePermissions(req.user);
     const expenses = await Promise.all(expenseRows.map(formatExpense));
-    const expenseTotal = expenses.reduce((sum, claim) => sum + claim.amount, 0);
     const scoredKpis = kpis
       .map((kpi) => kpi.appraisals?.[0]?.overall_score)
       .filter((score) => score !== undefined && score !== null)
@@ -433,7 +453,7 @@ const getDashboard = async (req, res) => {
         summary: {
           attendance: `${attendance.summary.attendanceRate}%`,
           leaveBalance: `${leaveBalance.remaining} days`,
-          expenseTotal,
+          expenseTotals,
           kpiScore: kpiScore === null ? "Not scored" : `${kpiScore}%`,
         },
         attendance: attendance.entries.slice(0, 5),

@@ -151,6 +151,14 @@ if (!url) {
     const member = await User.findOne({ where: { email } });
     for (const path of ["staff/dashboard", "staff/attendance", "staff/leave", "staff/kpis", "staff/holidays", "staff/profile"]) assert.equal((await request(path, "GET", undefined, member)).status, 200, path);
     const dashboard = await request("staff/dashboard", "GET", undefined, member); assert.equal(dashboard.data.permissions.find((permission) => permission.key === "create_projects").allowed, true);
+    // Totals cover every claim (not the five shown) and never add one currency to another.
+    const claim = (amount, currency, status, days) => models.ExpenseClaim.create({ user_id: member.user_id, category: "Travel", amount, currency, status, expense_date: "2026-12-01", created_at: new Date(Date.now() - days * 86400000) });
+    for (const [index, [amount, status]] of [[1000, "pending"], [2500.5, "approved"], [3000, "paid"], [400, "rejected"], [100, "receipt_verified"]].entries()) await claim(amount, "NGN", status, index + 3);
+    await claim(20, "USD", "approved", 1); await claim(25, "USD", "pending", 2);
+    const totals = await request("staff/dashboard", "GET", undefined, member);
+    assert.equal(totals.data.summary.expenseTotal, undefined);
+    assert.deepEqual(totals.data.summary.expenseTotals, [{ currency: "NGN", claims: 5, amount: 7000.5, approved: 5600.5 }, { currency: "USD", claims: 2, amount: 45, approved: 20 }]);
+    assert.equal(totals.data.expenses.length, 5);
     assert.equal((await request("admin/users", "GET", undefined, member)).status, 403);
     const kpi = await request("workforce/management/kpis", "POST", { assigned_to_user_id: member.user_id, title: "Custom role target", criteria: [{ id: "quality", title: "Quality" }] }, member); assert.equal(kpi.status, 201);
     assert.ok((await request("staff/kpis", "GET", undefined, member)).data.some((item) => item.id === kpi.data.kpi_id));

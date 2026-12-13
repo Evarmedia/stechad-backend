@@ -29,6 +29,7 @@ async function organizationDtos(rows, transaction) {
 async function organizations(query) {
   const paging = pagination(query); const where = search(query, ['name', 'slug']);
   if (query.status) { if (!['active', 'suspended', 'archived'].includes(query.status)) throw fail(400, 'INVALID_STATUS'); where.status = query.status; }
+  if (query.organization_id !== undefined) where.organization_id = uuid(query.organization_id); // lets a saved link reopen one organization
   const { count, rows } = await Organization.findAndCountAll({ where, attributes: orgFields, limit: paging.limit, offset: paging.offset, order: [['created_at', 'DESC'], ['organization_id', 'ASC']] });
   return { organizations: await organizationDtos(rows), pagination: pageResult(count, paging) };
 }
