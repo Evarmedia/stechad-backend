@@ -152,7 +152,7 @@ async function setAssignment({ actor, organizationId, membershipId, roleId, stat
     if (status === 'active' && (!user?.is_active || user.deleted_at)) throw fail(400, 'PRODUCT_MEMBER_INVALID');
     const role = await Role.findOne({ where: { organization_id: organizationId, product_key: 'hr', role_id: roleId }, transaction: tx });
     if (!role) throw fail(400, 'PRODUCT_ROLE_INVALID');
-    if (status === 'active') await require('./billing/subscriptions').assertSeats(organizationId, { membershipId, transaction: tx });
+    if (status === 'active') await require('./billing/subscriptions').assertSeats(organizationId, { membershipId, roleId, transaction: tx });
     let row = await ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membershipId }, transaction: tx });
     if (row && (status !== 'active' || !usableAdmin(role))) await assertAdminSurvives(organizationId, { excludingAssignmentId: row.assignment_id, transaction: tx });
     if (status === 'active') {

@@ -20,6 +20,7 @@ router.use('/:organizationId', (req, res, next) => {
     next();
   } catch (error) { res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
 });
+router.use('/:organizationId/talent-page', require('./talentPageRoutes'));
 router.get('/', wrap(async (req, res) => res.json({ success: true, data: { organizations: await service.listOrganizations(req.user.user_id) } })));
 router.post('/', wrap(async (req, res) => res.status(201).json({ success: true, data: await service.createOrganization(req.user, req.body) })));
 router.get('/:organizationId', wrap(async (req, res) => { const membership = await service.requireMembership(req.user.user_id, req.params.organizationId); res.json({ success: true, data: { organization: membership.organization, can_manage: ['owner', 'admin'].includes(membership.membership_role) } }); }));

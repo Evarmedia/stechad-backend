@@ -1,6 +1,6 @@
 // HR commercial metadata. HTTP, model, file and realtime adapters share these
 // keys; member permissions remain independently owned by hrProductPermissions.
-const FEATURES = Object.freeze(['hr.core', 'hr.projects', 'hr.recruitment', 'hr.performance', 'hr.analytics', 'hr.chat']);
+const FEATURES = Object.freeze(['hr.core', 'hr.projects', 'hr.recruitment', 'hr.performance', 'hr.analytics', 'hr.chat', 'hr.talent_page']);
 const METERS = Object.freeze({ 'hr.projects': 'projects', 'hr.recruitment': 'jobs' });
 const TABLE_FEATURES = Object.freeze({ projects: 'hr.projects', talent_project: 'hr.projects', jobs: 'hr.recruitment', applications: 'hr.recruitment', interviews: 'hr.recruitment', kpis: 'hr.performance', kpi_appraisals: 'hr.performance', chats: 'hr.chat', messages: 'hr.chat', chat_user_states: 'hr.chat' });
 const ROUTE_FEATURES = Object.freeze({ '/analytics': 'hr.analytics', '/projects': 'hr.projects', '/jobs': 'hr.recruitment', '/applications': 'hr.recruitment', '/interviews': 'hr.recruitment', '/chat': 'hr.chat' });

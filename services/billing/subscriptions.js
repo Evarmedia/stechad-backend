@@ -58,16 +58,29 @@ async function context(organizationId, key = 'hr', transaction) {
   const state = fallback || freeDue ? { allowed: true, status: 'active' } : d.accessState(subscription, plan);
   return { subscription, plan, pending, effectivePlan, state };
 }
+// The HR features this organization's plan includes now; every feature when billing is off.
+async function enabledFeatures(organizationId, transaction) {
+  if (!enabled()) return [...d.FEATURES];
+  const current = await context(organizationId, 'hr', transaction).catch(() => null);
+  if (!current?.state.allowed) return [];
+  return d.FEATURES.filter((key) => d.featureEnabled(current.effectivePlan, key));
+}
 async function requireAccess(organizationId, key = 'hr', { transaction, feature } = {}) {
   if (!enabled()) return null;
   const current = await context(organizationId, key, transaction);
   if (!current.state.allowed) throw d.fail(403, 'SUBSCRIPTION_UNAVAILABLE', 'Product subscription is unavailable; manage billing to restore access');
-  if (feature && !current.effectivePlan.features[feature]?.enabled) throw d.fail(403, 'FEATURE_NOT_ENTITLED', 'This feature is not included in the product plan');
+  if (feature && !d.featureEnabled(current.effectivePlan, feature)) throw d.fail(403, 'FEATURE_NOT_ENTITLED', 'This feature is not included in the product plan');
   return current;
+}
+// Talent (the system talent role) never use seats: seats count the people who work in HR.
+async function talentRoleIds(organizationId, transaction) {
+  return (await m.Role.findAll({ where: { organization_id: organizationId, product_key: 'hr', role_key: 'talent', is_system: true }, attributes: ['role_id'], transaction })).map(row => row.role_id);
 }
 async function seatCount(organizationId, key = 'hr', transaction) {
   const memberships = await m.OrganizationMembership.findAll({ where: { organization_id: organizationId, status: 'active' }, attributes: ['membership_id'], transaction });
-  return memberships.length ? m.ProductAssignment.count({ where: { organization_id: organizationId, product_key: key, status: 'active', membership_id: { [Op.in]: memberships.map(row => row.membership_id) } }, transaction }) : 0;
+  if (!memberships.length) return 0;
+  const talent = key === 'hr' ? await talentRoleIds(organizationId, transaction) : [];
+  return m.ProductAssignment.count({ where: { organization_id: organizationId, product_key: key, status: 'active', membership_id: { [Op.in]: memberships.map(row => row.membership_id) }, ...(talent.length ? { role_id: { [Op.notIn]: talent } } : {}) }, transaction });
 }
 // Seat capacity is the smallest of: the plan's seats, a scheduled reduction, and a
 // first-term checkout whose payment is in progress (it may settle at its seat count).
@@ -80,14 +93,18 @@ async function seatLimit(organizationId, current, transaction) {
   if (checkout?.seat_quantity != null && await m.BillingPayment.count({ where: { invoice_id: checkout.invoice_id, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) limits.push({ seats: checkout.seat_quantity, message: seats => `A payment for a plan with ${seats} seats is in progress. Wait for it to finish, or check its status in Billing.` });
   return limits.reduce((low, entry) => (!low || entry.seats < low.seats ? entry : low), null);
 }
-async function assertSeats(organizationId, { transaction, membershipId, restoring = false } = {}) {
+// roleId is the role being given; without it the member keeps their current role.
+async function assertSeats(organizationId, { transaction, membershipId, roleId, restoring = false } = {}) {
   if (!enabled()) return;
   const current = await requireAccess(organizationId, 'hr', { transaction });
+  const existing = membershipId && await m.ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membershipId, status: 'active' }, transaction });
+  const talent = await talentRoleIds(organizationId, transaction);
+  if (talent.includes(roleId ?? existing?.role_id)) return;
   const limit = await seatLimit(organizationId, current, transaction);
   if (!limit) return;
-  const existing = membershipId && await m.ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: membershipId, status: 'active' }, transaction });
   const count = await seatCount(organizationId, 'hr', transaction);
-  const needsSeat = restoring ? Boolean(existing) : !existing;
+  const holdsSeat = Boolean(existing) && !talent.includes(existing.role_id);
+  const needsSeat = restoring ? Boolean(existing) : !holdsSeat;
   if (count + (needsSeat ? 1 : 0) > limit.seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', limit.message(limit.seats));
 }
 // The seats chosen for a plan must cover everyone already using HR.
@@ -212,4 +229,4 @@ async function renewalPreference(actor, organizationId, input) {
     await row.update({ auto_renew: input.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1 }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
   });
 }
-module.exports = { trialUsedBy, freePlan, trialFallback, assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };
+module.exports = { enabledFeatures, trialUsedBy, freePlan, trialFallback, assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };

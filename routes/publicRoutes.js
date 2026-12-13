@@ -22,5 +22,17 @@ router.post('/demo-requests', rateLimit({ windowMs: 60 * 60 * 1000, max: 20, sta
   try { res.status(201).json({ success: true, data: await demoRequests.submit(req) }); } catch (error) { fail(res, error); }
 });
 
+// Organization talent pages: only published pages of organizations whose plan includes them.
+const talentPages = require('../services/talentPage');
+const pageLimit = rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false });
+router.get('/talent-pages/:slug', pageLimit, async (req, res) => {
+  try { const data = await talentPages.publicView(req.params.slug); res.set('Cache-Control', 'public, max-age=60'); res.json({ success: true, data }); }
+  catch (error) { fail(res, error); }
+});
+router.get('/talent-pages/:slug/media/:fileId', pageLimit, async (req, res) => {
+  try { res.set('Cache-Control', 'public, max-age=300'); res.redirect(302, await talentPages.publicMediaUrl(req.params.slug, req.params.fileId)); }
+  catch (error) { fail(res, error); }
+});
+
 module.exports = router;
 module.exports.fail = fail;
