@@ -53,14 +53,14 @@ async function sessionView(user, organizationId) {
     return { user: data, organizations, active_organization_id: active };
   });
 }
-async function createOrganization(actor, input) {
+async function createOrganization(actor, input, { transaction: outer } = {}) {
   // Enabled by default; ENABLE_ORGANIZATION_CREATION=false is the operator off switch.
   if (process.env.ENABLE_ORGANIZATION_CREATION === 'false') throw fail('Organization creation is disabled', 403, 'ORGANIZATION_CREATION_DISABLED');
   if (!actor.is_verified) throw fail('Verify your email address before creating an organization', 403, 'EMAIL_VERIFICATION_REQUIRED');
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : '';
   if (!name || name.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) throw fail('A valid organization name and slug are required', 400);
-  return sequelize.transaction(async (transaction) => {
+  const work = async (transaction) => {
     // No generic audit row here: audit rows require the actor's membership, which is created next.
     // The explicit organization.created audit below records this once the owner exists.
     const organization = await Organization.create({ name, slug }, { transaction, audit: false }).catch((error) => {
@@ -76,7 +76,8 @@ async function createOrganization(actor, input) {
     await HRProfile.create({ organization_id: organization.organization_id, membership_id: membership.membership_id, user_id: actor.user_id, role_id: role.role_id }, { transaction });
     await audit(actor, organization.organization_id, 'organization.created', organization.organization_id, { hr_role_id: role.role_id }, transaction);
     return { organization, membership };
-  });
+  };
+  return outer ? work(outer) : sequelize.transaction(work);
 }
 async function audit(actor, organizationId, action, targetId, changes, transaction) {
   const recorded = await require('../utils/audit').organizationActor(organizationId, actor, changes, transaction);

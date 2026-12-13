@@ -83,6 +83,8 @@ User.init(
     location_consent_version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     terms_version: { type: DataTypes.INTEGER, allowNull: true },
     terms_accepted_at: { type: DataTypes.DATE, allowNull: true },
+    // Company name from business sign-up, until the organization is created after verification.
+    pending_organization_name: { type: DataTypes.STRING(200), allowNull: true },
     location_sharing_enabled: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

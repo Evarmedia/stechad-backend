@@ -75,6 +75,7 @@ const signup = async (req, res) => {
       last_name,
       role,
       referral_code,
+      company_name,
       googleSignIn, // Add this field to differentiate normal signup vs Google login
     } = req.body;
 
@@ -126,7 +127,7 @@ const signup = async (req, res) => {
     if (role === "account") {
       // Business sign-up: an identity only. Organizations, products and HR come later, explicitly.
       if (referral_code) return res.status(400).json({ success: false, message: "Referral codes apply to talent sign-up only" });
-      user = await createAccount({ email, password, first_name, last_name, ...acceptance() });
+      user = await createAccount({ email, password, first_name, last_name, ...acceptance(), pending_organization_name: typeof company_name === 'string' ? company_name.trim() : null });
     } else {
       const assignedRole = await publicTalentRole();
       if (!assignedRole || !assignedRole.is_system) {

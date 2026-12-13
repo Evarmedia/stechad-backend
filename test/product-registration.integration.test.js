@@ -25,6 +25,7 @@ else {
     await require('../migrations/20261122120000-product-access').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261122130000-hr-product-access-cutover').up(db.getQueryInterface(), Sequelize);
     await command('scripts/migrate-product-access.js', 'apply');
+    await require('../migrations/20261213120000-pending-organization-name').up(db.getQueryInterface(), Sequelize);
     owner = await m.User.create({ email: 'owner@registration.test', is_verified: true }); owner.token = (await require('../services/authSessions').createSession(owner)).token;
     await m.OrganizationMembership.create({ organization_id: organizationId, user_id: owner.user_id, membership_role: 'owner' });
     const app = require('express')(); app.use(require('express').json()); app.use('/api', require('../routes/productRoutes')); app.use('/api/auth', require('../routes/authRoutes')); app.use('/api/talents', require('../routes/talentRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes'));
@@ -62,6 +63,35 @@ else {
     assert.equal((await create()).code, 'EMAIL_VERIFICATION_REQUIRED');
     await identity.update({ is_verified: true });
     const created = await create(); assert.equal(created.status, 201, JSON.stringify(created));
+  });
+  test('the company name from business sign-up waits for verification, then setup creates the organization with HR on', async () => {
+    const body = (address, company_name) => ({ accept_terms: true, terms_version: 1, email: address, password: 'Founder-registration-123!', confirm_password: 'Founder-registration-123!', role: 'account', first_name: 'Ada', company_name });
+    for (const name of ['A', ' ', 'x'.repeat(201), 42]) assert.equal((await request('/api/auth/signup', body(`bad-${randomUUID()}@registration.test`, name))).status, 400, `company name ${JSON.stringify(name)} is refused`);
+    assert.equal((await request('/api/auth/signup', { ...body('talent-company@registration.test', 'Acme Ltd'), role: 'talent' })).status, 400, 'only business sign-up names a company');
+    const signup = await request('/api/auth/signup', body('ada@registration.test', '  Acme Ltd  ')); assert.equal(signup.status, 201, JSON.stringify(signup));
+    const ada = { token: signup.data.token };
+    const me = await fetch(origin + '/api/auth/me', { headers: { authorization: 'Bearer ' + ada.token } }).then((response) => response.json());
+    assert.equal(me.data.user.pending_organization_name, 'Acme Ltd', 'kept on the account, trimmed, for setup after verification');
+    assert.equal(await m.Organization.count({ where: { name: 'Acme Ltd' } }), 0, 'nothing is reserved before verification');
+    const setup = (user, input) => fetch(origin + '/api/organizations/setup', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + user.token }, body: JSON.stringify(input) }).then(async (response) => ({ status: response.status, ...await response.json() }));
+    assert.equal((await setup(ada, { name: 'Acme Ltd' })).code, 'EMAIL_VERIFICATION_REQUIRED');
+    await m.User.unscoped().update({ is_verified: true }, { where: { email: 'ada@registration.test' } });
+    assert.equal((await setup(ada, { name: 'A' })).code, 'ORGANIZATION_NAME_INVALID');
+    const created = await setup(ada, { name: 'Acme Ltd' }); assert.equal(created.status, 201, JSON.stringify(created));
+    assert.equal(created.data.organization.slug, 'acme-ltd'); assert.equal(created.data.trial_started, false);
+    const id = created.data.organization.organization_id;
+    const membership = await m.OrganizationMembership.findOne({ where: { organization_id: id } });
+    assert.equal(membership.membership_role, 'owner');
+    assert.equal((await m.OrganizationProduct.findOne({ where: { organization_id: id, product_key: 'hr' } })).status, 'active', 'HR is on');
+    const assignment = await m.ProductAssignment.findOne({ where: { organization_id: id, product_key: 'hr', membership_id: membership.membership_id, status: 'active' } });
+    assert.equal((await m.Role.findByPk(assignment.role_id)).role_key, 'super_admin', 'the creator is the HR administrator');
+    assert.equal((await m.User.unscoped().findOne({ where: { email: 'ada@registration.test' } })).pending_organization_name, null, 'the pending name is cleared');
+    const products = await fetch(`${origin}/api/organizations/${id}/products`, { headers: { authorization: 'Bearer ' + ada.token } }).then((response) => response.json());
+    assert.equal(products.data.products[0].can_access, true);
+    assert.equal((await setup(ada, { name: 'Acme Ltd' })).data.organization.slug, 'acme-ltd-2', 'a taken web address gets the next free number');
+    assert.equal((await setup(ada, { name: 'Acme Ltd', slug: 'acme-ltd' })).code, 'ORGANIZATION_SLUG_TAKEN', 'a chosen web address must be free');
+    assert.equal((await setup(ada, { name: 'Ünïcode — Çafé' })).data.organization.slug, 'unicode-cafe');
+    assert.equal((await setup(ada, { name: '株式会社' })).data.organization.slug, 'organization', 'names with no Latin letters still get an address');
   });
   test('Google sign-in enrolls new identities as talent except in the business account flow', async () => {
     const crypto = require('node:crypto'); const verifier = 'w'.repeat(64);

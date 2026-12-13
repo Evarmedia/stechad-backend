@@ -654,6 +654,21 @@ else {
     assert.equal(await m.BillingHistory.count({ where: { organization_id: first.organization_id, action: 'trial.ended' } }), 1);
   });
 
+  test('organization setup starts the chosen plan\'s free trial once per person; otherwise it leaves checkout to the person', async () => {
+    const setup = (actor, input) => request('/organizations/setup', input, 'POST', actor, null);
+    const founder = await identity(`founder-${randomUUID()}@billing.example.test`);
+    const first = await setup(founder, { name: 'Trial Founder Co', plan_id: plan.plan_id, seats: 5 });
+    assert.equal(first.status, 201, JSON.stringify(first)); assert.equal(first.data.trial_started, true);
+    const started = (await request(base(first.data.organization.organization_id), undefined, 'GET', founder, first.data.organization.organization_id)).data.subscriptions[0];
+    assert.equal(started.status, 'trialing'); assert.equal(started.plan_id, plan.plan_id);
+    const second = await setup(founder, { name: 'Trial Founder Two', plan_id: plan.plan_id, seats: 5 });
+    assert.equal(second.status, 201, 'the organization is created even when the trial is not available');
+    assert.equal(second.data.trial_started, false, 'one free trial per person');
+    const free = (await request(base(second.data.organization.organization_id), undefined, 'GET', founder, second.data.organization.organization_id)).data.subscriptions[0];
+    assert.equal(free.status, 'active'); assert.notEqual(free.plan_id, plan.plan_id);
+    const unknown = await setup(founder, { name: 'Unknown Plan Co', plan_id: randomUUID() });
+    assert.equal(unknown.status, 201); assert.equal(unknown.data.trial_started, false);
+  });
   test('trial reminders link to keeping the plan; keeping it carries the trial days over; each email is sent once', async () => {
     const previous = process.env.BILLING_EMAILS_ENABLED; process.env.BILLING_EMAILS_ENABLED = 'true';
     try {

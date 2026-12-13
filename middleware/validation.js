@@ -36,6 +36,8 @@ const validateRegistration = [
   // body('first_name').notEmpty().trim(),
   // body('last_name').notEmpty().trim(),
   body('role').isIn(['talent', 'account']).withMessage('Only talent and business accounts can register directly; workforce roles require an invitation'),
+  // Business sign-up names the company; its organization is created after email verification.
+  body('company_name').optional({ values: 'null' }).custom((value, { req }) => req.body.role === 'account' && typeof value === 'string' && value.trim().length >= 2 && value.trim().length <= 200).withMessage('Enter your company name (2 to 200 characters)'),
   body('accept_terms').custom((value) => value === true).withMessage('Accept the Terms and Conditions and Privacy Policy to create an account'),
   body('terms_version').custom((value) => Number(value) === require('../services/terms').TERMS_VERSION).withMessage('Our terms have changed. Reload the page and accept the current version.'),
   handleValidationErrors
