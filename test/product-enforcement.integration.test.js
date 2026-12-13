@@ -217,7 +217,7 @@ else {
     }
   });
   test('public jobs remain allowlisted publications only while HR activation is active', async () => {
-    await m.Job.create({ organization_id: org.organization_id, posted_by: owner.user_id, title: 'Public role', company: 'Example', location: 'Remote', description: 'Public description', status: 'active' });
+    await m.Job.create({ organization_id: org.organization_id, posted_by: owner.user_id, title: 'Public role', company: 'Example', location: 'Remote', description: 'Public description', status: 'active', show_on_talent_page: true });
     const published = await request('/api/jobs?organization_slug=enforced', undefined, 'GET', null); assert.equal(published.status, 200); assert.equal(published.data.jobs.length, 1); assert.equal(published.data.jobs[0].posted_by, undefined);
     const managed = await request('/api/jobs/organization'); assert.equal(managed.status, 200, JSON.stringify(managed)); assert.deepEqual(managed.data.jobs.map((job) => job.title), ['Public role']);
     assert.equal((await request('/api/jobs/organization', undefined, 'GET', null)).status, 401);

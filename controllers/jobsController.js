@@ -25,7 +25,7 @@ async function getPublicJobs(req, res) {
   try {
     const organization = await publicOrganization(req);
     if (!organization) return res.status(404).json({ success: false, message: 'Organization not found' });
-    const where = { organization_id: organization.organization_id, status: 'active' };
+    const where = { organization_id: organization.organization_id, status: 'active', show_on_talent_page: true };
     for (const field of ['employment_type', 'experience_level']) if (req.query[field]) where[field] = req.query[field];
     if (req.query.location) where.location = { [Op.iLike]: `%${req.query.location}%` };
     if (req.query.skills) where.skills_required = { [Op.overlap]: req.query.skills.split(',').map((s) => s.trim()) };
@@ -40,7 +40,7 @@ async function getPublicJobById(req, res) {
   try {
     const organization = await publicOrganization(req);
     if (!organization) return res.status(404).json({ success: false, message: 'Job not found' });
-    const job = await require('../models').Job.findOne({ where: { jobs_id: req.params.jobs_id, organization_id: organization.organization_id, status: 'active' }, attributes: PUBLIC_JOB_FIELDS });
+    const job = await require('../models').Job.findOne({ where: { jobs_id: req.params.jobs_id, organization_id: organization.organization_id, status: 'active', show_on_talent_page: true }, attributes: PUBLIC_JOB_FIELDS });
     if (!job) return res.status(404).json({ success: false, message: 'Job not found' });
     return res.json({ success: true, data: job });
   } catch (error) { return res.status(500).json({ success: false, message: 'Failed to get job details' }); }
@@ -395,6 +395,7 @@ const updateJob = async (req, res) => {
         updates[field] = req.body[field];
       }
     });
+    if (req.body.show_on_talent_page !== undefined) updates.show_on_talent_page = await require('../services/jobPublishing').publicFlag(req.user, req.body.show_on_talent_page, job.show_on_talent_page);
 
     await job.update(updates);
 
@@ -404,6 +405,7 @@ const updateJob = async (req, res) => {
       data: job
     });
   } catch (error) {
+    if (error.code === 'JOB_PUBLISH_FORBIDDEN' || error.code === 'JOB_PUBLIC_FLAG_INVALID') return res.status(error.status).json({ success: false, message: error.message, code: error.code });
     res.status(500).json({
       success: false,
       message: 'Job update failed',

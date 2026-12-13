@@ -33,6 +33,21 @@ router.get('/talent-pages/:slug/media/:fileId', pageLimit, async (req, res) => {
   try { res.set('Cache-Control', 'public, max-age=300'); res.redirect(302, await talentPages.publicMediaUrl(req.params.slug, req.params.fileId)); }
   catch (error) { fail(res, error); }
 });
+router.get('/talent-pages/:slug/jobs/:jobId', pageLimit, async (req, res) => {
+  try { const data = await talentPages.publicJob(req.params.slug, req.params.jobId); res.set('Cache-Control', 'public, max-age=60'); res.json({ success: true, data }); }
+  catch (error) { fail(res, error); }
+});
+// Joining a talent pool: a signed-in, verified person agrees to share their details with this organization.
+const multer = require('multer');
+const cvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10 } }).single('cv');
+const joinLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.user.user_id, handler: (req, res) => res.status(429).json({ success: false, code: 'TALENT_POOL_RATE_LIMITED', message: 'Too many attempts. Try again in a few minutes.' }) });
+router.post('/talent-pages/:slug/join', require('../middleware/auth').authenticateIdentity, joinLimit, (req, res, next) => cvUpload(req, res, (error) => {
+  if (!error) return next();
+  fail(res, error.code === 'LIMIT_FILE_SIZE' ? Object.assign(new Error('Your CV can be up to 5 MB'), { status: 413, code: 'TALENT_POOL_CV_TOO_LARGE' }) : Object.assign(new Error('Upload one PDF as your CV'), { status: 400, code: 'TALENT_POOL_CV_INVALID' }));
+}), async (req, res) => {
+  try { res.status(201).json({ success: true, data: await require('../services/talentPool').join(req.user, req.params.slug, req.body || {}, req.file) }); }
+  catch (error) { fail(res, error); }
+});
 
 module.exports = router;
 module.exports.fail = fail;

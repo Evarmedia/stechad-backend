@@ -358,6 +358,7 @@ const createJob = async (req, res) => {
       responsibilities,
       deadline,
     } = req.body;
+    const show_on_talent_page = await require("../services/jobPublishing").publicFlag(req.user, req.body.show_on_talent_page);
 
     const job = await Job.create({
       posted_by: req.user.user_id,
@@ -374,6 +375,7 @@ const createJob = async (req, res) => {
       requirements,
       responsibilities,
       deadline,
+      show_on_talent_page,
       status: "active",
     });
 

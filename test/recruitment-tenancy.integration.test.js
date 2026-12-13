@@ -39,9 +39,9 @@ else {
     pmB = await models.ProjectManager.create({ organization_id: orgB.organization_id, user_id: pmUser.user_id });
     otherPm = await models.ProjectManager.create({ organization_id: orgA.organization_id, user_id: otherPmUser.user_id });
     const job = { title: 'Published role', company: 'A', location: 'Remote', description: 'Public description' };
-    activeA = await models.Job.create({ ...job, organization_id: orgA.organization_id, posted_by: pmUser.user_id });
+    activeA = await models.Job.create({ ...job, organization_id: orgA.organization_id, posted_by: pmUser.user_id, show_on_talent_page: true });
     draftA = await models.Job.create({ ...job, title: 'Secret draft', status: 'draft', organization_id: orgA.organization_id });
-    activeB = await models.Job.create({ ...job, title: 'B role', organization_id: orgB.organization_id });
+    activeB = await models.Job.create({ ...job, title: 'B role', organization_id: orgB.organization_id, show_on_talent_page: true });
     for (const [org, key, amount] of [[orgA, 'a', 12.5], [orgB, 'b', 80]]) {
       const reward = await models.Reward.create({ organization_id: org.organization_id, reward_type: 'bonus', reward_amount: amount });
       const row = await models.UserReward.create({ organization_id: org.organization_id, user_id: shared.user_id, reward_id: reward.reward_id, reward_amount: amount, reward_status: 'approved' });

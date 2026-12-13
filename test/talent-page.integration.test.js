@@ -49,6 +49,9 @@ else {
     await db.createSchema(schema); await db.sync();
     for (const name of ['talent_page_versions', 'talent_pages']) await db.getQueryInterface().dropTable({ tableName: name, schema });
     await require('../migrations/20261213140000-talent-pages').up(db.getQueryInterface(), Sequelize);
+    // The models already made these columns; rebuild them from the migration so its checks and keys apply.
+    await require('../migrations/20261213150000-talent-pool-and-public-jobs').down(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261213150000-talent-pool-and-public-jobs').up(db.getQueryInterface(), Sequelize);
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
@@ -56,7 +59,7 @@ else {
     for (const name of ['20261202120000-product-billing', '20261211130000-billing-payment-providers', '20261212120000-billing-payment-mode', '20261212130000-billing-payment-expired']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await execute(process.execPath, ['scripts/migrate-billing.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
     const express = require('express'); const app = express(); app.use(express.json());
-    app.use('/api', require('../routes/productRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes')); app.use('/api/public', require('../routes/publicRoutes')); app.use('/api/auth', require('../routes/authRoutes'));
+    app.use('/api', require('../routes/productRoutes')); app.use('/api/organizations', require('../routes/organizationRoutes')); app.use('/api/public', require('../routes/publicRoutes')); app.use('/api/auth', require('../routes/authRoutes')); app.use('/api/jobs', require('../routes/jobsRoutes'));
     server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
     owner = await identity('owner@talentpage.example.test'); member = await identity('member@talentpage.example.test');
     org = await organization('Kora Studio', 'kora-studio', [[owner, 'owner'], [member, 'member']]);
@@ -106,7 +109,7 @@ else {
     assert.equal(saved.data.draft.sections.at(-1).image_side, 'right');
     const stale = await save(edited); assert.equal(stale.status, 409); assert.equal(stale.code, 'TALENT_PAGE_CONFLICT');
 
-    await m.Job.create({ organization_id: org.organization_id, title: 'Frontend Engineer', company: 'Kora Studio', location: 'Lagos', description: 'React', job_type: 'full-time', status: 'active', posted_by: owner.user_id });
+    await m.Job.create({ organization_id: org.organization_id, title: 'Frontend Engineer', company: 'Kora Studio', location: 'Lagos', description: 'React', job_type: 'full-time', status: 'active', show_on_talent_page: true, posted_by: owner.user_id });
     await m.Job.create({ organization_id: org.organization_id, title: 'Draft role', company: 'Kora Studio', location: 'Lagos', description: 'Not yet', job_type: 'contract', status: 'draft', posted_by: owner.user_id });
     const published = await request(page() + '/publish', { body: { revision: saved.data.revision } });
     assert.equal(published.status, 200, JSON.stringify(published)); assert.equal(published.data.published, true); assert.equal(published.data.has_unpublished_changes, false);
@@ -226,5 +229,128 @@ else {
     for (let n = 0; n < room; n += 1) assert.equal((await request(`/organizations/${org.organization_id}/products/hr/assignments/${people[n].membership_id}`, { method: 'PUT', body: { role_id: roles.staff.role_id } })).status, 200);
     const full = await request(`/organizations/${org.organization_id}/products/hr/assignments/${people[room].membership_id}`, { method: 'PUT', body: { role_id: roles.staff.role_id } });
     assert.equal(full.code, 'SUBSCRIPTION_SEAT_LIMIT', 'talent moving to staff needs a free seat');
+  });
+
+  // Slice 2: public jobs and joining a talent pool.
+  const job = (organizationId, values = {}) => m.Job.create({ organization_id: organizationId, posted_by: organizationId === org.organization_id ? owner.user_id : lumenOwner.user_id, title: 'Site engineer', company: 'Lumen', location: 'Lagos', description: 'Build things', employment_type: 'contract', experience_level: 'intermediate', status: 'active', show_on_talent_page: true, ...values });
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(64, 1)]);
+  function joinForm(fields, cv) { const form = new FormData(); for (const [key, value] of Object.entries(fields)) form.append(key, String(value)); if (cv) form.append('cv', new Blob([cv]), 'cv.pdf'); return form; }
+  const join = (slug, actor, fields, cv) => request(`/public/talent-pages/${slug}/join`, { method: 'POST', actor, form: joinForm(fields, cv) });
+  let lumen, lumenOwner;
+  async function lumenPage() {
+    if (lumen) return lumen;
+    lumenOwner = await identity('owner@lumen.example.test');
+    lumen = await organization('Lumen Works', 'lumen', [[lumenOwner, 'owner']]);
+    await moveTo(lumen.organization_id, await plan('studio_lumen', { ...d.defaultFeatures(), 'hr.talent_page': { enabled: true } }));
+    assert.equal((await request(page(lumen.organization_id) + '/publish', { body: {}, actor: lumenOwner })).status, 200);
+    return lumen;
+  }
+
+  test('the migration makes jobs open today public and approves everyone already in a pool', async () => {
+    const qi = db.getQueryInterface();
+    const open = await job(org.organization_id, { show_on_talent_page: false });
+    const closed = await job(org.organization_id, { status: 'closed', show_on_talent_page: false });
+    const person = await identity(`pooled-${randomUUID()}@talentpage.example.test`);
+    await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: person.user_id, membership_role: 'member' });
+    await m.Talent.create({ organization_id: org.organization_id, user_id: person.user_id });
+    await require('../migrations/20261213150000-talent-pool-and-public-jobs').down(qi, Sequelize);
+    await require('../migrations/20261213150000-talent-pool-and-public-jobs').up(qi, Sequelize);
+    assert.equal((await m.Job.findByPk(open.jobs_id)).show_on_talent_page, true);
+    assert.equal((await m.Job.findByPk(closed.jobs_id)).show_on_talent_page, false);
+    assert.equal((await m.Talent.findOne({ where: { organization_id: org.organization_id, user_id: person.user_id } })).pool_status, 'approved');
+    await assert.rejects(db.query(`UPDATE "${schema}".talents SET pool_status = 'maybe'`), /talents_pool_status_valid/);
+  });
+
+  test('only open jobs marked public show on the talent page, the public job page and the public job board', async () => {
+    const o = await lumenPage();
+    const shown = await job(o.organization_id, { title: 'Public role' });
+    const hidden = await job(o.organization_id, { title: 'Private role', show_on_talent_page: false });
+    await job(o.organization_id, { title: 'Closed role', status: 'closed' });
+    await job(o.organization_id, { title: 'Expired role', deadline: new Date(Date.now() - 3 * 86400000) });
+    const view = await request('/public/talent-pages/lumen', { actor: null });
+    assert.deepEqual(view.data.roles.map(r => r.title), ['Public role']);
+    const detail = await request(`/public/talent-pages/lumen/jobs/${shown.jobs_id}`, { actor: null });
+    assert.equal(detail.status, 200, JSON.stringify(detail)); assert.equal(detail.data.job.job_id, shown.jobs_id);
+    assert.equal(detail.data.job.posted_by, undefined, 'only the listed public fields');
+    for (const id of [hidden.jobs_id, randomUUID(), 'nope']) assert.equal((await request(`/public/talent-pages/lumen/jobs/${id}`, { actor: null })).code, 'TALENT_PAGE_JOB_NOT_FOUND');
+    const board = await request('/jobs?organization_slug=lumen', { actor: null });
+    assert.equal(board.status, 200, JSON.stringify(board));
+    assert.deepEqual(board.data.jobs.map(j => j.title).sort(), ['Expired role', 'Public role'], 'the job board keeps its own deadline rules but never shows private jobs');
+    assert.equal((await request(`/jobs/${hidden.jobs_id}?organization_slug=lumen`, { actor: null })).status, 404);
+  });
+
+  test('publishing a job needs the permission: owners, admins and HR admins have it, other roles only when given it', async () => {
+    const { resolveTenantContext, runWithTenant } = require('../services/tenantContext');
+    const { publicFlag, canPublishJobs } = require('../services/jobPublishing');
+    const as = async (person, fn) => runWithTenant(await resolveTenantContext({ userId: person.user_id, organizationId: org.organization_id }), fn);
+    assert.equal(await canPublishJobs(owner, { membershipRole: 'owner', permissions: [] }), true, 'organization owners and admins');
+    assert.equal(await canPublishJobs(member, { membershipRole: 'member', permissions: ['hr.admin'] }), true, 'HR administrators');
+    assert.equal(await canPublishJobs(member, { membershipRole: 'member', permissions: ['hr.recruitment'] }), false, 'recruiters such as project managers');
+    assert.equal(await as(member, () => publicFlag(member, undefined)), false, 'everyone else posts for approved talent only');
+    assert.equal(await as(member, () => publicFlag(member, false)), false);
+    await assert.rejects(as(member, () => publicFlag(member, true)), { code: 'JOB_PUBLISH_FORBIDDEN' });
+    await assert.rejects(as(member, () => publicFlag(member, false, true)), { code: 'JOB_PUBLISH_FORBIDDEN' }, 'nor can they hide a public job');
+    await assert.rejects(as(member, () => publicFlag(member, 'yes')), { code: 'JOB_PUBLIC_FLAG_INVALID' });
+    const role = await m.Role.findOne({ where: { organization_id: org.organization_id, role_key: 'page_editor' } });
+    await role.update({ permission_keys: [...role.permission_keys, 'hr.recruitment.publish'] });
+    assert.equal(await as(member, () => publicFlag(member, true)), true);
+    assert.equal(await as(member, () => publicFlag(member, undefined)), true, 'once allowed, they post publicly by default');
+    const me = async (person) => (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}`, 'X-Organization-ID': org.organization_id } }).then(r => r.json())).data;
+    assert.equal((await me(owner)).user.can_publish_jobs, true);
+  });
+
+  test('joining needs a verified email, consent and a main skill, and a CV must be a PDF', async () => {
+    await lumenPage();
+    const unverified = await identity(`unverified-${randomUUID()}@talentpage.example.test`); await unverified.update({ is_verified: false });
+    const fields = { consent: true, specialization: 'Welding' };
+    assert.equal((await join('lumen', unverified, fields)).code, 'EMAIL_VERIFICATION_REQUIRED');
+    const person = await identity(`joiner-${randomUUID()}@talentpage.example.test`);
+    assert.equal((await join('lumen', null, fields)).status, 401);
+    assert.equal((await join('lumen', person, { specialization: 'Welding' })).code, 'TALENT_POOL_CONSENT_REQUIRED');
+    assert.equal((await join('lumen', person, { consent: true, specialization: ' ' })).code, 'TALENT_POOL_SKILL_REQUIRED');
+    assert.equal((await join('lumen', person, fields, png)).code, 'TALENT_POOL_CV_INVALID');
+    assert.equal((await join('no-such-page', person, fields)).code, 'TALENT_PAGE_NOT_FOUND');
+    const hidden = await m.Job.findOne({ where: { organization_id: lumen.organization_id, title: 'Private role' } });
+    assert.equal((await join('lumen', person, { ...fields, job_id: hidden.jobs_id })).code, 'TALENT_PAGE_JOB_NOT_FOUND');
+    assert.equal(await m.OrganizationMembership.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 0, 'nothing is kept from a refused join');
+    assert.equal([...stored.keys()].filter(k => k.includes('/resumes/')).length, 0, 'no CV is left behind');
+  });
+
+  test('a join waits for approval with no HR access, remembers the role and consent, and the session shows the wait', async () => {
+    await lumenPage();
+    const person = await identity(`pending-${randomUUID()}@talentpage.example.test`);
+    const role = await m.Job.findOne({ where: { organization_id: lumen.organization_id, title: 'Public role' } });
+    const joined = await join('lumen', person, { consent: true, specialization: 'Welding', city: 'Ibadan', job_id: role.jobs_id }, pdf);
+    assert.equal(joined.status, 201, JSON.stringify(joined));
+    assert.deepEqual(joined.data, { organization: { organization_id: lumen.organization_id, name: 'Lumen Works', slug: 'lumen' }, pool_status: 'pending', interested_job_id: role.jobs_id });
+    const talent = await m.Talent.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id } });
+    assert.equal(talent.joined_via, 'talent_page'); assert.ok(talent.consented_at); assert.deepEqual(talent.specialization, ['Welding']);
+    assert.match(talent.cv_object_name, new RegExp(`^organizations/${lumen.organization_id}/resumes/.+\\.pdf$`)); assert.ok(stored.has(talent.cv_object_name));
+    assert.equal((await m.User.findByPk(person.user_id)).city, 'Ibadan');
+    assert.equal(await m.ProductAssignment.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 0, 'no HR access while pending');
+    assert.equal(await m.HRProfile.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 0);
+    assert.equal((await join('lumen', person, { consent: true, specialization: 'Welding' })).data.pool_status, 'pending', 'joining again is harmless');
+    assert.equal(await m.OrganizationMembership.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 1);
+    const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}` } }).then(r => r.json())).data;
+    assert.deepEqual(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool, { status: 'pending', interested_job_id: role.jobs_id });
+    assert.equal(session.user.can_publish_jobs, false);
+    assert.equal((await join('lumen', lumenOwner, { consent: true, specialization: 'Hiring' })).code, 'TALENT_POOL_ALREADY_MEMBER');
+    await talent.update({ pool_status: 'declined' });
+    assert.equal((await join('lumen', person, { consent: true, specialization: 'Welding' })).code, 'TALENT_POOL_DECLINED');
+  });
+
+  test('without approval a join assigns the talent role at once and uses no HR seat', async () => {
+    const seats = require('../services/billing/subscriptions');
+    const used = await seats.seatCount(org.organization_id);
+    const person = await identity(`open-${randomUUID()}@talentpage.example.test`);
+    const joined = await join('kora', person, { consent: true, specialization: 'Plumbing' });
+    assert.equal(joined.status, 201, JSON.stringify(joined)); assert.equal(joined.data.pool_status, 'approved');
+    const assignment = await m.ProductAssignment.findOne({ where: { organization_id: org.organization_id, user_id: person.user_id, status: 'active' } });
+    const talentRole = await m.Role.findOne({ where: { organization_id: org.organization_id, role_key: 'talent', is_system: true } });
+    assert.equal(assignment?.role_id, talentRole.role_id);
+    assert.equal(await seats.seatCount(org.organization_id), used);
+    const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}`, 'X-Organization-ID': org.organization_id } }).then(r => r.json())).data;
+    assert.equal(session.organizations.find(o => o.organization_id === org.organization_id).talent_pool.status, 'approved');
+    assert.equal(session.user.role?.role_key ?? session.user.role, 'talent');
   });
 }

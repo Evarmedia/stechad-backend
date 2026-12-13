@@ -1,6 +1,7 @@
 // An organization's public talent page: typed sections edited as a draft, published for everyone to see.
 // It is the HR plan feature hr.talent_page; organizations whose plan lacks it have no page at all.
 const { randomUUID } = require('node:crypto');
+const { Op } = require('sequelize');
 const db = require('../config/database');
 const m = require('../models');
 const membership = require('./organizationMembership');
@@ -256,10 +257,21 @@ async function publicView(slug) {
   const content = { ...page.published, logo_url: media(page.published.logo_file_id), sections: page.published.sections.filter((section) => section.enabled).map(({ image_file_id, ...section }) => (image_file_id !== undefined ? { ...section, image_url: media(image_file_id) } : section)) };
   delete content.logo_file_id;
   const showsRoles = content.sections.some((section) => section.type === 'roles');
-  const roles = showsRoles ? (await m.Job.findAll({ where: { organization_id: organization.organization_id, status: 'active' }, attributes: ['jobs_id', 'title', 'location', 'job_type', 'remote', 'deadline'], order: [['created_at', 'DESC']], limit: 20 }))
-    .filter((job) => !job.deadline || +new Date(job.deadline) >= Date.now() - 86400000)
+  const roles = showsRoles ? (await openPublicJobs(organization.organization_id, ['jobs_id', 'title', 'location', 'job_type', 'remote'], 20))
     .map((job) => ({ job_id: job.jobs_id, title: job.title, location: job.location, job_type: job.job_type, remote: Boolean(job.remote) })) : [];
   return { organization: { name: organization.name, slug: organization.slug }, content, roles, hide_from_search: page.hide_from_search, published_at: page.published_at };
+}
+// Public jobs: open, marked for the talent page and not past their deadline (a deadline lasts its whole day).
+const publicJobWhere = (organizationId) => ({ organization_id: organizationId, status: 'active', show_on_talent_page: true, [Op.or]: [{ deadline: null }, { deadline: { [Op.gte]: new Date(Date.now() - 86400000) } }] });
+const openPublicJobs = (organizationId, attributes, limit) => m.Job.findAll({ where: publicJobWhere(organizationId), attributes, order: [['created_at', 'DESC']], limit });
+// This is an unauthenticated publication boundary: list the fields, never send a whole Job.
+const PUBLIC_JOB_FIELDS = ['jobs_id', 'title', 'company', 'location', 'description', 'job_type', 'employment_type', 'salary', 'duration', 'openings', 'experience_level', 'skills_required', 'responsibilities', 'requirements', 'remote', 'deadline', 'posted_at'];
+async function publicJob(slug, jobId) {
+  const { organization } = await publicPage(slug);
+  const job = isUUID(jobId) && await m.Job.findOne({ where: { ...publicJobWhere(organization.organization_id), jobs_id: jobId }, attributes: PUBLIC_JOB_FIELDS });
+  if (!job) throw fail(404, 'TALENT_PAGE_JOB_NOT_FOUND', 'This role is no longer open');
+  const { jobs_id, ...fields } = job.get({ plain: true });
+  return { organization: { name: organization.name, slug: organization.slug }, job: { job_id: jobs_id, ...fields, remote: Boolean(fields.remote) } };
 }
 async function publicMediaUrl(slug, fileId) {
   const { organization, page } = await publicPage(slug);
@@ -269,4 +281,4 @@ async function publicMediaUrl(slug, fileId) {
   return signed(row.object_name, 600);
 }
 
-module.exports = { FEATURE, PERMISSION, THEMES, defaultContent, validateContent, imageType, get, saveDraft, publish, unpublish, restore, settings, uploadMedia, listMedia, deleteMedia, publicView, publicMediaUrl };
+module.exports = { FEATURE, PERMISSION, THEMES, defaultContent, validateContent, imageType, get, saveDraft, publish, unpublish, restore, settings, uploadMedia, listMedia, deleteMedia, publicPage, publicView, publicJob, publicJobWhere, publicMediaUrl };
