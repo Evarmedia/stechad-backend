@@ -281,4 +281,4 @@ async function publicMediaUrl(slug, fileId) {
   return signed(row.object_name, 600);
 }
 
-module.exports = { FEATURE, PERMISSION, THEMES, defaultContent, validateContent, imageType, get, saveDraft, publish, unpublish, restore, settings, uploadMedia, listMedia, deleteMedia, publicPage, publicView, publicJob, publicJobWhere, publicMediaUrl };
+module.exports = { FEATURE, PERMISSION, requireManager, THEMES, defaultContent, validateContent, imageType, get, saveDraft, publish, unpublish, restore, settings, uploadMedia, listMedia, deleteMedia, publicPage, publicView, publicJob, publicJobWhere, publicMediaUrl };

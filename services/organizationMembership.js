@@ -54,9 +54,15 @@ async function sessionView(user, organizationId) {
     const features = active ? await require('./billing/subscriptions').enabledFeatures(active) : [];
     // Talent who joined from a talent page wait for approval with no HR access; the app shows them that.
     const pools = organizations.length ? await require('../models').Talent.findAll({ where: { user_id: user.user_id, organization_id: organizations.map((org) => org.organization_id) }, attributes: ['organization_id', 'pool_status', 'interested_job_id'] }) : [];
+    // Only people whose one role is talent may leave a pool themselves (staff are removed by administrators).
+    const pooled = pools.map((row) => row.organization_id);
+    const assignments = pooled.length ? await require('../models').ProductAssignment.findAll({ where: { user_id: user.user_id, organization_id: pooled, product_key: 'hr', status: 'active' }, attributes: ['organization_id', 'role_id'] }) : [];
+    const roles = assignments.length ? await require('../models').Role.findAll({ where: { role_id: assignments.map((row) => row.role_id) }, attributes: ['role_id', 'role_key'] }) : [];
     for (const org of organizations) {
       const pool = pools.find((row) => row.organization_id === org.organization_id);
-      org.talent_pool = pool ? { status: pool.pool_status, interested_job_id: pool.interested_job_id || null } : null;
+      const assignment = assignments.find((row) => row.organization_id === org.organization_id);
+      const talentOnly = org.membership_role === 'member' && (!assignment || roles.find((role) => role.role_id === assignment.role_id)?.role_key === 'talent');
+      org.talent_pool = pool ? { status: pool.pool_status, interested_job_id: pool.interested_job_id || null, can_leave: talentOnly } : null;
     }
     const membershipRole = organizations.find((org) => org.organization_id === active)?.membership_role;
     data.can_publish_jobs = Boolean(active) && features.includes('hr.recruitment') && await require('./jobPublishing').canPublishJobs(data, { membershipRole, permissions: data.effective_permissions || [] });

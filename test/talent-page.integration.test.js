@@ -18,7 +18,8 @@ else {
   const stored = new Map();
   const gcp = require.resolve('../config/gcpStorage');
   require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: (name) => ({ save: async (buffer, options) => { stored.set(name, { buffer, options }); }, delete: async () => { stored.delete(name); }, getSignedUrl: async () => [`https://storage.example.test/${name}`] }) }, getV4ReadSignedUrl: async (name) => `https://storage.example.test/${name}` } };
-  const email = require.resolve('../utils/sendEmail'); require.cache[email] = { id: email, filename: email, loaded: true, exports: async () => {} };
+  const email = require.resolve('../utils/sendEmail'); require.cache[email] = { id: email, filename: email, loaded: true, exports: async (mail) => { sent.push(mail); } };
+  const sent = [];
   const m = require('../models');
   const d = require('../services/billing/domain');
   const root = require('node:path').resolve(__dirname, '..');
@@ -52,6 +53,7 @@ else {
     // The models already made these columns; rebuild them from the migration so its checks and keys apply.
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').down(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261213160000-talent-pool-leave').up(db.getQueryInterface(), Sequelize);
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
@@ -253,8 +255,11 @@ else {
     const person = await identity(`pooled-${randomUUID()}@talentpage.example.test`);
     await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: person.user_id, membership_role: 'member' });
     await m.Talent.create({ organization_id: org.organization_id, user_id: person.user_id });
+    // Unwind and reapply in migration order, so the later leave migration stays in place.
+    await require('../migrations/20261213160000-talent-pool-leave').down(qi, Sequelize);
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').down(qi, Sequelize);
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').up(qi, Sequelize);
+    await require('../migrations/20261213160000-talent-pool-leave').up(qi, Sequelize);
     assert.equal((await m.Job.findByPk(open.jobs_id)).show_on_talent_page, true);
     assert.equal((await m.Job.findByPk(closed.jobs_id)).show_on_talent_page, false);
     assert.equal((await m.Talent.findOne({ where: { organization_id: org.organization_id, user_id: person.user_id } })).pool_status, 'approved');
@@ -332,7 +337,7 @@ else {
     assert.equal((await join('lumen', person, { consent: true, specialization: 'Welding' })).data.pool_status, 'pending', 'joining again is harmless');
     assert.equal(await m.OrganizationMembership.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 1);
     const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}` } }).then(r => r.json())).data;
-    assert.deepEqual(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool, { status: 'pending', interested_job_id: role.jobs_id });
+    assert.deepEqual(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool, { status: 'pending', interested_job_id: role.jobs_id, can_leave: true });
     assert.equal(session.user.can_publish_jobs, false);
     assert.equal((await join('lumen', lumenOwner, { consent: true, specialization: 'Hiring' })).code, 'TALENT_POOL_ALREADY_MEMBER');
     await talent.update({ pool_status: 'declined' });
@@ -352,5 +357,113 @@ else {
     const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}`, 'X-Organization-ID': org.organization_id } }).then(r => r.json())).data;
     assert.equal(session.organizations.find(o => o.organization_id === org.organization_id).talent_pool.status, 'approved');
     assert.equal(session.user.role?.role_key ?? session.user.role, 'talent');
+  });
+
+  // Slice 4a: deciding on sign-ups, and leaving a pool.
+  const signups = (organizationId = lumen.organization_id) => page(organizationId) + '/sign-ups';
+  async function pendingPerson(name) {
+    await lumenPage();
+    const person = await identity(`${name}-${randomUUID()}@talentpage.example.test`);
+    const joined = await join('lumen', person, { consent: true, specialization: 'Carpentry' }, pdf);
+    assert.equal(joined.data.pool_status, 'pending', JSON.stringify(joined));
+    return { person, talent: await m.Talent.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }) };
+  }
+  const notices = (user) => m.Notification.findAll({ where: { user_id: user.user_id }, order: [['created_at', 'ASC']] });
+
+  test('a pending sign-up notifies the people who decide, in the app only, and shows in the Pending list with counts', async () => {
+    sent.length = 0;
+    await lumenPage();
+    const before = (await notices(lumenOwner)).length;
+    const { person, talent } = await pendingPerson('listed');
+    const now = await notices(lumenOwner);
+    assert.equal(now.length, before + 1);
+    assert.equal(now.at(-1).action_url, '/organization/talent-page/sign-ups');
+    assert.equal(now.at(-1).organization_id, lumen.organization_id);
+    assert.equal(sent.length, 0, 'no email per sign-up');
+    const listed = await request(signups(), { actor: lumenOwner });
+    assert.equal(listed.status, 200, JSON.stringify(listed));
+    const row = listed.data.signups.find((entry) => entry.talent_id === talent.talent_id);
+    assert.equal(row.email, person.email); assert.equal(row.skill, 'Carpentry'); assert.equal(row.has_cv, true); assert.equal(row.status, 'pending');
+    assert.ok(listed.data.counts.pending >= 1); assert.ok(listed.data.counts.joined_last_30_days >= 1);
+    assert.deepEqual(Object.keys(listed.data.counts).sort(), ['approved', 'declined', 'joined_last_30_days', 'pending']);
+    assert.match((await request(`${signups()}/${talent.talent_id}/cv`, { actor: lumenOwner })).data.url, /^https:/);
+    assert.equal((await request(`${signups()}?status=everyone`, { actor: lumenOwner })).code, 'TALENT_SIGNUPS_STATUS_INVALID');
+    assert.equal((await request(`${signups()}/summary`, { actor: lumenOwner })).data.counts.pending, listed.data.counts.pending);
+  });
+
+  test('only people who manage the page decide, and only for their own organization', async () => {
+    const { person, talent } = await pendingPerson('guarded');
+    assert.equal((await request(signups(), { actor: person })).status, 403);
+    assert.equal((await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: person })).status, 403);
+    assert.equal((await request(`${signups()}/${talent.talent_id}/cv`, { actor: owner })).status, 403, 'another organization\'s owner');
+    assert.equal((await request(`${page()}/sign-ups/${talent.talent_id}/decision`, { body: { decision: 'approve' } })).code, 'TALENT_SIGNUP_NOT_FOUND', 'an id from another organization is not found');
+    assert.equal((await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'maybe' }, actor: lumenOwner })).code, 'TALENT_SIGNUP_DECISION_INVALID');
+  });
+
+  test('approving gives the talent role, tells the person in the app and by email, and cannot be repeated', async () => {
+    const { person, talent } = await pendingPerson('approved');
+    sent.length = 0;
+    const approved = await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: lumenOwner });
+    assert.equal(approved.status, 200, JSON.stringify(approved));
+    assert.equal(approved.data.signup.status, 'approved'); assert.ok(approved.data.signup.decided_by);
+    const talentRole = await m.Role.findOne({ where: { organization_id: lumen.organization_id, role_key: 'talent', is_system: true } });
+    assert.equal((await m.ProductAssignment.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id, status: 'active' } }))?.role_id, talentRole.role_id);
+    assert.equal((await notices(person)).at(-1).title, "You're in Lumen Works's talent pool");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(sent.length, 1); assert.equal(sent[0].to, person.email); assert.match(sent[0].replacements.url, /\/talent\/lumen$/);
+    assert.equal((await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: lumenOwner })).code, 'TALENT_SIGNUP_ALREADY_DECIDED');
+    assert.equal((await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'decline' }, actor: lumenOwner })).code, 'TALENT_SIGNUP_ALREADY_DECIDED', 'approved talent are not declined');
+  });
+
+  test('declining sends the fixed polite email, deletes the CV, blocks signing up again, and can still be reversed by approving', async () => {
+    const { person, talent } = await pendingPerson('declined');
+    const cv = talent.cv_object_name; assert.ok(stored.has(cv));
+    sent.length = 0;
+    const declined = await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'decline', reason: 'ignored' }, actor: lumenOwner });
+    assert.equal(declined.status, 200, JSON.stringify(declined));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stored.has(cv), false, 'the CV is deleted');
+    assert.equal((await talent.reload()).cv_object_name, null);
+    assert.equal(sent.length, 1); assert.match(sent[0].replacements.message, /has decided not to add you at this time/); assert.doesNotMatch(sent[0].replacements.message, /ignored/);
+    assert.equal((await join('lumen', person, { consent: true, specialization: 'Carpentry' })).code, 'TALENT_POOL_DECLINED');
+    assert.equal((await request(`${signups()}?status=declined`, { actor: lumenOwner })).data.signups.some((row) => row.talent_id === talent.talent_id), true);
+    const reversed = await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: lumenOwner });
+    assert.equal(reversed.data.signup.status, 'approved');
+  });
+
+  test('talent leave a pool: their role and membership end, the CV goes, applications stay, and joining again starts over', async () => {
+    const { person, talent } = await pendingPerson('leaver');
+    await request(`${signups()}/${talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: lumenOwner });
+    const cv = (await talent.reload()).cv_object_name;
+    const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${person.token}` } }).then(r => r.json())).data;
+    assert.equal(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool.can_leave, true);
+    const left = await request(`/organizations/${lumen.organization_id}/talent-pool/leave`, { body: {}, actor: person });
+    assert.equal(left.status, 200, JSON.stringify(left));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal((await m.OrganizationMembership.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id } })).status, 'removed');
+    assert.equal(await m.ProductAssignment.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id, status: 'active' } }), 0);
+    await talent.reload();
+    assert.equal(talent.pool_status, 'left'); assert.equal(talent.cv_object_name, null); assert.ok(talent.pool_left_at); assert.equal(stored.has(cv), false);
+    assert.equal((await request(signups() + '?status=approved', { actor: lumenOwner })).data.signups.some((row) => row.talent_id === talent.talent_id), false, 'people who left are not listed');
+    assert.equal((await request(`/organizations/${lumen.organization_id}/talent-pool/leave`, { body: {}, actor: person })).code, 'TALENT_POOL_NOT_MEMBER');
+    const again = await join('lumen', person, { consent: true, specialization: 'Joinery' });
+    assert.equal(again.status, 201, JSON.stringify(again)); assert.equal(again.data.pool_status, 'pending');
+    await talent.reload();
+    assert.equal(await m.Talent.count({ where: { organization_id: lumen.organization_id, user_id: person.user_id } }), 1, 'the same record is reused');
+    assert.deepEqual(talent.specialization, ['Joinery']); assert.equal(talent.pool_left_at, null);
+    assert.equal((await m.OrganizationMembership.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id } })).status, 'active');
+  });
+
+  test('people with another role cannot leave as talent, and the general leave route cleans up talent the same way', async () => {
+    const { person, talent } = await pendingPerson('general');
+    const left = await request(`/organizations/${lumen.organization_id}/leave`, { body: {}, actor: person });
+    assert.equal(left.status, 200, JSON.stringify(left));
+    assert.equal((await talent.reload()).pool_status, 'left');
+    const staff = await pendingPerson('staffer');
+    await request(`${signups()}/${staff.talent.talent_id}/decision`, { body: { decision: 'approve' }, actor: lumenOwner });
+    await m.OrganizationMembership.update({ membership_role: 'admin' }, { where: { organization_id: lumen.organization_id, user_id: staff.person.user_id } });
+    assert.equal((await request(`/organizations/${lumen.organization_id}/talent-pool/leave`, { body: {}, actor: staff.person })).code, 'TALENT_POOL_LEAVE_NOT_TALENT');
+    const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${staff.person.token}` } }).then(r => r.json())).data;
+    assert.equal(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool.can_leave, false);
   });
 }

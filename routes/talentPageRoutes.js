@@ -1,4 +1,5 @@
 // /api/organizations/:organizationId/talent-page: owners, admins and roles with hr.talent_page.manage.
+// Page editing, its media library, and the talent pool's sign-ups.
 const router = require('express').Router({ mergeParams: true });
 const multer = require('multer');
 const service = require('../services/talentPage');
@@ -26,4 +27,10 @@ router.patch('/settings', wrap((req) => service.settings(req.user, org(req), req
 router.get('/media', wrap((req) => service.listMedia(req.user, org(req))));
 router.post('/media', receive, wrap((req) => service.uploadMedia(req.user, org(req), req.file)));
 router.delete('/media/:fileId', wrap((req) => service.deleteMedia(req.user, org(req), req.params.fileId)));
+// Sign-ups to the talent pool, decided by the same people who edit the page.
+const signups = require('../services/talentSignups');
+router.get('/sign-ups', wrap((req) => signups.list(req.user, org(req), req.query || {})));
+router.get('/sign-ups/summary', wrap((req) => signups.summary(req.user, org(req))));
+router.get('/sign-ups/:talentId/cv', wrap((req) => signups.cvUrl(req.user, org(req), req.params.talentId)));
+router.post('/sign-ups/:talentId/decision', wrap((req) => signups.decide(req.user, org(req), req.params.talentId, req.body || {})));
 module.exports = router;
