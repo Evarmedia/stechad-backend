@@ -36,6 +36,8 @@ const validateRegistration = [
   // body('first_name').notEmpty().trim(),
   // body('last_name').notEmpty().trim(),
   body('role').isIn(['talent', 'account']).withMessage('Only talent and business accounts can register directly; workforce roles require an invitation'),
+  body('accept_terms').custom((value) => value === true).withMessage('Accept the Terms and Conditions and Privacy Policy to create an account'),
+  body('terms_version').custom((value) => Number(value) === require('../services/terms').TERMS_VERSION).withMessage('Our terms have changed. Reload the page and accept the current version.'),
   handleValidationErrors
 ];
 

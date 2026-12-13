@@ -81,6 +81,8 @@ User.init(
       defaultValue: [],
     },
     location_consent_version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    terms_version: { type: DataTypes.INTEGER, allowNull: true },
+    terms_accepted_at: { type: DataTypes.DATE, allowNull: true },
     location_sharing_enabled: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

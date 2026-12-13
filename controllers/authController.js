@@ -22,6 +22,7 @@ const GoogleStrategy = require("passport-google-oauth20").Strategy;
 
 const { formatUserResponse } = require('../modules/hr/identity');
 const { publicTalentRole, createPublicTalent, createAccount } = require('../modules/hr/enrollment');
+const { acceptance } = require('../services/terms');
 
 const backendUrl =
   process.env.NODE_ENV === "development"
@@ -125,13 +126,13 @@ const signup = async (req, res) => {
     if (role === "account") {
       // Business sign-up: an identity only. Organizations, products and HR come later, explicitly.
       if (referral_code) return res.status(400).json({ success: false, message: "Referral codes apply to talent sign-up only" });
-      user = await createAccount({ email, password, first_name, last_name });
+      user = await createAccount({ email, password, first_name, last_name, ...acceptance() });
     } else {
       const assignedRole = await publicTalentRole();
       if (!assignedRole || !assignedRole.is_system) {
         return res.status(400).json({ success: false, message: "A valid system role is required" });
       }
-      user = await createPublicTalent({ email, password, first_name, last_name }, assignedRole);
+      user = await createPublicTalent({ email, password, first_name, last_name, ...acceptance() }, assignedRole);
     }
 
     // Create referral record if referral code was used

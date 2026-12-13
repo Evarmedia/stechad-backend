@@ -160,7 +160,7 @@ async function createGoogleIdentity(profile, businessAccount) {
   const role = businessAccount ? null : await publicTalentRole();
   if (!businessAccount && !role) throw new Error('Talent system role is not seeded');
   return require('../config/database').transaction(async (transaction) => {
-    const user = await require('../models').User.unscoped().create({ ...profile, is_verified: true, last_login: new Date() }, { transaction });
+    const user = await require('../models').User.unscoped().create({ ...profile, ...require('../services/terms').acceptance(), is_verified: true, last_login: new Date() }, { transaction });
     if (role) await enrollPublicTalent(user, role, { transaction });
     await require('../utils/audit').recordAudit({ action: 'auth.login', target_type: 'User', target_id: user.user_id, actor: user }, transaction);
     return user;
