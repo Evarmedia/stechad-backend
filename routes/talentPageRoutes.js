@@ -1,5 +1,5 @@
 // /api/organizations/:organizationId/talent-page: owners, admins and roles with hr.talent_page.manage.
-// Page editing, its media library, and the talent pool's sign-ups.
+// Page editing, its media library, the talent pool's sign-ups and email invites.
 const router = require('express').Router({ mergeParams: true });
 const multer = require('multer');
 const service = require('../services/talentPage');
@@ -33,4 +33,10 @@ router.get('/sign-ups', wrap((req) => signups.list(req.user, org(req), req.query
 router.get('/sign-ups/summary', wrap((req) => signups.summary(req.user, org(req))));
 router.get('/sign-ups/:talentId/cv', wrap((req) => signups.cvUrl(req.user, org(req), req.params.talentId)));
 router.post('/sign-ups/:talentId/decision', wrap((req) => signups.decide(req.user, org(req), req.params.talentId, req.body || {})));
+// Email invites to the talent pool.
+const invites = require('../services/talentInvites');
+router.get('/invites', wrap((req) => invites.list(req.user, org(req), req.query || {})));
+router.post('/invites', wrap((req) => invites.send(req.user, org(req), req.body || {})));
+router.post('/invites/:inviteId/resend', wrap((req) => invites.resend(req.user, org(req), req.params.inviteId)));
+router.post('/invites/:inviteId/revoke', wrap((req) => invites.revoke(req.user, org(req), req.params.inviteId)));
 module.exports = router;

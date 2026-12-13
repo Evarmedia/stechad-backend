@@ -1,6 +1,7 @@
 // Joining an organization's talent pool from its public talent page.
 // A join makes the person a member of the organization with a Talent profile. When the page asks for
-// approval the profile waits as "pending" with no HR profile or access; otherwise the talent role is assigned now.
+// approval the profile waits as "pending" with no HR profile or access; otherwise, or when the person was
+// invited by email, the talent role is assigned now.
 const { randomUUID } = require('node:crypto');
 const db = require('../config/database');
 const m = require('../models');
@@ -68,7 +69,9 @@ async function join(actor, slug, input = {}, file) {
       if (!role) throw fail(409, 'TALENT_POOL_UNAVAILABLE', `${organization.name}'s talent pool isn't open right now`);
       if (returning) await membership.update({ status: 'active', membership_role: 'member' }, { transaction });
       else membership = await m.OrganizationMembership.create({ organization_id: organizationId, user_id: actor.user_id, membership_role: 'member' }, { transaction });
-      const approved = !page.approval_required;
+      // A live email invite to this person's verified address lets them in without waiting.
+      const invite = await require('./talentInvites').claim(organizationId, actor, transaction);
+      const approved = Boolean(invite) || !page.approval_required;
       const now = new Date();
       const fields = {
         specialization: [values.specialization], cv_object_name: objectName,
@@ -85,7 +88,7 @@ async function join(actor, slug, input = {}, file) {
       if (Object.keys(location).length) await user.update(location, { transaction });
       if (approved && process.env.PRODUCT_ACCESS_ENFORCED === 'true') await require('./productAccess').setAssignment({ actor, organizationId, membershipId: membership.membership_id, roleId: role.role_id, transaction, authority: 'talent_page' });
       if (!approved) await require('./talentSignups').notifyPending(organizationId, user, transaction);
-      await require('./organizationMembership').audit(actor, organizationId, 'talent_pool.joined', membership.membership_id, { pool_status: talent.pool_status, joined_via: 'talent_page', returning, with_cv: Boolean(objectName), with_job: Boolean(values.jobId) }, transaction);
+      await require('./organizationMembership').audit(actor, organizationId, 'talent_pool.joined', membership.membership_id, { pool_status: talent.pool_status, joined_via: 'talent_page', returning, invited: Boolean(invite), with_cv: Boolean(objectName), with_job: Boolean(values.jobId) }, transaction);
       return view(organization, talent);
     }));
     keptCv = usesCv;

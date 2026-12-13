@@ -46,6 +46,7 @@ An organization's public page, edited by its managers, where people join that or
 **Talent pool**:
 The talent of one organization. Someone who joins from a talent page is pending until the organization approves them, unless its page needs no approval; pending talent have no HR access.
 A **sign-up** is approved or declined by the people who manage the talent page. Declined people can't sign up again, but can still be approved later. Talent can leave a pool; their applications stay, and joining again starts over.
+A **talent pool invite** is an email with a personal link that lasts 14 days; someone who joins with the invited email skips approval.
 _Avoid_: Shared talent pool
 
 **Public job**:
