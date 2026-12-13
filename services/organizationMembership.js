@@ -50,7 +50,9 @@ async function sessionView(user, organizationId) {
         Object.assign(data, await runWithTenant(context, () => require('../modules/hr/identity').formatUserResponse(hr)));
       } catch (error) { if (error.status !== 403) throw error; }
     }
-    return { user: data, organizations, active_organization_id: active };
+    // The plan's HR features, so the app shows nothing the plan doesn't include.
+    const features = active ? await require('./billing/subscriptions').enabledFeatures(active) : [];
+    return { user: data, organizations, active_organization_id: active, features };
   });
 }
 async function createOrganization(actor, input, { transaction: outer } = {}) {

@@ -46,6 +46,14 @@ function planValues(input) {
   if (max !== null && max < included) throw fail(400, 'BILLING_SEATS_INVALID');
   return { plan_key: key, version: integer(input.version, 'version', { min: 1, max: 1000000 }), name: text(input.name, 'plan name'), currency: 'NGN', base_amount_minor: integer(input.base_amount_minor, 'base price'), seat_amount_minor: integer(input.seat_amount_minor, 'seat price'), included_seats: included, max_seats: max, trial_days: integer(input.trial_days ?? 14, 'trial days', { max: 90 }), grace_days: integer(input.grace_days ?? 7, 'grace days', { max: 30 }), features, visibility: 'public', available: true };
 }
+// Plan versions are immutable, so a feature added after a version was published takes a default there.
+// Versions published since then say explicitly whether they include it.
+const LATER_FEATURES = Object.freeze({ 'hr.talent_page': (plan) => plan.plan_key !== 'free' });
+function featureEnabled(plan, key) {
+  const value = plan?.features?.[key];
+  if (value) return Boolean(value.enabled);
+  return Boolean(plan && LATER_FEATURES[key]?.(plan));
+}
 function paidPlan(plan) { return amount(plan.base_amount_minor) > 0 || amount(plan.seat_amount_minor) > 0 || Object.values(plan.features).some(feature => feature.unit_amount_minor > 0); }
 function seatsFor(plan, requested) {
   if (plan.plan_id === LEGACY_PLAN_ID) return null;
@@ -75,4 +83,4 @@ function accessState(subscription, plan, now = new Date()) {
   const graceEnd = end + plan.grace_days * DAY;
   return { allowed: time < graceEnd, status: time < graceEnd ? 'past_due' : 'suspended', grace_end: new Date(graceEnd) };
 }
-module.exports = { FREE_PLAN_ID, LEGACY_PLAN_ID, FEATURES, METERS, MAX_AMOUNT, DAY, integer, amount, text, monthAfter, defaultFeatures, planValues, paidPlan, seatsFor, recurringLines, total, accessState, fail };
+module.exports = { featureEnabled, FREE_PLAN_ID, LEGACY_PLAN_ID, FEATURES, METERS, MAX_AMOUNT, DAY, integer, amount, text, monthAfter, defaultFeatures, planValues, paidPlan, seatsFor, recurringLines, total, accessState, fail };

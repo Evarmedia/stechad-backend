@@ -1,0 +1,29 @@
+// /api/organizations/:organizationId/talent-page: owners, admins and roles with hr.talent_page.manage.
+const router = require('express').Router({ mergeParams: true });
+const multer = require('multer');
+const service = require('../services/talentPage');
+const wrap = (fn) => async (req, res) => {
+  try { res.set('Cache-Control', 'no-store'); res.json({ success: true, data: await fn(req) }); }
+  catch (error) {
+    if (!error.status) console.error('Talent page request failed:', req.method, req.route?.path, error.name, error.message);
+    res.status(error.status || 500).json({ success: false, code: error.code || 'TALENT_PAGE_REQUEST_FAILED', message: error.status ? error.message : 'Talent page request failed. Try again.' });
+  }
+};
+// One image at a time, held in memory; the service checks its real type from its first bytes.
+const image = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single('file');
+const receive = (req, res, next) => image(req, res, (error) => {
+  if (!error) return next();
+  const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+  res.status(tooLarge ? 413 : 400).json({ success: false, code: tooLarge ? 'TALENT_PAGE_MEDIA_TOO_LARGE' : 'TALENT_PAGE_MEDIA_REQUIRED', message: tooLarge ? 'Images can be up to 5 MB' : 'Send one image in the "file" field' });
+});
+const org = (req) => req.params.organizationId;
+router.get('/', wrap((req) => service.get(req.user, org(req))));
+router.put('/draft', wrap((req) => service.saveDraft(req.user, org(req), req.body || {})));
+router.post('/publish', wrap((req) => service.publish(req.user, org(req), req.body || {})));
+router.post('/unpublish', wrap((req) => service.unpublish(req.user, org(req))));
+router.post('/versions/:versionId/restore', wrap((req) => service.restore(req.user, org(req), req.params.versionId)));
+router.patch('/settings', wrap((req) => service.settings(req.user, org(req), req.body || {})));
+router.get('/media', wrap((req) => service.listMedia(req.user, org(req))));
+router.post('/media', receive, wrap((req) => service.uploadMedia(req.user, org(req), req.file)));
+router.delete('/media/:fileId', wrap((req) => service.deleteMedia(req.user, org(req), req.params.fileId)));
+module.exports = router;
