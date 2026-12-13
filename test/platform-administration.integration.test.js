@@ -169,6 +169,8 @@ else {
     const organizations = await request('/organizations'); assert.equal(organizations.status, 200);
     assert.ok(!JSON.stringify(organizations).includes('PRIVATE_ORG_SETTING')); assert.ok(!JSON.stringify(organizations).includes('PRIVATE_HR_PROFILE'));
     const dto = organizations.data.organizations.find((entry) => entry.organization_id === first.organization_id); assert.equal(dto.active_member_count, 1); assert.equal(dto.owner_count, 1);
+    const one = await request('/organizations?organization_id=' + first.organization_id); assert.deepEqual(one.data.organizations.map((entry) => entry.organization_id), [first.organization_id]);
+    assert.equal((await request('/organizations?organization_id=not-an-id')).code, 'INVALID_IDENTIFIER');
     assert.equal((await request('/organizations/' + first.organization_id, 'PATCH', { status: 'suspended' })).code, 'AUDIT_REASON_REQUIRED');
     const disconnectedA = once(a, 'disconnect');
     assert.equal((await request('/organizations/' + first.organization_id, 'PATCH', { status: 'suspended', reason: 'Suspend A fixture' })).status, 200); await disconnectedA;
