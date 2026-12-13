@@ -37,6 +37,11 @@ router.get('/talent-pages/:slug/jobs/:jobId', pageLimit, async (req, res) => {
   try { const data = await talentPages.publicJob(req.params.slug, req.params.jobId); res.set('Cache-Control', 'public, max-age=60'); res.json({ success: true, data }); }
   catch (error) { fail(res, error); }
 });
+// Whether an invite link's code still works. The code is a long random secret, so this reveals nothing guessable.
+router.get('/talent-pages/:slug/invites/:code', pageLimit, async (req, res) => {
+  try { const data = await require('../services/talentInvites').publicInvite(req.params.slug, req.params.code); res.set('Cache-Control', 'no-store'); res.json({ success: true, data }); }
+  catch (error) { fail(res, error); }
+});
 // Joining a talent pool: a signed-in, verified person agrees to share their details with this organization.
 const multer = require('multer');
 const cvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10 } }).single('cv');

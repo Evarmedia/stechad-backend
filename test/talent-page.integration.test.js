@@ -54,6 +54,8 @@ else {
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').down(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261213150000-talent-pool-and-public-jobs').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261213160000-talent-pool-leave').up(db.getQueryInterface(), Sequelize);
+    await db.getQueryInterface().dropTable({ tableName: 'talent_pool_invites', schema });
+    await require('../migrations/20261213190000-talent-pool-invites').up(db.getQueryInterface(), Sequelize);
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
@@ -465,5 +467,108 @@ else {
     assert.equal((await request(`/organizations/${lumen.organization_id}/talent-pool/leave`, { body: {}, actor: staff.person })).code, 'TALENT_POOL_LEAVE_NOT_TALENT');
     const session = (await fetch(origin + '/api/auth/me', { headers: { Authorization: `Bearer ${staff.person.token}` } }).then(r => r.json())).data;
     assert.equal(session.organizations.find(o => o.organization_id === lumen.organization_id).talent_pool.can_leave, false);
+  });
+
+  // Slice 4b: email invites to the talent pool.
+  const invites = (organizationId = lumen.organization_id) => page(organizationId) + '/invites';
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const codeOf = (mail) => new URL(mail.replacements.url).searchParams.get('invite');
+
+  test('inviting by email: published page only, 20 at a time, managers only, and addresses that cannot be invited are skipped with a reason', async () => {
+    await lumenPage();
+    const inPool = await pendingPerson('pooled');
+    const declined = await pendingPerson('refused');
+    await request(`${signups()}/${declined.talent.talent_id}/decision`, { body: { decision: 'decline' }, actor: lumenOwner });
+    sent.length = 0;
+    const fresh = `fresh-${randomUUID()}@talentpage.example.test`;
+    const result = await request(invites(), { body: { emails: [` ${fresh.toUpperCase()} `, fresh, 'not-an-email', inPool.person.email, declined.person.email, lumenOwner.email] }, actor: lumenOwner });
+    assert.equal(result.status, 200, JSON.stringify(result));
+    assert.deepEqual(result.data.results.map((row) => row.outcome), ['sent', 'duplicate', 'invalid', 'already_in_pool', 'declined', 'already_member']);
+    assert.equal(result.data.results[0].email, fresh);
+    await settle();
+    assert.equal(sent.length, 1); assert.equal(sent[0].to, fresh);
+    assert.match(sent[0].replacements.url, /\/talent\/lumen\?invite=[\w-]{20,}$/);
+    assert.match(sent[0].replacements.message, /within 14 days/);
+    const row = await m.TalentPoolInvite.findOne({ where: { organization_id: lumen.organization_id, email: fresh } });
+    assert.notEqual(row.code_hash, codeOf(sent[0]), 'only a hash of the code is stored');
+    assert.equal((await request(invites(), { body: { emails: [fresh] }, actor: lumenOwner })).data.results[0].outcome, 'already_invited');
+    const listed = await request(invites(), { actor: lumenOwner });
+    assert.equal(listed.data.invites[0].email, fresh); assert.equal(listed.data.invites[0].status, 'pending'); assert.equal(listed.data.invites[0].invited_by, 'owner');
+    assert.equal(listed.data.limits.per_day, 100); assert.ok(listed.data.limits.sent_today >= 1);
+    assert.equal(JSON.stringify(listed.data).includes('code_hash'), false);
+
+    const many = Array.from({ length: 21 }, (_, n) => `many-${n}@talentpage.example.test`);
+    assert.equal((await request(invites(), { body: { emails: many }, actor: lumenOwner })).code, 'TALENT_INVITES_TOO_MANY');
+    assert.equal((await request(invites(), { body: { emails: [] }, actor: lumenOwner })).code, 'TALENT_INVITES_EMAILS_REQUIRED');
+    assert.equal((await request(invites(), { body: { emails: ['x@talentpage.example.test'] }, actor: inPool.person })).status, 403);
+    assert.equal((await request(invites(), { actor: owner })).status, 403, "another organization's owner");
+  });
+
+  test('an invited person who signs up with that email joins straight away, and the code then stops working', async () => {
+    await lumenPage();
+    const person = await identity(`invited-${randomUUID()}@talentpage.example.test`);
+    sent.length = 0;
+    await request(invites(), { body: { emails: [person.email] }, actor: lumenOwner }); await settle();
+    const code = codeOf(sent[0]);
+    const check = await request(`/public/talent-pages/lumen/invites/${code}`, { actor: null });
+    assert.equal(check.status, 200, JSON.stringify(check)); assert.match(check.data.email_hint, /^i•+@talentpage\.example\.test$/);
+    assert.equal((await request(`/public/talent-pages/kora-studio/invites/${code}`, { actor: null })).status, 404, "another organization's page");
+    const joined = await join('lumen', person, { consent: true, specialization: 'Masonry' });
+    assert.equal(joined.status, 201, JSON.stringify(joined)); assert.equal(joined.data.pool_status, 'approved', 'no wait, even though the page asks for approval');
+    const talentRole = await m.Role.findOne({ where: { organization_id: lumen.organization_id, role_key: 'talent', is_system: true } });
+    assert.equal((await m.ProductAssignment.findOne({ where: { organization_id: lumen.organization_id, user_id: person.user_id, status: 'active' } }))?.role_id, talentRole.role_id);
+    const invite = await m.TalentPoolInvite.findOne({ where: { organization_id: lumen.organization_id, email: person.email } });
+    assert.equal(invite.status, 'accepted'); assert.equal(invite.accepted_user_id, person.user_id); assert.equal(invite.code_hash, null);
+    assert.equal((await request(`/public/talent-pages/lumen/invites/${code}`, { actor: null })).code, 'TALENT_INVITE_NOT_FOUND');
+    assert.equal((await request(`${invites()}/${invite.invite_id}/resend`, { body: {}, actor: lumenOwner })).code, 'TALENT_INVITE_CLOSED');
+    const audit = await m.AuditLog.findOne({ where: { organization_id: lumen.organization_id, action: 'talent_pool.joined', actor_user_id: person.user_id } });
+    assert.equal(audit.changes.invited, true);
+  });
+
+  test('a resend gives a new code and 14 more days; a cancelled or expired invite no longer lets anyone skip approval', async () => {
+    await lumenPage();
+    const resent = await identity(`resent-${randomUUID()}@talentpage.example.test`);
+    const revoked = await identity(`revoked-${randomUUID()}@talentpage.example.test`);
+    const lapsed = await identity(`lapsed-${randomUUID()}@talentpage.example.test`);
+    sent.length = 0;
+    await request(invites(), { body: { emails: [resent.email, revoked.email, lapsed.email] }, actor: lumenOwner }); await settle();
+    const rows = Object.fromEntries((await m.TalentPoolInvite.findAll({ where: { organization_id: lumen.organization_id, email: [resent.email, revoked.email, lapsed.email] } })).map((row) => [row.email, row]));
+    const firstCode = codeOf(sent.find((mail) => mail.to === resent.email));
+    sent.length = 0;
+    const again = await request(`${invites()}/${rows[resent.email].invite_id}/resend`, { body: {}, actor: lumenOwner }); await settle();
+    assert.equal(again.status, 200, JSON.stringify(again)); assert.equal(again.data.invite.send_count, 2);
+    assert.notEqual(codeOf(sent[0]), firstCode);
+    assert.equal((await request(`/public/talent-pages/lumen/invites/${firstCode}`, { actor: null })).status, 404, 'the old code stops working');
+    assert.equal((await request(`/public/talent-pages/lumen/invites/${codeOf(sent[0])}`, { actor: null })).status, 200);
+
+    const cancelled = await request(`${invites()}/${rows[revoked.email].invite_id}/revoke`, { body: {}, actor: lumenOwner });
+    assert.equal(cancelled.data.invite.status, 'revoked');
+    assert.equal((await join('lumen', revoked, { consent: true, specialization: 'Tiling' })).data.pool_status, 'pending');
+
+    await rows[lapsed.email].update({ expires_at: new Date(Date.now() - 1000) });
+    assert.equal((await request(invites(), { actor: lumenOwner })).data.invites.find((row) => row.email === lapsed.email).status, 'expired');
+    assert.equal((await join('lumen', lapsed, { consent: true, specialization: 'Roofing' })).data.pool_status, 'pending');
+    assert.equal((await request(invites(), { body: { emails: [`renew-${randomUUID()}@talentpage.example.test`] }, actor: lumenOwner })).status, 200);
+  });
+
+  test('an expired invite to the same address is renewed, and an organization sends at most 100 invite emails a day', async () => {
+    const velaOwner = await identity(`owner-${randomUUID()}@vela.example.test`);
+    const vela = await organization('Vela', 'vela', [[velaOwner, 'owner']]);
+    await moveTo(vela.organization_id, await plan('studio_vela', { ...d.defaultFeatures(), 'hr.talent_page': { enabled: true } }));
+    assert.equal((await request(page(vela.organization_id) + '/invites', { body: { emails: ['early@vela.example.test'] }, actor: velaOwner })).code, 'TALENT_PAGE_NOT_PUBLISHED');
+    assert.equal((await request(page(vela.organization_id) + '/publish', { body: {}, actor: velaOwner })).status, 200);
+    const target = 'renewed@vela.example.test';
+    await request(page(vela.organization_id) + '/invites', { body: { emails: [target] }, actor: velaOwner });
+    await m.TalentPoolInvite.update({ expires_at: new Date(Date.now() - 1000) }, { where: { organization_id: vela.organization_id, email: target } });
+    const renewed = await request(page(vela.organization_id) + '/invites', { body: { emails: [target] }, actor: velaOwner });
+    assert.equal(renewed.data.results[0].outcome, 'sent');
+    assert.equal(await m.TalentPoolInvite.count({ where: { organization_id: vela.organization_id, email: target } }), 1, 'renewed, not duplicated');
+    // 2 sent so far; fill the day up to 99.
+    await m.AuditLog.bulkCreate(Array.from({ length: 97 }, () => ({ organization_id: vela.organization_id, actor_user_id: velaOwner.user_id, action: 'talent_pool.invite_sent', target_type: 'TalentPoolInvite', changes: {} })));
+    const over = await request(page(vela.organization_id) + '/invites', { body: { emails: ['a@vela.example.test', 'b@vela.example.test'] }, actor: velaOwner });
+    assert.equal(over.status, 429); assert.equal(over.code, 'TALENT_INVITES_DAILY_LIMIT'); assert.match(over.message, /1 left today/);
+    assert.equal(await m.TalentPoolInvite.count({ where: { organization_id: vela.organization_id, email: ['a@vela.example.test', 'b@vela.example.test'] } }), 0, 'nothing is sent');
+    const last = await request(page(vela.organization_id) + '/invites', { body: { emails: ['a@vela.example.test'] }, actor: velaOwner });
+    assert.equal(last.status, 200); assert.equal(last.data.limits.left_today, 0);
   });
 }
