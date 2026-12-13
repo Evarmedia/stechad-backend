@@ -206,7 +206,10 @@ else {
   });
   test('explicit one-time trials end without a scheduler or payment and fall back to HR Free when everyone fits', async () => {
     await activate(other.organization_id);
+    assert.equal((await request('/billing/account', undefined, 'GET', owner, null)).data.trial_used, false);
     assert.equal((await request(base(other.organization_id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', owner, other.organization_id)).status, 200);
+    assert.deepEqual((await request('/billing/account', undefined, 'GET', owner, null)).data, { trial_used: true });
+    assert.equal((await request('/billing/account', undefined, 'GET', null, null)).status, 401);
     const row = await m.BillingSubscription.findOne({ where: { organization_id: other.organization_id } });
     await row.update({ period_start: new Date(Date.now() - 15 * 86400000), trial_end: new Date(Date.now() - 1000), period_end: new Date(Date.now() - 1000) });
     const ended = await subscribed(other.organization_id); assert.equal(ended.status, 'active'); assert.equal(ended.plan.plan_key, 'free'); assert.equal(ended.can_access, true); assert.equal(ended.trial_end, null); assert.equal(ended.auto_renew, false);
