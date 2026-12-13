@@ -49,8 +49,15 @@ router.get('/:organizationId/members', wrap(async (req, res) => {
 }));
 router.patch('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: req.body }) } })));
 router.delete('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: { status: 'removed' } }) } })));
+// Talent leave their pool here: the talent role goes, their CV is deleted, their applications stay.
+router.post('/:organizationId/talent-pool/leave', wrap(async (req, res) => res.json({ success: true, data: await require('../services/talentSignups').leave(req.user, req.params.organizationId) })));
 router.post('/:organizationId/leave', wrap(async (req, res) => {
   const membership = await service.requireMembership(req.user.user_id, req.params.organizationId);
+  // Talent leaving through the general route get the same clean-up as the talent pool route.
+  if (membership.membership_role === 'member' && await require('../models').Talent.findOne({ where: { organization_id: req.params.organizationId, user_id: req.user.user_id, pool_status: ['pending', 'approved', 'declined'] }, attributes: ['talent_id'] })) {
+    const left = await require('../services/talentSignups').leave(req.user, req.params.organizationId).catch((error) => (error.code === 'TALENT_POOL_LEAVE_NOT_TALENT' ? null : Promise.reject(error)));
+    if (left) return res.json({ success: true, data: { membership: { organization_id: req.params.organizationId, status: 'removed' } } });
+  }
   res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: membership.membership_id, updates: { status: 'removed' }, leave: true }) } });
 }));
 router.post('/:organizationId/invitations', wrap(async (req, res) => {
