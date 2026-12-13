@@ -27,9 +27,6 @@ const KpiAppraisal = require("./KpiAppraisal");
 const Invoice = require("./Invoice");
 const RolePermission = require("./RolePermission");
 const Role = require("./Role");
-const { Referral } = require("./Referral");
-const { Reward } = require("./Reward");
-const { UserReward  } = require("./UserReward");
 
 /* ==================   USER ↔ ROLE RELATIONSHIPS
    ========================= */
@@ -310,44 +307,6 @@ Notification.belongsTo(User, {
   as: "user_notifications",
 });
 
-/* ==================   REFERRALS & REWARDS
-   ========================= */
-
-User.hasMany(Referral, { foreignKey: "referrer_id", as: "referralsMade" });
-User.hasMany(Referral, { foreignKey: "referee_id", as: "referralsReceived" });
-
-Referral.belongsTo(User, {
-  foreignKey: "referrer_id",
-  as: "referrer",
-  onDelete: "CASCADE",
-});
-Referral.belongsTo(User, {
-  foreignKey: "referee_id",
-  as: "referee",
-  onDelete: "CASCADE",
-});
-
-Reward.hasMany(UserReward, {
-  foreignKey: "reward_id",
-  onDelete: "CASCADE",
-});
-UserReward.belongsTo(Reward, { foreignKey: "reward_id" });
-
-User.hasMany(UserReward, {
-  foreignKey: "user_id",
-  onDelete: "CASCADE",
-});
-UserReward.belongsTo(User, { foreignKey: "user_id" });
-
-Referral.hasMany(UserReward, {
-  foreignKey: "referral_id",
-  onDelete: "CASCADE",
-});
-UserReward.belongsTo(Referral, {
-  foreignKey: "referral_id",
-  as: "referral",
-});
-
 module.exports = {
   IdentityAuditLog,
   StoredFile,
@@ -377,9 +336,6 @@ module.exports = {
   Invoice,
   RolePermission,
   Role,
-  Referral,
-  Reward,
-  UserReward,
 };
 
 // Add ownership to every HR model, including implicit many-to-many join models.

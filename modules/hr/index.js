@@ -4,7 +4,7 @@ const routes = Object.freeze({
   talents: 'talentRoutes', pm: 'pmRoutes', admin: 'adminRoutes', jobs: 'jobsRoutes',
   applications: 'applicationRoutes', projects: 'projectRoutes', interviews: 'interviewRoutes',
   upload: 'uploadRoutes', notifications: 'notificationRoutes', analytics: 'analyticsRoutes',
-  export: 'exportRoutes', referrals: 'referralRoutes', chat: 'chatRoutes', staff: 'staffRoutes',
+  export: 'exportRoutes', chat: 'chatRoutes', staff: 'staffRoutes',
   'workforce/management': 'managementRoutes',
 });
 function mountRoutes(app) {

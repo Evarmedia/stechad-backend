@@ -49,8 +49,8 @@ async function start() {
   await require("../../migrations/20261119100000-admin-workflow-simplification").up(db.getQueryInterface());
   await require("../../utils/userLifecycle").deleteUser(users.deleted.id, await models.User.findByPk(users.admin.id));
   const app = express(); app.use(require("cors")({ origin: "http://127.0.0.1:58087" })); app.use(express.json()); app.use(require("../../utils/audit").auditContext);
-  for (const name of ["auth", "admin", "staff", "project", "notification", "talent", "pm", "chat", "jobs", "application", "interview", "referral", "analytics", "export"]) {
-    const path = { project: "projects", notification: "notifications", talent: "talents", application: "applications", interview: "interviews", referral: "referrals" }[name] || name;
+  for (const name of ["auth", "admin", "staff", "project", "notification", "talent", "pm", "chat", "jobs", "application", "interview", "analytics", "export"]) {
+    const path = { project: "projects", notification: "notifications", talent: "talents", application: "applications", interview: "interviews" }[name] || name;
     app.use(`/api/${path}`, require(`../../routes/${name}Routes`));
   }
   app.use("/api/workforce/management", require("../../routes/managementRoutes"));

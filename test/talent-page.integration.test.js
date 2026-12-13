@@ -586,4 +586,32 @@ else {
     await migration.up(qi, Sequelize); // running it again changes nothing
     assert.equal(await verify(), null);
   });
+  test('removing the HR referral program drops its tables, balance and permission and keeps the referral code columns', async () => {
+    const qi = db.getQueryInterface();
+    const t = (name) => `"${schema}"."${name}"`;
+    const run = async (sql) => (await db.query(sql))[0];
+    const verify = () => execute(process.execPath, ['scripts/migrate-tenancy.js', '--verify', '--database-url', url, '--schema', schema], { cwd: root }).then(() => null, (error) => error.stdout + error.stderr);
+    // As on a database from before the removal: the legacy tables, the balance and the key.
+    await run(`CREATE TABLE ${t('rewards')} (reward_id uuid PRIMARY KEY, organization_id uuid)`);
+    await run(`CREATE TABLE ${t('referrals')} (referral_id uuid PRIMARY KEY, organization_id uuid, referrer_id uuid REFERENCES ${t('users')} (user_id))`);
+    await run(`CREATE TABLE ${t('user_rewards')} (user_reward_id uuid PRIMARY KEY, reward_id uuid REFERENCES ${t('rewards')} (reward_id), referral_id uuid REFERENCES ${t('referrals')} (referral_id))`);
+    await run(`ALTER TABLE ${t('hr_profiles')} ADD COLUMN reward numeric(10,2) DEFAULT 0`);
+    await run(`UPDATE ${t('roles')} SET permission_keys = permission_keys || '["hr.referrals.manage"]'::jsonb WHERE role_key = 'admin' AND organization_id = '${org.organization_id}'`);
+    await run(`UPDATE ${t('product_role_templates')} SET roles = jsonb_set(roles, '{0,permission_keys}', (roles->0->'permission_keys') || '["hr.referrals.manage"]'::jsonb)`);
+    assert.equal(await verify(), null, 'retired tables are known to tenancy, not unclassified');
+    const migration = require('../migrations/20261213210000-remove-hr-referrals');
+    await migration.up(qi, Sequelize);
+    await migration.up(qi, Sequelize); // running it again changes nothing
+    const tables = (await run(`SELECT tablename FROM pg_tables WHERE schemaname = '${schema}' AND tablename IN ('referrals', 'rewards', 'user_rewards')`)).map((row) => row.tablename);
+    assert.deepEqual(tables, []);
+    const columns = (await run(`SELECT table_name || '.' || column_name AS name FROM information_schema.columns WHERE table_schema = '${schema}' AND column_name IN ('reward', 'referral_code', 'referred_by') ORDER BY 1`)).map((row) => row.name);
+    assert.deepEqual(columns, ['users.referral_code', 'users.referred_by']);
+    assert.equal((await run(`SELECT count(*)::int n FROM ${t('roles')} WHERE permission_keys ? 'hr.referrals.manage'`))[0].n, 0);
+    assert.equal((await run(`SELECT count(*)::int n FROM ${t('product_role_templates')} WHERE roles::text LIKE '%hr.referrals.manage%'`))[0].n, 0);
+    const admin = (await run(`SELECT permission_keys FROM ${t('roles')} WHERE role_key = 'admin' AND organization_id = '${org.organization_id}'`))[0].permission_keys;
+    assert.ok(admin.includes('hr.recruitment'), 'other keys stay');
+    assert.equal(await verify(), null);
+    // The role stays editable: every key it holds is in the catalog.
+    assert.deepEqual(require('../services/hrProductPermissions').normalizeProductPermissions(admin), [...new Set(admin)].sort());
+  });
 }

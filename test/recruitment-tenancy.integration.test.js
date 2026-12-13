@@ -13,7 +13,7 @@ else {
   const config = require.resolve('../config/database'); require.cache[config] = { id: config, filename: config, loaded: true, exports: db };
   const mail = require.resolve('../utils/sendEmail'); require.cache[mail] = { id: mail, filename: mail, loaded: true, exports: async () => {} };
   const models = require('../models');
-  let server, origin, orgA, orgB, activeA, draftA, activeB, shared, talentUser, pmUser, otherPmUser, bOnly, talentA, talentB, pmA, pmB, otherPm, rewardA, rewardB;
+  let server, origin, orgA, orgB, activeA, draftA, activeB, shared, talentUser, pmUser, otherPmUser, bOnly, talentA, talentB, pmA, pmB, otherPm;
   const profiles = {};
   before(async () => {
     await db.createSchema(schema); await db.sync();
@@ -28,7 +28,7 @@ else {
     shared = await identity('shared', 'admin'); talentUser = await identity('talent', 'talent'); pmUser = await identity('pm', 'project_manager'); otherPmUser = await identity('other-pm', 'project_manager');
     for (const [org, key] of [[orgA, 'a'], [orgB, 'b']]) for (const [user, role] of [[shared, key === 'a' ? 'admin' : 'staff'], [talentUser, 'talent'], [pmUser, 'project_manager'], [otherPmUser, key === 'a' ? 'project_manager' : 'admin']]) {
       const membership = await models.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id });
-      profiles[`${key}:${user.user_id}`] = await models.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: user.user_id, role_id: roles[key][role].role_id, reward: 0, workforce_permissions: user === shared && key === 'b' ? ['create_projects'] : [] });
+      profiles[`${key}:${user.user_id}`] = await models.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: user.user_id, role_id: roles[key][role].role_id, workforce_permissions: user === shared && key === 'b' ? ['create_projects'] : [] });
     }
     bOnly = await identity('b-only');
     const bMembership = await models.OrganizationMembership.create({ organization_id: orgB.organization_id, user_id: bOnly.user_id });
@@ -42,17 +42,9 @@ else {
     activeA = await models.Job.create({ ...job, organization_id: orgA.organization_id, posted_by: pmUser.user_id, show_on_talent_page: true });
     draftA = await models.Job.create({ ...job, title: 'Secret draft', status: 'draft', organization_id: orgA.organization_id });
     activeB = await models.Job.create({ ...job, title: 'B role', organization_id: orgB.organization_id, show_on_talent_page: true });
-    for (const [org, key, amount] of [[orgA, 'a', 12.5], [orgB, 'b', 80]]) {
-      const reward = await models.Reward.create({ organization_id: org.organization_id, reward_type: 'bonus', reward_amount: amount });
-      const row = await models.UserReward.create({ organization_id: org.organization_id, user_id: shared.user_id, reward_id: reward.reward_id, reward_amount: amount, reward_status: 'approved' });
-      if (key === 'a') rewardA = row; else rewardB = row;
-    }
-    await models.Referral.create({ organization_id: orgA.organization_id, referrer_id: shared.user_id, referee_id: talentUser.user_id, referral_code: 'A-CODE', status: 'completed' });
-    await models.Referral.create({ organization_id: orgB.organization_id, referrer_id: shared.user_id, referee_id: pmUser.user_id, referral_code: 'B-CODE', status: 'completed' });
-    await models.Referral.create({ organization_id: orgB.organization_id, referrer_id: shared.user_id, referee_id: bOnly.user_id, referral_code: 'B-CODE', status: 'pending' });
     const express = require('express'); const app = express(); app.use(express.json());
     app.use('/jobs', require('../routes/jobsRoutes'));
-    for (const [prefix, name] of [['projects', 'project'], ['talents', 'talent'], ['interviews', 'interview'], ['applications', 'application'], ['referrals', 'referral'], ['pm', 'pm']]) app.use(`/${prefix}`, require(`../routes/${name}Routes`));
+    for (const [prefix, name] of [['projects', 'project'], ['talents', 'talent'], ['interviews', 'interview'], ['applications', 'application'], ['pm', 'pm']]) app.use(`/${prefix}`, require(`../routes/${name}Routes`));
     server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
   });
   after(async () => { if (server) await new Promise((resolve) => server.close(resolve)); await db.dropSchema(schema, { cascade: true }); await db.close(); });
@@ -158,41 +150,5 @@ else {
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser, 'PATCH', { status: 'cancelled' })).status, 200);
     const history = await privateRequest('/talents/applications', orgB, talentUser);
     assert.equal(history.data.applications.length, 0, JSON.stringify(history));
-  });
-  test('concurrent reward claims credit once and leave the other organization ledger and balance intact', async () => {
-    const result = await Promise.all([privateRequest('/referrals/rewards/claim'), privateRequest('/referrals/rewards/claim')]);
-    assert.deepEqual(result.map((r) => r.status).sort(), [200, 404], JSON.stringify(result));
-    const aHistory = await privateRequest('/referrals/rewards');
-    const bHistory = await privateRequest('/referrals/rewards', orgB);
-    assert.equal(aHistory.data.rewards[0].reward_status, 'claimed');
-    assert.equal(bHistory.data.rewards[0].reward_status, 'approved');
-    assert.equal(aHistory.data.pagination.totalItems, 1);
-    assert.equal(bHistory.data.pagination.totalItems, 1);
-    // The profile is exposed through the existing authenticated HR profile seam.
-    const aProfile = await privateRequest('/referrals/dashboard');
-    assert.equal(Number(aProfile.data.reward_balance), 12.5, JSON.stringify(aProfile));
-    const bProfile = await privateRequest('/referrals/dashboard', orgB);
-    assert.equal(Number(bProfile.data.reward_balance), 0);
-  });
-  test('referral grouped leaderboards, sums and nested HR roles use the selected organization', async () => {
-    const [a, b] = await Promise.all([privateRequest('/referrals/leaderboard'), privateRequest('/referrals/leaderboard', orgB, otherPmUser)]);
-    assert.equal(a.status, 200, JSON.stringify(a)); assert.equal(b.status, 200, JSON.stringify(b));
-    assert.equal(Number(a.data.leaderboard[0].total_referrals), 1); assert.equal(Number(b.data.leaderboard[0].total_referrals), 2);
-    assert.equal(a.data.leaderboard[0].referrer.role, 'admin'); assert.equal(b.data.leaderboard[0].referrer.role, 'staff');
-    const [aStats, bStats] = await Promise.all([privateRequest('/referrals/analytics'), privateRequest('/referrals/analytics', orgB, otherPmUser)]);
-    assert.equal(aStats.status, 200, JSON.stringify(aStats)); assert.equal(bStats.status, 200, JSON.stringify(bStats));
-    assert.equal(aStats.data.total_referrals, 1); assert.equal(bStats.data.total_referrals, 2);
-    assert.equal(Number(aStats.data.total_rewards_claimed), 12.5); assert.equal(Number(bStats.data.total_rewards_claimed), 0);
-  });
-  test('a real balance write failure rolls back the claim ledger', async () => {
-    await profiles[`b:${shared.user_id}`].update({ reward: '99999999.99' });
-    const failed = await privateRequest('/referrals/rewards/claim', orgB);
-    assert.equal(failed.status, 500, JSON.stringify(failed));
-    const history = await privateRequest('/referrals/rewards', orgB);
-    assert.equal(history.data.rewards[0].reward_status, 'approved');
-    assert.equal(history.data.rewards[0].claimed_at, null);
-    const profile = await privateRequest('/referrals/dashboard', orgB);
-    assert.equal(Number(profile.data.reward_balance), 99999999.99);
-    assert.equal(Number((await privateRequest('/referrals/dashboard')).data.reward_balance), 12.5);
   });
 }

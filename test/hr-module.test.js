@@ -14,7 +14,7 @@ test('HR HTTP, file and persisted association metadata use the canonical feature
   for (const value of Object.values(features.TABLE_FEATURES)) assert.ok(features.FEATURES.includes(value));
 });
 test('HR product controllers use scoped storage and do not initialize identity authentication', () => {
-  const files = ['admin', 'talent', 'pm', 'project', 'staff', 'management', 'analytics', 'export', 'application', 'interview', 'referral', 'preferences'];
+  const files = ['admin', 'talent', 'pm', 'project', 'staff', 'management', 'analytics', 'export', 'application', 'interview', 'preferences'];
   for (const name of files) {
     const source = fs.readFileSync(path.join(__dirname, '..', 'controllers', `${name}Controller.js`), 'utf8');
     assert.ok(source.includes('services/hrModels'), `${name} must use scoped HR models`);
