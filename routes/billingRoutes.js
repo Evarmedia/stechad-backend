@@ -15,6 +15,11 @@ const wrap = handler => async (req, res) => {
     res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, code: error.code || 'BILLING_REQUEST_FAILED', message: error.status ? error.message : 'Billing request failed' });
   }
 };
+// The signed-in person's own billing facts; no organization involved (Get started runs before one exists).
+router.get('/billing/account', require('../middleware/auth').authenticateIdentity, async (req, res) => {
+  try { res.set('Cache-Control', 'no-store'); res.json({ success: true, data: { trial_used: await subscriptions.trialUsedBy(req.identity) } }); }
+  catch { res.status(500).json({ success: false, code: 'BILLING_REQUEST_FAILED', message: 'Billing request failed' }); }
+});
 router.get(base, wrap(req => subscriptions.summary(req.identity, req.params.organizationId)));
 router.get(base + '/plans', wrap(async req => { await access.requireMember(req.identity.user_id, req.params.organizationId); return { plans: await subscriptions.plans() }; }));
 router.post(base + '/products/:productKey/trial', wrap(req => subscriptions.trial(req.identity, req.params.organizationId, req.body)));
