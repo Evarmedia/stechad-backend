@@ -36,9 +36,11 @@ protectedRoute('post', '/products/:productKey/templates', 'platform.products.man
 protectedRoute('get', '/organizations/:organizationId/products', 'platform.products.read', (req) => products.listOrganization(req.identity.user_id, req.params.organizationId, { platformRead: true }));
 protectedRoute('put', '/organizations/:organizationId/products/:productKey', 'platform.products.provision', productPlatform.provision);
 const billingPlatform = require('../services/billing/platform');
-protectedRoute('get', '/billing/plans', 'platform.billing.read', async () => ({ plans: await require('../services/billing/subscriptions').plans(undefined, true), features: require('../services/billing/domain').FEATURES }));
+protectedRoute('get', '/billing/plans', 'platform.billing.read', () => billingPlatform.catalog());
 protectedRoute('post', '/billing/products/:productKey/plans', 'platform.billing.manage', billingPlatform.publish);
 protectedRoute('patch', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.availability);
+protectedRoute('put', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.edit);
+protectedRoute('delete', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.remove);
 const support = require('../services/supportAccess');
 protectedRoute('post', '/organizations/:organizationId/support-access', 'platform.support.request', support.request, 201);
 protectedRoute('get', '/support-access', 'platform.support.read', support.listOwn);

@@ -37,6 +37,56 @@ async function availability(req) {
     return { plan: subscriptions.planView(plan) };
   });
 }
+// A version is used once a subscription (current or scheduled), an invoice or a history
+// entry names it. Used versions keep their terms; the database trigger enforces the same rule.
+async function usedPlanIds(planIds, transaction) {
+  if (!planIds.length) return new Set();
+  const t = (model) => db.getQueryInterface().queryGenerator.quoteTable(model.getTableName());
+  const [rows] = await db.query(`SELECT p.plan_id FROM ${t(m.BillingPlan)} p WHERE p.plan_id IN (:ids) AND (
+    EXISTS (SELECT 1 FROM ${t(m.BillingSubscription)} s WHERE s.plan_id = p.plan_id OR s.pending_plan_id = p.plan_id)
+    OR EXISTS (SELECT 1 FROM ${t(m.BillingInvoice)} i WHERE i.plan_id = p.plan_id)
+    OR EXISTS (SELECT 1 FROM ${t(m.BillingHistory)} h WHERE h.details::text LIKE '%' || p.plan_id::text || '%'))`, { replacements: { ids: planIds }, transaction });
+  return new Set(rows.map((row) => row.plan_id));
+}
+async function catalog() {
+  const plans = await subscriptions.plans(undefined, true), used = await usedPlanIds(plans.map((plan) => plan.plan_id));
+  return { plans: plans.map((plan) => ({ ...plan, in_use: used.has(plan.plan_id) })), features: d.FEATURES };
+}
+async function editablePlan(planId, transaction) {
+  require('../productAccess').uuid(planId);
+  const plan = await m.BillingPlan.findByPk(planId, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!plan || plan.visibility !== 'public') throw d.fail(404, 'BILLING_PLAN_UNAVAILABLE');
+  return { plan, used: (await usedPlanIds([plan.plan_id], transaction)).has(plan.plan_id) };
+}
+// Any version can be renamed. Price, seats, terms and features change only before first use.
+async function edit(req) {
+  const { reason: ignored, ...input } = req.body || {};
+  return mutate(req, 'platform.billing.manage', async (transaction, reason) => {
+    const { plan, used } = await editablePlan(req.params.planId, transaction);
+    const current = subscriptions.planView(plan);
+    const fields = ['name', 'currency', 'base_amount_minor', 'included_seats', 'max_seats', 'seat_amount_minor', 'trial_days', 'grace_days', 'features'];
+    const values = d.planValues({ ...Object.fromEntries(fields.map((key) => [key, current[key]])), ...input, plan_key: plan.plan_key, version: plan.version });
+    const before = d.planValues({ ...Object.fromEntries(fields.map((key) => [key, current[key]])), plan_key: plan.plan_key, version: plan.version });
+    const canonical = (value) => JSON.stringify(value, (key, inner) => inner && typeof inner === 'object' && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([x], [y]) => x.localeCompare(y))) : inner);
+    const changed = fields.filter((key) => canonical(values[key]) !== canonical(before[key]));
+    if (!changed.length) throw d.fail(400, 'BILLING_PLAN_UNCHANGED');
+    if (used && changed.some((key) => key !== 'name')) throw d.fail(409, 'BILLING_PLAN_IN_USE', 'This version is in use, so only its name can change. Publish a new version for new terms.');
+    await plan.update(Object.fromEntries(changed.map((key) => [key, values[key]])), { transaction });
+    await authorization.audit(req.identity, 'platform.billing.plan_edited', 'BillingPlan', plan.plan_id, { plan_key: plan.plan_key, version: plan.version, changed, reason }, transaction);
+    return { plan: { ...subscriptions.planView(plan), in_use: used } };
+  });
+}
+async function remove(req) {
+  return mutate(req, 'platform.billing.manage', async (transaction, reason) => {
+    const { plan, used } = await editablePlan(req.params.planId, transaction);
+    if (used) throw d.fail(409, 'BILLING_PLAN_IN_USE', 'This version is in use, so it can only be retired.');
+    if (plan.plan_key === 'free' && plan.available && !await m.BillingPlan.count({ where: { product_key: plan.product_key, plan_key: 'free', available: true, plan_id: { [Op.ne]: plan.plan_id } }, transaction })) throw d.fail(409, 'BILLING_FREE_PLAN_REQUIRED', 'Keep at least one available version of the free plan.');
+    const snapshot = subscriptions.planView(plan);
+    await plan.destroy({ transaction });
+    await authorization.audit(req.identity, 'platform.billing.plan_deleted', 'BillingPlan', plan.plan_id, { plan_key: plan.plan_key, version: plan.version, plan: snapshot, reason }, transaction);
+    return { deleted: plan.plan_id };
+  });
+}
 // Disabling a processor stops new checkouts and automatic charges only;
 // payments already in flight still settle through verify and webhooks.
 async function provider(req) {
@@ -105,4 +155,4 @@ async function legacy(req) {
     return { subscription_id: row.subscription_id, legacy: false, effective_at: row.period_end };
   });
 }
-module.exports = { provider, publish, availability, status, legacy };
+module.exports = { provider, publish, availability, edit, remove, catalog, status, legacy };
