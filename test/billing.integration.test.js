@@ -61,6 +61,8 @@ else {
     await require('../migrations/20261212120000-billing-payment-mode').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261212130000-billing-payment-expired').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261212130000-billing-payment-expired').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261214120000-billing-plan-edits').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261214120000-billing-plan-edits').up(db.getQueryInterface(), Sequelize);
     assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
     const express = require('express'); const dependency = express(); dependency.use(express.json());
     dependency.use(async (req, res) => {
@@ -187,11 +189,53 @@ else {
   test('plan versions are immutable and catalog management requires live platform authority and MFA', async () => {
     assert.equal((await request('/platform/billing/products/hr/plans', { ...template, reason: 'forgery' })).status, 403);
     assert.equal((await request('/platform/billing/products/hr/plans', { ...template, reason: 'duplicate' }, 'POST', operator, null)).status, 409);
+    // Earlier tests put HR Free in use, so the database refuses new terms for it.
     await assert.rejects(planChange(), /immutable|version/i);
-    function planChange() { return m.BillingPlan.update({ base_amount_minor: 7 }, { where: { plan_id: plan.plan_id } }); }
+    function planChange() { return m.BillingPlan.update({ base_amount_minor: 7 }, { where: { plan_id: require('../services/billing/domain').FREE_PLAN_ID } }); }
     const invalid = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'invalid', version: 1, features: { ...template.features, fake: { enabled: true } }, reason: 'Unsupported feature' }, 'POST', operator, null);
     assert.equal(invalid.status, 400);
     assert.equal((await request(`/platform/organizations/${org.organization_id}/billing`, undefined, 'GET', operator, null)).status, 200);
+  });
+  test('an unused plan version can be corrected or deleted; a used one can only be renamed or retired', async () => {
+    const d = require('../services/billing/domain'), path = id => `/platform/billing/plans/${id}`;
+    const draft = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'draft', version: 1, name: 'Draft plan', reason: 'Draft for edits' }, 'POST', operator, null);
+    assert.equal(draft.status, 200, JSON.stringify(draft)); const draftId = draft.data.plan.plan_id;
+    const catalog = (await request('/platform/billing/plans', undefined, 'GET', operator, null)).data.plans;
+    assert.equal(catalog.find(row => row.plan_id === draftId).in_use, false);
+    assert.equal(catalog.find(row => row.plan_id === d.FREE_PLAN_ID).in_use, true);
+    assert.equal((await request(path(draftId), { name: 'Forged', reason: 'No authority' }, 'PUT')).status, 403);
+    assert.equal((await request(path(draftId), { name: 'No reason' }, 'PUT', operator, null)).code, 'AUDIT_REASON_REQUIRED');
+    // Never used: every term can change, and the audit names what changed.
+    const corrected = await request(path(draftId), { name: 'Draft Plus', base_amount_minor: 250000, max_seats: 30, reason: 'Fix a typo in the price' }, 'PUT', operator, null);
+    assert.equal(corrected.status, 200, JSON.stringify(corrected));
+    assert.deepEqual([corrected.data.plan.name, corrected.data.plan.base_amount_minor, corrected.data.plan.max_seats, corrected.data.plan.version], ['Draft Plus', 250000, 30, 1]);
+    const audit = await m.IdentityAuditLog.findOne({ where: { action: 'platform.billing.plan_edited', target_id: draftId } });
+    assert.deepEqual(audit.changes.changed.sort(), ['base_amount_minor', 'max_seats', 'name']); assert.equal(audit.changes.reason, 'Fix a typo in the price');
+    assert.equal((await request(path(draftId), { name: 'Draft Plus', features: { ...template.features }, reason: 'Same again' }, 'PUT', operator, null)).code, 'BILLING_PLAN_UNCHANGED');
+    assert.equal((await request(path(draftId), { currency: 'USD', reason: 'Bad currency' }, 'PUT', operator, null)).status, 400);
+    assert.equal((await request(path(d.LEGACY_PLAN_ID), { name: 'Hidden', reason: 'Internal plan' }, 'PUT', operator, null)).code, 'BILLING_PLAN_UNAVAILABLE');
+    // In use: only the name changes; deleting is refused by the API and by the database.
+    const free = await m.BillingPlan.findByPk(d.FREE_PLAN_ID), freeName = free.name;
+    const priced = await request(path(free.plan_id), { trial_days: 30, reason: 'Longer trial' }, 'PUT', operator, null);
+    assert.deepEqual([priced.status, priced.code], [409, 'BILLING_PLAN_IN_USE']);
+    const renamed = await request(path(free.plan_id), { name: 'HR Starter', reason: 'Clearer name' }, 'PUT', operator, null);
+    assert.equal(renamed.status, 200, JSON.stringify(renamed)); assert.equal(renamed.data.plan.in_use, true);
+    assert.equal((await request(path(free.plan_id), { name: freeName, reason: 'Restore the name' }, 'PUT', operator, null)).status, 200);
+    assert.deepEqual([(await request(path(free.plan_id), { reason: 'Remove' }, 'DELETE', operator, null)).code], ['BILLING_PLAN_IN_USE']);
+    await assert.rejects(m.BillingPlan.destroy({ where: { plan_id: free.plan_id } }), /retained/i);
+    await assert.rejects(m.BillingPlan.update({ version: 9 }, { where: { plan_id: draftId } }), /identity/i);
+    // The last available free version cannot be deleted, even when unused.
+    const spare = await request('/platform/billing/products/hr/plans', { ...terms(catalog.find(row => row.plan_id === d.FREE_PLAN_ID)), version: (await m.BillingPlan.max('version', { where: { product_key: 'hr', plan_key: 'free' } })) + 1, reason: 'Spare free version' }, 'POST', operator, null);
+    assert.equal(spare.status, 200, JSON.stringify(spare));
+    await m.BillingPlan.update({ available: false }, { where: { plan_id: free.plan_id } });
+    try { assert.equal((await request(path(spare.data.plan.plan_id), { reason: 'Remove the only free plan' }, 'DELETE', operator, null)).code, 'BILLING_FREE_PLAN_REQUIRED'); }
+    finally { await m.BillingPlan.update({ available: true }, { where: { plan_id: free.plan_id } }); }
+    for (const id of [spare.data.plan.plan_id, draftId]) {
+      const removed = await request(path(id), { reason: 'Never used' }, 'DELETE', operator, null);
+      assert.equal(removed.status, 200, JSON.stringify(removed)); assert.equal(await m.BillingPlan.findByPk(id), null);
+    }
+    assert.ok(await m.IdentityAuditLog.findOne({ where: { action: 'platform.billing.plan_deleted', target_id: draftId } }));
+    function terms(row) { const { plan_id: ignored, product_key: skip, visibility, available, in_use, created_at, updated_at, ...values } = row; return values; }
   });
   test('concurrent assignments and membership restoration obey purchased and pending seat capacity', async () => {
     const access = (await request(`/organizations/${org.organization_id}/products/hr/access`)).data;
