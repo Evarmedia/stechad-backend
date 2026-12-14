@@ -634,7 +634,8 @@ const acceptInvite = async (req, res) => {
       await transaction.rollback();
       return res.status(400).json({
         success: false,
-        message: "Invalid or expired invite",
+        // A used, replaced or expired invite has no matching pending token.
+        message: "This invitation link is no longer valid. It may have expired or been replaced by a newer invitation. Ask your admin to send you a new one.",
       });
     }
 
@@ -651,7 +652,7 @@ const acceptInvite = async (req, res) => {
       await transaction.rollback();
       return res.status(400).json({
         success: false,
-        message: "Invite has expired",
+        message: "This invitation link has expired. Ask your admin to send you a new one.",
       });
     }
 

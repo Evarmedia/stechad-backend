@@ -602,7 +602,7 @@ router.post('/edit-password', authenticate, editPassword);
  *                   example: false
  *                 message:
  *                   type: string
- *                   example: Invalid or expired invite
+ *                   example: This invitation link has expired. Ask your admin to send you a new one.
  *       409:
  *         description: The invitation targets a Super Admin account, which must be created by the manual seed command.
  *       500:
