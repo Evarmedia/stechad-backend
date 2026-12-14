@@ -244,7 +244,7 @@ User.beforeSave(async (user, options) => {
   if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') return;
   if (user.isNewRecord || user.changed("role_id") || user.changed("auto_clock_out_enabled") || user.changed("auto_clock_out_time")) {
     const role = await Role.findByPk(user.role_id, { transaction: options.transaction });
-    if (require("../utils/personalWorkforce").isAdmin(role?.role_key)) {
+    if (require("../utils/personalWorkforce").isSuperAdmin(role?.role_key)) {
       user.auto_clock_out_enabled = false;
       user.auto_clock_out_time = null;
     }
@@ -256,7 +256,7 @@ User.beforeBulkUpdate((options) => {
 User.afterUpdate(async (user, options) => {
   if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' || !user.changed("role_id")) return;
   const role = await Role.findByPk(user.role_id, { transaction: options.transaction });
-  if (require("../utils/personalWorkforce").isAdmin(role?.role_key)) await require("../utils/personalWorkforce").cancelAdminAttendance(user.user_id, options.transaction);
+  if (require("../utils/personalWorkforce").isSuperAdmin(role?.role_key)) await require("../utils/personalWorkforce").cancelSuperAdminAttendance(user.user_id, options.transaction);
 });
 
 User.prototype.comparePassword = async function(candidatePassword) {

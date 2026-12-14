@@ -285,20 +285,37 @@ if (!url) {
     assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "disputed" }, approver)).status, 409);
   });
 
-  test("admin exemptions override grants and wildcard access while oversight and account preferences remain available", async () => {
+  test("only the Super Admin is left out of personal attendance and expenses; admins clock in and claim like employees", async () => {
+    for (const [path, method, body] of [["staff/attendance", "GET"], ["staff/attendance/clock-in", "POST", {}], ["staff/attendance/clock-out", "POST", { work_log: "Work" }], ["staff/expenses", "GET"], ["staff/expenses", "POST", {}]]) assert.equal((await request(path, method, body, superAdmin)).status, 403);
+    for (const enabled of [true, false]) assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: enabled }, superAdmin)).status, 403);
+    assert.equal((await request("staff/attendance", "GET", undefined, admin)).status, 200);
+    assert.equal((await request("staff/expenses", "GET", undefined, admin)).status, 200);
+    // Whether the clock or the form accepts it depends on the time and the body; the role no longer refuses it.
+    for (const [path, body] of [["staff/attendance/clock-in", {}], ["staff/attendance/clock-out", { work_log: "Work" }], ["staff/expenses", {}]]) assert.notEqual((await request(path, "POST", body, admin)).status, 403, path);
+    await Attendance.destroy({ where: { user_id: admin.user_id }, force: true });
     for (const user of [admin, superAdmin]) {
-      for (const [path, method, body] of [["staff/attendance", "GET"], ["staff/attendance/clock-in", "POST", {}], ["staff/attendance/clock-out", "POST", { work_log: "Work" }], ["staff/expenses", "GET"], ["staff/expenses", "POST", {}]]) assert.equal((await request(path, method, body, user)).status, 403);
-      for (const enabled of [true, false]) assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: enabled }, user)).status, 403);
       assert.equal((await request("auth/preferences", "PUT", { notification_sound_enabled: false }, user)).status, 200);
       assert.equal((await request("admin/workforce", "GET", undefined, user)).status, 200);
       assert.equal((await request(`admin/users/${staff.user_id}/attendance`, "GET", undefined, user)).status, 200);
     }
+    assert.equal((await request(`admin/users/${admin.user_id}/attendance`, "GET", undefined, superAdmin)).status, 200, "an admin has attendance history in the directory");
     for (const role of ["staff", "project_manager"]) {
       const user = await createUser(role);
       assert.equal((await request("staff/attendance", "GET", undefined, user)).status, 200);
       assert.equal((await request("staff/expenses", "GET", undefined, user)).status, 200);
       assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: true }, user)).status, 200);
     }
+  });
+  test("nobody reviews their own request, and it stays out of their approval queue", async () => {
+    const own = await models.ExpenseClaim.create({ user_id: admin.user_id, category: "Travel", amount: 20, expense_date: "2026-11-01" });
+    const leave = await models.LeaveRequest.create({ user_id: admin.user_id, leave_type: "Annual", start_date: "2026-12-01", end_date: "2026-12-02" });
+    assert.equal((await request(`admin/workforce/approvals/expense/${own.expense_claim_id}`, "PUT", { action: "approved" }, admin)).status, 403);
+    assert.equal((await request(`admin/workforce/approvals/leave/${leave.leave_request_id}`, "PUT", { action: "approved" }, admin)).status, 403);
+    const queue = (await request("admin/workforce", "GET", undefined, admin)).data.approvalsQueue;
+    assert.ok(!queue.some((row) => [own.expense_claim_id, leave.leave_request_id].includes(row.id)));
+    assert.ok((await request("admin/workforce", "GET", undefined, superAdmin)).data.approvalsQueue.some((row) => row.id === own.expense_claim_id));
+    assert.equal((await request(`admin/workforce/approvals/expense/${own.expense_claim_id}`, "PUT", { action: "approved" }, superAdmin)).status, 200);
+    await own.destroy({ force: true }); await leave.destroy({ force: true });
   });
   test("merged employment edits save Employee IDs atomically and support custom roles while excluding talents", async () => {
     const customRole = await Role.create({ role_key: `custom_${randomUUID()}`, name: "Custom workforce", is_system: false });
@@ -322,24 +339,29 @@ if (!url) {
     assert.equal((await request("workforce/management/users", "GET", undefined, staff)).data.some((row) => row.user_id === talent.user_id), false);
     await staff.update({ workforce_permissions: [] });
   });
-  test("promotion cancels open attendance and disables deadlines without changing completed history", async () => {
+  test("promotion to admin keeps attendance running; becoming the Super Admin cancels it without changing completed history", async () => {
     const user = await createUser("staff", { auto_clock_out_enabled: true, auto_clock_out_time: "17:00:00" });
     const open = await Attendance.create({ user_id: user.user_id, work_date: "2026-11-18", clock_in: new Date("2026-11-18T08:00Z"), auto_clock_out_at: new Date("2026-11-18T16:00Z") });
     const closed = await Attendance.create({ user_id: user.user_id, work_date: "2026-11-17", clock_in: new Date("2026-11-17T08:00Z"), clock_out: new Date("2026-11-17T16:00Z"), status: "completed", clock_out_source: "manual" });
     assert.equal((await request(`admin/workforce/users/${user.user_id}`, "PUT", { role: "admin" })).status, 200);
-    const promoted = await loadUser(user.user_id); await open.reload(); await closed.reload();
-    assert.equal(promoted.auto_clock_out_enabled, false); assert.equal(promoted.auto_clock_out_time, null);
-    assert.equal(open.status, "cancelled"); assert.equal(open.clock_out, null); assert.equal(open.auto_clock_out_at, null); assert.equal(open.clock_out_source, null);
-    assert.equal(closed.status, "completed"); assert.equal(closed.clock_out.toISOString(), "2026-11-17T16:00:00.000Z");
-    await reconcileUnclosedAttendance("2026-11-19T18:00Z"); await open.reload(); assert.equal(open.status, "cancelled");
+    let promoted = await loadUser(user.user_id); await open.reload();
+    assert.equal(promoted.auto_clock_out_enabled, true); assert.equal(open.status, "present"); assert.ok(open.auto_clock_out_at);
+    // Only one Super Admin exists: hand the role over for the check, then hand it back.
+    const superAdminRole = await Role.findOne({ where: { role_key: "super_admin" } });
+    await User.update({ role_id: admin.role_id }, { where: { user_id: superAdmin.user_id } });
+    try {
+      await User.update({ role_id: superAdminRole.role_id }, { where: { user_id: user.user_id } });
+      promoted = await loadUser(user.user_id); await open.reload(); await closed.reload();
+      assert.equal(promoted.auto_clock_out_enabled, false); assert.equal(promoted.auto_clock_out_time, null);
+      assert.equal(open.status, "cancelled"); assert.equal(open.clock_out, null); assert.equal(open.auto_clock_out_at, null); assert.equal(open.clock_out_source, null);
+      assert.equal(closed.status, "completed"); assert.equal(closed.clock_out.toISOString(), "2026-11-17T16:00:00.000Z");
+      await reconcileUnclosedAttendance("2026-11-19T18:00Z"); await open.reload(); assert.equal(open.status, "cancelled");
+    } finally {
+      await User.update({ role_id: staff.role_id }, { where: { user_id: user.user_id } });
+      await User.update({ role_id: superAdminRole.role_id }, { where: { user_id: superAdmin.user_id } });
+    }
     assert.equal((await request(`admin/users/${user.user_id}/attendance?start_date=2026-11-01&end_date=2026-11-30&status=cancelled`)).data.entries.length, 1);
-    const bulk = await createUser("staff", { auto_clock_out_enabled: true, auto_clock_out_time: "17:00:00" });
-    const bulkEntry = await Attendance.create({ user_id: bulk.user_id, work_date: getWorkforceMoment().format("YYYY-MM-DD"), clock_in: getWorkforceMoment().startOf("day").hour(8).toDate(), auto_clock_out_at: autoClockOutDeadline() });
-    await User.update({ role_id: admin.role_id }, { where: { user_id: bulk.user_id } });
-    assert.equal((await loadUser(bulk.user_id)).auto_clock_out_enabled, false); await bulkEntry.reload(); assert.equal(bulkEntry.status, "cancelled");
-    await User.update({ role_id: staff.role_id }, { where: { user_id: bulk.user_id } });
-    assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: true }, bulk)).status, 200);
-    await bulkEntry.reload(); assert.equal(bulkEntry.auto_clock_out_at, null);
+    assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: true }, user)).status, 200);
   });
   test("admin migration is repeatable and user-first scheduler locks protect concurrent promotions", async () => {
     const user = await createUser();
@@ -350,7 +372,9 @@ if (!url) {
       await entry.reload({ transaction }); assert.equal(entry.clock_out, null);
       await locked.update({ role_id: admin.role_id }, { transaction });
     });
-    await entry.reload(); assert.equal(entry.status, "cancelled");
+    await entry.reload(); assert.equal(entry.status, "present", "an admin keeps their running session");
+    await reconcileUnclosedAttendance("2026-10-12T16:01Z"); await entry.reload();
+    assert.equal(entry.status, "completed"); assert.equal(entry.clock_out_source, "automatic");
     const legacy = await Attendance.create({ user_id: admin.user_id, work_date: "2026-10-13", clock_in: new Date("2026-10-13T08:00Z"), auto_clock_out_at: new Date("2026-10-13T16:00Z") });
     await db.query(`UPDATE "${schema}"."users" SET auto_clock_out_enabled = true, auto_clock_out_time = '17:00' WHERE user_id = :id`, { replacements: { id: admin.user_id } });
     const regular = await createUser("staff", { auto_clock_out_enabled: true, auto_clock_out_time: "17:00:00" });

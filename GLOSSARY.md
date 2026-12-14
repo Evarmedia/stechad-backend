@@ -33,7 +33,7 @@ An organization's definition of the actions a member may perform within HR.
 _Avoid_: Platform role
 
 **HR super admin**:
-A member with the highest administrative access within an organization's HR product. Existing Stechad super-admin access has this meaning unless platform authority is separately granted.
+A member with the highest administrative access within an organization's HR product. Existing Stechad super-admin access has this meaning unless platform authority is separately granted. The HR super admin has no personal attendance or expenses; HR admins clock in and claim expenses like other employees.
 _Avoid_: Platform super admin
 
 **Platform administrator**:

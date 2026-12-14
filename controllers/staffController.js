@@ -1,6 +1,7 @@
 const { normalizeBirthday } = require("../utils/birthday");
 const moment = require("moment");
 const { Op } = require("sequelize");
+const { notOwnedBy } = require("../utils/approvalQueue");
 const {
   User,
   Department,
@@ -512,7 +513,7 @@ const getApprovalQueue = async (req, res) => {
     if (canLeave)
       queries.push(
         LeaveRequest.findAll({
-          where: { status: "pending" },
+          where: { status: "pending", ...notOwnedBy("user_id", req.user.user_id) },
           include: [
             {
               model: User, paranoid: false,
@@ -547,6 +548,7 @@ const getApprovalQueue = async (req, res) => {
                     ? ["pending"]
                     : ["approved"],
             },
+            ...notOwnedBy("user_id", req.user.user_id),
           },
           include: [
             {
@@ -588,7 +590,7 @@ const getApprovalQueue = async (req, res) => {
     if (canInvoices)
       queries.push(
         Invoice.findAll({
-          where: { status: { [Op.in]: ["pending", "approved"] } },
+          where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("submitted_by", req.user.user_id) },
           include: [
             {
               model: User, paranoid: false,

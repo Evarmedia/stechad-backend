@@ -128,7 +128,9 @@ else {
       const result = await request(`/staff/${path}`, b); assert.equal(result.status, 200, JSON.stringify(result.body));
       assert.ok(JSON.stringify(result.body).includes(bText)); assert.ok(!JSON.stringify(result.body).includes(aText));
     }
-    assert.equal((await request('/staff/expenses', a)).status, 403);
+    const ownExpenses = await request('/staff/expenses', a); // an admin claims expenses in their own organization only
+    assert.equal(ownExpenses.status, 200, JSON.stringify(ownExpenses.body));
+    assert.ok(JSON.stringify(ownExpenses.body).includes('A expense')); assert.ok(!JSON.stringify(ownExpenses.body).includes('B expense'));
     for (const [type, row] of [['leave', rows.B.leave], ['expense', rows.B.expense], ['invoice', rows.B.invoice]]) {
       const key = { leave: 'leave_request_id', expense: 'expense_claim_id', invoice: 'invoice_id' }[type];
       const result = await request(`/admin/workforce/approvals/${type}/${row[key]}`, a, { method: 'PUT', body: JSON.stringify({ action: 'approved' }) }); assert.equal(result.status, 404);
@@ -139,13 +141,18 @@ else {
     const missingActor = await models.Invoice.create({ organization_id: a.organization_id, invoice_type: 'staff', invoice_number: 'HISTORY-NO-ACTOR', period: 'History retained', amount: 7, submitted_by: null });
     const approvals = await request('/admin/workforce', a); assert.equal(approvals.status, 200, JSON.stringify(approvals.body)); assert.ok(JSON.stringify(approvals.body).includes(missingActor.invoice_id));
   });
-  test('profile role changes cancel attendance only in that organization and preferences remain independent', async () => {
+  test('becoming the Super Admin cancels attendance only in that organization, promotion to admin keeps it, and preferences remain independent', async () => {
     const staffRole = await models.Role.create({ organization_id: a.organization_id, role_key: 'staff', name: 'Staff', is_system: true });
     assert.equal((await request(`/admin/workforce/users/${employee.user_id}`, a, { method: 'PUT', body: JSON.stringify({ role_id: staffRole.role_id }) })).status, 200);
     const entries = [];
     for (const org of [a, b]) entries.push(await models.Attendance.create({ organization_id: org.organization_id, user_id: employee.user_id, work_date: '2026-11-21', clock_in: '2026-11-21T09:00:00Z', status: 'present' }));
     const promoted = await request(`/admin/workforce/users/${employee.user_id}`, a, { method: 'PUT', body: JSON.stringify({ role_id: aRole.role_id }) }); assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
-    await entries[0].reload(); await entries[1].reload(); assert.equal(entries[0].status, 'cancelled'); assert.equal(entries[1].status, 'present');
+    await entries[0].reload(); await entries[1].reload(); assert.equal(entries[0].status, 'present', 'an admin keeps their session'); assert.equal(entries[1].status, 'present');
+    const superAdminRole = await models.Role.create({ organization_id: a.organization_id, role_key: 'super_admin', name: 'Super Admin', is_system: true });
+    const profile = await models.HRProfile.findOne({ where: { organization_id: a.organization_id, user_id: employee.user_id } });
+    await profile.update({ role_id: superAdminRole.role_id }); await entries[0].reload(); await entries[1].reload();
+    assert.equal(entries[0].status, 'cancelled'); assert.equal(entries[1].status, 'present');
+    await profile.update({ role_id: aRole.role_id });
     const settingA = await request('/auth/preferences', a, { method: 'PUT', body: JSON.stringify({ notification_sound_enabled: false }) }); assert.equal(settingA.status, 200, JSON.stringify(settingA.body));
     const settingB = await request('/auth/preferences', b, { method: 'PUT', body: JSON.stringify({ notification_sound_enabled: true }) }); assert.equal(settingB.status, 200, JSON.stringify(settingB.body));
     assert.equal((await request('/auth/preferences', a)).body.data.user.notification_sound_enabled, false);

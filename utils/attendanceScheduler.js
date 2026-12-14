@@ -51,12 +51,12 @@ async function reconcileTenantAttendance(value) {
       absent += await sequelize.transaction(async (transaction) => {
         const member = await lockJobMember(organizationId, user_id, transaction);
         if (!member) return 0;
-        const admin = ["admin", "super_admin"].includes(member.role.role_key);
-        const entries = await Attendance.findAll({ where: admin ? { organization_id: organizationId, user_id, clock_out: null } : { ...eligible, user_id }, transaction, lock: transaction.LOCK.UPDATE });
+        const excluded = member.role.role_key === "super_admin";
+        const entries = await Attendance.findAll({ where: excluded ? { organization_id: organizationId, user_id, clock_out: null } : { ...eligible, user_id }, transaction, lock: transaction.LOCK.UPDATE });
         let count = 0;
         for (const entry of entries) {
           let values, action;
-          if (admin) {
+          if (excluded) {
             values = { auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", clock_out_source: null } : {}) };
             action = "attendance.cancelled";
           } else if (entry.auto_clock_out_at && new Date(entry.auto_clock_out_at) <= now.toDate() && new Date(entry.clock_in) <= new Date(entry.auto_clock_out_at)) {
@@ -87,8 +87,8 @@ async function reconcileUnclosedAttendance(value) {
       // therefore either precede reconciliation or cancel the remaining session.
       const user = await User.findByPk(user_id, { paranoid: false, transaction, lock: { level: transaction.LOCK.UPDATE, of: User }, skipLocked: true });
       if (!user) return 0;
-      if (require("./personalWorkforce").isAdmin(user)) {
-        await require("./personalWorkforce").cancelAdminAttendance(user_id, transaction);
+      if (require("./personalWorkforce").isSuperAdmin(user)) {
+        await require("./personalWorkforce").cancelSuperAdminAttendance(user_id, transaction);
         return 0;
       }
       const entries = await Attendance.findAll({ where: { ...eligible, user_id }, transaction, lock: transaction.LOCK.UPDATE, skipLocked: true });

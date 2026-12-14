@@ -28,7 +28,8 @@ else {
     await db.createSchema(schema); await db.sync();
     orgA = await m.Organization.create({ slug: 'a', name: 'A' }); orgB = await m.Organization.create({ slug: 'b', name: 'B' });
     archived = await m.Organization.create({ slug: 'archived', name: 'Archived', status: 'archived' });
-    const adminA = await m.Role.create({ organization_id: orgA.organization_id, role_key: 'admin', name: 'Admin' });
+    // The Super Admin has no personal attendance, so A's session is cancelled while B's runs on.
+    const adminA = await m.Role.create({ organization_id: orgA.organization_id, role_key: 'super_admin', name: 'Super Admin' });
     const staffB = await m.Role.create({ organization_id: orgB.organization_id, role_key: 'staff', name: 'Staff' });
     const staffC = await m.Role.create({ organization_id: archived.organization_id, role_key: 'staff', name: 'Staff' });
     shared = await m.User.create({ email: 'shared-jobs@example.test', role_id: adminA.role_id });
