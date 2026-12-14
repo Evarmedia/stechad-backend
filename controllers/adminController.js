@@ -1274,7 +1274,7 @@ const inviteProjectManager = async (req, res) => {
 
     // const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
 
-    const expires_at = new Date(Date.now() + 1 * 60 * 60 * 1000); // 1 hour
+    const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
     const employee_id = await generateUniqueEmployeeId({ transaction });
 
     const invitedUser = await Invite.create({
