@@ -51,7 +51,7 @@ async function context(organizationId, key = 'hr', transaction) {
   if (!subscription || !plan) throw d.fail(403, 'SUBSCRIPTION_REQUIRED');
   const pending = subscription.pending_plan_id && await m.BillingPlan.findByPk(subscription.pending_plan_id, { transaction });
   // A scheduled free downgrade becomes effective on time even without a timer.
-  const freeDue = pending && !d.paidPlan(pending) && +new Date(subscription.period_end) <= Date.now() && !subscription.cancel_at_period_end && subscription.status !== 'suspended';
+  const freeDue = pending && d.pendingDueAt(subscription) && !d.paidPlan(pending) && +new Date(subscription.period_end) <= Date.now() && !subscription.cancel_at_period_end && subscription.status !== 'suspended';
   // An ended trial falls back to HR Free when everyone using HR fits, even before the runner records it.
   const fallback = await trialFallback(subscription, transaction);
   const effectivePlan = fallback || (freeDue ? pending : plan);
@@ -88,7 +88,7 @@ async function seatCount(organizationId, key = 'hr', transaction) {
 async function seatLimit(organizationId, current, transaction) {
   const row = current.subscription, limits = [];
   if (row.seat_quantity !== null) limits.push({ seats: row.seat_quantity, message: seats => `All ${seats} seats on your plan are in use. Add seats or remove someone first.` });
-  if (row.pending_plan_id && row.pending_seat_quantity !== null) limits.push({ seats: row.pending_seat_quantity, message: seats => `Your plan changes to ${seats} seats on ${new Date(row.period_end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}, and every assignment must fit it.` });
+  if (row.pending_plan_id && row.pending_seat_quantity !== null) limits.push({ seats: row.pending_seat_quantity, message: seats => `Your plan changes to ${seats} seats on ${d.pendingEffectiveAt(row).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}, and every assignment must fit it.` });
   const checkout = await m.BillingInvoice.findOne({ where: { organization_id: organizationId, subscription_id: row.subscription_id, purpose: 'initial', status: 'open' }, transaction });
   if (checkout?.seat_quantity != null && await m.BillingPayment.count({ where: { invoice_id: checkout.invoice_id, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) limits.push({ seats: checkout.seat_quantity, message: seats => `A payment for a plan with ${seats} seats is in progress. Wait for it to finish, or check its status in Billing.` });
   return limits.reduce((low, entry) => (!low || entry.seats < low.seats ? entry : low), null);
@@ -155,7 +155,7 @@ async function summary(actor, organizationId, { platformRead = false } = {}) {
   const data = [];
   for (const row of subscriptions) {
     const current = await context(organizationId, row.product_key);
-    data.push({ ...row.get({ plain: true }), payment_method_id: undefined, status: current.state.status, stored_status: row.status, can_access: current.state.allowed, grace_end: current.state.grace_end || null, plan: planView(current.plan), pending_plan: current.pending ? planView(current.pending) : null, seats_used: await seatCount(organizationId, row.product_key), usage: await require('./usage').usageView(row), has_payment_method: Boolean(row.payment_method_id), payment_mode: await paymentMode(row) });
+    data.push({ ...row.get({ plain: true }), payment_method_id: undefined, status: current.state.status, stored_status: row.status, can_access: current.state.allowed, grace_end: current.state.grace_end || null, plan: planView(current.plan), pending_plan: current.pending ? planView(current.pending) : null, pending_effective_at: d.pendingEffectiveAt(row), plan_move: Boolean(row.pending_not_before), seats_used: await seatCount(organizationId, row.product_key), usage: await require('./usage').usageView(row), has_payment_method: Boolean(row.payment_method_id), payment_mode: await paymentMode(row) });
   }
   const account = await m.BillingAccount.findOne({ where: { organization_id: organizationId } });
   const modes = await settledModes({ organization_id: organizationId });
@@ -171,7 +171,7 @@ async function trial(actor, organizationId, input) {
     const seats = d.seatsFor(plan, input.seats);
     await assertFits(organizationId, seats, transaction);
     const now = new Date(), end = new Date(+now + plan.trial_days * d.DAY);
-    await current.subscription.update({ plan_id: plan.plan_id, seat_quantity: seats, status: 'trialing', trial_used: true, trial_end: end, period_start: now, period_end: end, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: current.subscription.renewal_consent_revision + 1, revision: current.subscription.revision + 1 }, { transaction });
+    await current.subscription.update({ plan_id: plan.plan_id, seat_quantity: seats, status: 'trialing', trial_used: true, trial_end: end, period_start: now, period_end: end, pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: current.subscription.renewal_consent_revision + 1, revision: current.subscription.revision + 1 }, { transaction });
     await history(current.subscription, 'trial.started', { plan_id: plan.plan_id, ends_at: end }, actor, transaction);
     return { subscription_id: current.subscription.subscription_id, trial_end: end };
   });
@@ -181,6 +181,10 @@ async function prepareTermsChange(subscription, transaction) {
   if (invoices.length && await m.BillingPayment.count({ where: { invoice_id: { [Op.in]: invoices.map(row => row.invoice_id) }, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'Reconcile the existing payment before changing subscription terms');
   await m.BillingInvoice.update({ status: 'void' }, { where: { subscription_id: subscription.subscription_id, purpose: 'initial', status: 'open' }, transaction });
 }
+function movePending(current) {
+  const day = d.pendingEffectiveAt(current.subscription).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  return d.fail(409, 'BILLING_PLAN_MOVE_SCHEDULED', `Your plan moves to ${current.pending?.name || 'a newer version'} on ${day}. Choose another plan or cancel instead.`);
+}
 async function change(actor, organizationId, input) {
   return db.transaction(async transaction => {
     const current = await prepare(actor, organizationId, transaction), row = current.subscription;
@@ -188,18 +192,21 @@ async function change(actor, organizationId, input) {
     if (d.paidPlan(current.plan) && !['trialing', 'canceled'].includes(row.status) && +new Date(row.period_end) <= Date.now()) throw d.fail(409, 'BILLING_RENEWAL_PENDING', 'Settle the current renewal before changing its terms');
     if (input.clear === true) {
       if (current.plan.plan_id === d.LEGACY_PLAN_ID && row.pending_plan_id) throw d.fail(409, 'BILLING_LEGACY_ENDING', 'STECHAD support scheduled the end of Preserved legacy HR; contact them to change it');
-      await row.update({ pending_plan_id: null, pending_seat_quantity: null, revision: row.revision + 1 }, { transaction });
+      if (row.pending_not_before) throw movePending(current);
+      await row.update({ pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null, revision: row.revision + 1 }, { transaction });
       await history(row, 'change.cleared', {}, actor, transaction); return {};
     }
     const plan = await publicPlan(input.plan_id, transaction), seats = d.seatsFor(plan, input.seats);
+    // During a plan move's notice any other plan can be chosen, but not the version being retired.
+    if (row.pending_not_before && plan.plan_id === current.plan.plan_id) throw movePending(current);
     await assertFits(organizationId, seats, transaction);
     if (!d.paidPlan(current.plan) || row.status === 'trialing' || !current.state.allowed) {
       if (d.paidPlan(plan)) throw d.fail(409, 'BILLING_CHECKOUT_REQUIRED');
       const now = new Date();
       // Selecting another free version or seat count never resets metered usage.
       const anchor = !d.paidPlan(current.plan) ? { period_start: row.period_start, period_end: row.period_end } : { period_start: now, period_end: d.monthAfter(now) };
-      await row.update({ plan_id: plan.plan_id, seat_quantity: seats, status: row.status === 'suspended' ? 'suspended' : 'active', ...anchor, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
-    } else await row.update({ pending_plan_id: plan.plan_id, pending_seat_quantity: seats, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
+      await row.update({ plan_id: plan.plan_id, seat_quantity: seats, status: row.status === 'suspended' ? 'suspended' : 'active', ...anchor, trial_end: null, pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
+    } else await row.update({ pending_plan_id: plan.plan_id, pending_seat_quantity: seats, pending_not_before: null, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
     await history(row, 'change.selected', { plan_id: plan.plan_id, seats, effective_at: row.pending_plan_id ? row.period_end : row.period_start }, actor, transaction);
     return { effective_at: row.pending_plan_id ? row.period_end : row.period_start };
   });
@@ -214,7 +221,8 @@ async function cancel(actor, organizationId, input) {
     if (input.cancel && +new Date(row.period_end) <= Date.now()) {
       await m.BillingInvoice.update({ status: 'void' }, { where: { subscription_id: row.subscription_id, purpose: 'renewal', status: 'open' }, transaction });
     }
-    await row.update({ cancel_at_period_end: input.cancel, pending_plan_id: null, pending_seat_quantity: null, auto_renew: input.cancel ? false : row.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
+    // Cancelling keeps a scheduled plan move, so undoing the cancellation cannot skip it.
+    await row.update({ cancel_at_period_end: input.cancel, ...(row.pending_not_before ? {} : { pending_plan_id: null, pending_seat_quantity: null }), auto_renew: input.cancel ? false : row.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
     await history(row, input.cancel ? 'cancellation.scheduled' : 'cancellation.cleared', { effective_at: row.period_end }, actor, transaction);
     if (input.cancel) await require('./renewals').advanceLocked(row, transaction);
     return { effective_at: row.period_end };

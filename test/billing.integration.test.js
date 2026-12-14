@@ -63,6 +63,8 @@ else {
     await require('../migrations/20261212130000-billing-payment-expired').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261214120000-billing-plan-edits').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261214120000-billing-plan-edits').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261214170000-billing-plan-moves').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261214170000-billing-plan-moves').up(db.getQueryInterface(), Sequelize);
     assert.equal((await migration('dry-run')).completed, false); assert.equal((await migration('apply')).ok, true);
     const express = require('express'); const dependency = express(); dependency.use(express.json());
     dependency.use(async (req, res) => {
@@ -235,7 +237,7 @@ else {
       assert.equal(removed.status, 200, JSON.stringify(removed)); assert.equal(await m.BillingPlan.findByPk(id), null);
     }
     assert.ok(await m.IdentityAuditLog.findOne({ where: { action: 'platform.billing.plan_deleted', target_id: draftId } }));
-    function terms(row) { const { plan_id: ignored, product_key: skip, visibility, available, in_use, created_at, updated_at, ...values } = row; return values; }
+    function terms(row) { const { plan_id: ignored, product_key: skip, visibility, available, in_use, moving_here, created_at, updated_at, ...values } = row; return values; }
   });
   test('concurrent assignments and membership restoration obey purchased and pending seat capacity', async () => {
     const access = (await request(`/organizations/${org.organization_id}/products/hr/access`)).data;
@@ -754,6 +756,84 @@ else {
       await runner.run(); await runner.run();
       const ended = invitationMessages.filter(mail => mail.replacements?.organization === 'trial-ended-email');
       assert.equal(ended.length, 1); assert.equal(ended[0].subject, 'Your Fixture Professional trial has ended');
+    } finally { if (previous === undefined) delete process.env.BILLING_EMAILS_ENABLED; else process.env.BILLING_EMAILS_ENABLED = previous; }
+  });
+  test('a plan move takes subscribers to the newest version at the first renewal after 30 days of notice', async () => {
+    const DAY = 86400000, previous = process.env.BILLING_EMAILS_ENABLED; process.env.BILLING_EMAILS_ENABLED = 'true';
+    try {
+      const publish = async (version, extra) => { const response = await request('/platform/billing/products/hr/plans', { ...template, plan_key: 'movable', version, name: 'Movable', reason: 'Move fixture', ...extra }, 'POST', operator, null); assert.equal(response.status, 200, JSON.stringify(response)); return response.data.plan; };
+      const v1 = await publish(1, { max_seats: 30 });
+      const orgs = {};
+      for (const key of ['mover', 'own', 'trial', 'big']) { orgs[key] = await organization(`move-${key}`); await activate(orgs[key].organization_id); }
+      const row = key => m.BillingSubscription.findOne({ where: { organization_id: orgs[key].organization_id } });
+      const soon = new Date(Date.now() + 5 * DAY), started = new Date(Date.now() - 25 * DAY);
+      await (await row('mover')).update({ plan_id: v1.plan_id, seat_quantity: 3, status: 'active', period_start: started, period_end: soon, auto_renew: true });
+      await (await row('own')).update({ plan_id: v1.plan_id, seat_quantity: 3, status: 'active', period_start: started, period_end: soon, pending_plan_id: plan.plan_id, pending_seat_quantity: 3 });
+      await (await row('trial')).update({ plan_id: v1.plan_id, seat_quantity: 3, status: 'trialing', trial_used: true, trial_end: soon, period_start: started, period_end: soon });
+      await (await row('big')).update({ plan_id: v1.plan_id, seat_quantity: 25, status: 'active', period_start: started, period_end: soon });
+      const v2 = await publish(2, { base_amount_minor: 150000, max_seats: 20 });
+      const move = `/platform/billing/plans/${v2.plan_id}/move`;
+
+      // Preview names who moves and who is skipped, and why; only billing managers may see it.
+      assert.equal((await request(move, undefined, 'GET', owner, null)).status, 403);
+      const preview = (await request(move, undefined, 'GET', operator, null)).data;
+      assert.deepEqual(preview.moving.map(entry => [entry.organization_name, entry.seats, entry.price_from, entry.price_to]), [['move-mover', 3, 100000, 150000]]);
+      assert.deepEqual(Object.fromEntries(preview.skipped.map(entry => [entry.organization_name, entry.reason])), { 'move-own': 'own_change', 'move-trial': 'trial', 'move-big': 'seats' });
+      assert.equal(preview.notice_days, 30);
+      assert.equal((await request(move, {}, 'POST', operator, null)).code, 'AUDIT_REASON_REQUIRED');
+      assert.equal((await request(`/platform/billing/plans/${v1.plan_id}/move`, { reason: 'No older versions' }, 'POST', operator, null)).code, 'BILLING_PLAN_MOVE_EMPTY');
+      const scheduled = await request(move, { reason: 'Retire version 1' }, 'POST', operator, null);
+      assert.equal(scheduled.status, 200, JSON.stringify(scheduled)); assert.equal(scheduled.data.scheduled, 1);
+      assert.equal((await request(move, { reason: 'Again' }, 'POST', operator, null)).code, 'BILLING_PLAN_MOVE_EMPTY');
+
+      // The higher price pauses automatic renewal; the move waits for the renewal after the notice ends.
+      const mover = await row('mover'); assert.equal(mover.pending_plan_id, v2.plan_id); assert.equal(mover.auto_renew, false);
+      assert.ok(Math.abs(+mover.pending_not_before - (Date.now() + 30 * DAY)) < 60000);
+      const id = orgs.mover.organization_id, summary = (await subscribed(id));
+      assert.equal(summary.plan_move, true); assert.equal(summary.pending_plan.plan_id, v2.plan_id);
+      assert.equal(new Date(summary.pending_effective_at).toISOString(), require('../services/billing/domain').monthAfter(soon).toISOString());
+      assert.equal((await request('/platform/billing/plans', undefined, 'GET', operator, null)).data.plans.find(entry => entry.plan_id === v2.plan_id).moving_here, 1);
+
+      // During notice: another plan or cancelling is fine; clearing the move or re-picking version 1 is not.
+      assert.equal((await request(base(id) + '/products/hr/changes', { clear: true }, 'POST', owner, id)).code, 'BILLING_PLAN_MOVE_SCHEDULED');
+      assert.equal((await request(base(id) + '/products/hr/changes', { plan_id: v1.plan_id, seats: 3 }, 'POST', owner, id)).code, 'BILLING_PLAN_MOVE_SCHEDULED');
+      assert.equal((await request(base(id) + '/products/hr/cancellation', { cancel: true }, 'POST', owner, id)).status, 200);
+      assert.equal((await row('mover')).pending_plan_id, v2.plan_id, 'cancelling keeps the move');
+      assert.equal((await request(base(id) + '/products/hr/cancellation', { cancel: false }, 'POST', owner, id)).status, 200);
+      assert.equal((await row('mover')).pending_plan_id, v2.plan_id, 'undoing the cancellation cannot skip the move');
+
+      // One email per subscription per notice, to the billing contact and owners.
+      const mail = () => invitationMessages.filter(message => message.replacements?.organization === 'move-mover');
+      await require('../services/billing/planMoves').runEmails(); await require('../services/billing/planMoves').runEmails();
+      assert.equal(mail().length, 1); assert.match(mail()[0].replacements.message, /moves from version 1 of Movable to the current version of Movable/);
+      assert.match(mail()[0].replacements.message, /Automatic renewal is paused/);
+
+      // A renewal before the notice ends renews version 1 and keeps the move, also once paid.
+      await (await row('mover')).update({ period_end: new Date(Date.now() - 1000), last_billing_check_at: null });
+      await require('../services/billing/renewals').advanceOrganization(id);
+      const renewal = await m.BillingInvoice.findOne({ where: { organization_id: id, purpose: 'renewal' } });
+      assert.equal(renewal.plan_id, v1.plan_id); assert.equal((await row('mover')).pending_plan_id, v2.plan_id);
+      const paid = await request(base(id) + '/invoices/' + renewal.invoice_id + '/payments', { provider_key: 'paystack', auto_renew: false }, 'POST', owner, id); assert.equal(paid.status, 200, JSON.stringify(paid));
+      assert.equal((await webhook(paid.data.reference, value => { value.status = 'success'; })).status, 200);
+      const renewed = await row('mover'); assert.equal(renewed.plan_id, v1.plan_id); assert.equal(renewed.pending_plan_id, v2.plan_id);
+
+      // Once the notice has run, the next renewal bills the new version.
+      await renewed.update({ pending_not_before: new Date(Date.now() - 2 * DAY), period_end: new Date(Date.now() - 1000), last_billing_check_at: null });
+      await require('../services/billing/renewals').advanceOrganization(id);
+      const moved = await m.BillingInvoice.findOne({ where: { organization_id: id, purpose: 'renewal', status: 'open' } });
+      assert.equal(moved.plan_id, v2.plan_id); assert.equal(Number(moved.amount_minor), 150000);
+
+      // Cancelling a move clears it and sends one short email.
+      await m.BillingInvoice.update({ status: 'void' }, { where: { invoice_id: moved.invoice_id } });
+      await (await row('mover')).update({ period_end: new Date(Date.now() + 10 * DAY), status: 'active', pending_not_before: new Date(Date.now() + 30 * DAY) });
+      assert.equal((await request(move, {}, 'DELETE', operator, null)).code, 'AUDIT_REASON_REQUIRED');
+      const canceled = await request(move, { reason: 'Changed our mind' }, 'DELETE', operator, null);
+      assert.equal(canceled.status, 200, JSON.stringify(canceled)); assert.equal(canceled.data.canceled, 1);
+      assert.equal((await row('mover')).pending_plan_id, null);
+      assert.equal((await request(move, { reason: 'Nothing left' }, 'DELETE', operator, null)).code, 'BILLING_PLAN_MOVE_NONE');
+      await require('../services/billing/planMoves').runEmails();
+      assert.equal(mail().length, 2); assert.equal(mail()[1].subject, 'Your HR plan is no longer changing');
+      assert.ok(await m.IdentityAuditLog.findOne({ where: { action: 'platform.billing.plan_move_canceled', target_id: v2.plan_id } }));
     } finally { if (previous === undefined) delete process.env.BILLING_EMAILS_ENABLED; else process.env.BILLING_EMAILS_ENABLED = previous; }
   });
 }

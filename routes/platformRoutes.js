@@ -41,6 +41,9 @@ protectedRoute('post', '/billing/products/:productKey/plans', 'platform.billing.
 protectedRoute('patch', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.availability);
 protectedRoute('put', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.edit);
 protectedRoute('delete', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.remove);
+protectedRoute('get', '/billing/plans/:planId/move', 'platform.billing.manage', billingPlatform.movePreview);
+protectedRoute('post', '/billing/plans/:planId/move', 'platform.billing.manage', billingPlatform.moveSchedule);
+protectedRoute('delete', '/billing/plans/:planId/move', 'platform.billing.manage', billingPlatform.moveCancel);
 const support = require('../services/supportAccess');
 protectedRoute('post', '/organizations/:organizationId/support-access', 'platform.support.request', support.request, 201);
 protectedRoute('get', '/support-access', 'platform.support.read', support.listOwn);
