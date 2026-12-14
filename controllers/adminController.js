@@ -23,6 +23,7 @@ const {
   Notification,
 } = require("../services/hrModels");
 const { Op, fn, col, where } = require("sequelize");
+const { notOwnedBy } = require("../utils/approvalQueue");
 const sendEmail = require("../utils/sendEmail");
 const path = require("path");
 const { v4: uuidv4, validate: uuidValidate } = require("uuid");
@@ -252,18 +253,19 @@ const getWorkforce = async (req, res) => {
         ],
         order: [["name", "ASC"]],
       }),
+      // Nobody reviews their own request, so it is left out of their queue.
       LeaveRequest.findAll({
-        where: { status: "pending" },
+        where: { status: "pending", ...notOwnedBy("user_id", req.user.user_id) },
         include: [{ model: User, as: "requester", paranoid: false, attributes: ["user_id", "first_name", "last_name", "email"] }],
         order: [["created_at", "ASC"]],
       }),
       ExpenseClaim.findAll({
-        where: { status: { [Op.in]: ["pending", "approved"] } },
+        where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("user_id", req.user.user_id) },
         include: [{ model: User, as: "claimant", paranoid: false, attributes: ["user_id", "first_name", "last_name", "email"] }],
         order: [["created_at", "ASC"]],
       }),
       Invoice.findAll({
-        where: { status: { [Op.in]: ["pending", "approved", "accounts_approved"] } },
+        where: { status: { [Op.in]: ["pending", "approved", "accounts_approved"] }, ...notOwnedBy("submitted_by", req.user.user_id) },
         include: [{ model: User, as: "submitter", paranoid: false, attributes: ["user_id", "first_name", "last_name", "email"] }],
         order: [["created_at", "ASC"]],
       }),
@@ -317,7 +319,7 @@ const getWorkforce = async (req, res) => {
         permissions: user.workforce_permissions || [],
         location: browserLocation?.label || (browserLocation ? "Location consent" : user.state || user.country || "Not shared"),
         browserLocation,
-        attendance: ["admin", "super_admin"].includes(roleKey) ? "Not applicable" : presentUserIds.has(user.user_id) ? "Present" : "Not clocked in",
+        attendance: roleKey === "super_admin" ? "Not applicable" : presentUserIds.has(user.user_id) ? "Present" : "Not clocked in",
         joinedAt: user.created_at,
       });
     });
@@ -372,7 +374,7 @@ const getWorkforce = async (req, res) => {
     const activeStaff = staffDirectory.filter((member) => member.status === "Active").length;
     const latestKpiScores = kpis.map((kpi) => kpi.appraisals?.[0]?.overall_score).filter((score) => score !== undefined && score !== null).map(Number);
     const avgKpi = latestKpiScores.length ? Math.round(latestKpiScores.reduce((sum, score) => sum + score, 0) / latestKpiScores.length) : 0;
-    const trackedStaff = staffDirectory.filter((member) => member.status === "Active" && !["admin", "super_admin"].includes(member.roleKey));
+    const trackedStaff = staffDirectory.filter((member) => member.status === "Active" && member.roleKey !== "super_admin");
     const presentWorkforce = trackedStaff.filter((member) => presentUserIds.has(member.id)).length;
     const attendanceRate = trackedStaff.length ? Math.min(100, Math.round((presentWorkforce / trackedStaff.length) * 100)) : 0;
     let zoho = { configured: false, organization: null };
@@ -595,6 +597,7 @@ const reviewWorkforceApproval = async (req, res) => {
     if (!models[type] || !allowedActions[type].includes(action)) return res.status(400).json({ success: false, message: "Invalid approval type or action" });
     const record = await models[type].findOne({ where: { [idFields[type]]: request_id } });
     if (!record) return res.status(404).json({ success: false, message: "Approval request not found" });
+    if ((type === "invoice" ? record.submitted_by : record.user_id) === req.user.user_id) return res.status(403).json({ success: false, message: "Someone else must review your own request" });
     if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) {
       return res.status(409).json({ success: false, message: "This invoice has already completed accounts approval" });
     }

@@ -32,12 +32,12 @@ HRProfile.beforeSave(async (profile, options) => {
   if (process.env.PRODUCT_ACCESS_ENFORCED === 'true' && !profile.isNewRecord && profile.changed('role_id') && !options.productAssignmentWrite) throw Object.assign(new Error('HR role changes require the product assignment writer'), { status: 409, code: 'PRODUCT_ASSIGNMENT_WRITER_REQUIRED' });
   if (!profile.isNewRecord && !['role_id', 'auto_clock_out_enabled', 'auto_clock_out_time'].some((field) => profile.changed(field))) return;
   const role = await require('./Role').findOne({ where: { role_id: profile.role_id, organization_id: profile.organization_id }, transaction: options.transaction });
-  if (['admin', 'super_admin'].includes(role?.role_key)) { profile.auto_clock_out_enabled = false; profile.auto_clock_out_time = null; }
+  if (role?.role_key === 'super_admin') { profile.auto_clock_out_enabled = false; profile.auto_clock_out_time = null; }
 });
 HRProfile.afterUpdate(async (profile, options) => {
   if (!profile.changed('role_id')) return;
   const role = await require('./Role').findOne({ where: { role_id: profile.role_id, organization_id: profile.organization_id }, transaction: options.transaction });
-  if (!['admin', 'super_admin'].includes(role?.role_key)) return;
+  if (role?.role_key !== 'super_admin') return;
   const Attendance = require('./Attendance');
   const entries = await Attendance.findAll({ where: { organization_id: profile.organization_id, user_id: profile.user_id, clock_out: null }, transaction: options.transaction, ...(options.transaction ? { lock: options.transaction.LOCK.UPDATE } : {}) });
   for (const entry of entries) await entry.update({ auto_clock_out_at: null, ...(!['absent', 'cancelled'].includes(entry.status) ? { status: 'cancelled', clock_out_source: null } : {}) }, { transaction: options.transaction });
