@@ -105,4 +105,4 @@ async function run({ limit = 100 } = {}) {
   }
   return { sent, failed };
 }
-module.exports = { run, notice, recipients };
+module.exports = { run, notice, recipients, deliver, billingLink };

@@ -50,7 +50,10 @@ async function usedPlanIds(planIds, transaction) {
 }
 async function catalog() {
   const plans = await subscriptions.plans(undefined, true), used = await usedPlanIds(plans.map((plan) => plan.plan_id));
-  return { plans: plans.map((plan) => ({ ...plan, in_use: used.has(plan.plan_id) })), features: d.FEATURES };
+  // How many subscriptions a scheduled plan move will bring to each version.
+  const moving = await m.BillingSubscription.findAll({ where: { pending_not_before: { [Op.ne]: null } }, attributes: ['pending_plan_id', [db.fn('COUNT', db.col('subscription_id')), 'count']], group: ['pending_plan_id'], raw: true });
+  const counts = new Map(moving.map((row) => [row.pending_plan_id, Number(row.count)]));
+  return { plans: plans.map((plan) => ({ ...plan, in_use: used.has(plan.plan_id), moving_here: counts.get(plan.plan_id) || 0 })), features: d.FEATURES };
 }
 async function editablePlan(planId, transaction) {
   require('../productAccess').uuid(planId);
@@ -76,6 +79,10 @@ async function edit(req) {
     return { plan: { ...subscriptions.planView(plan), in_use: used } };
   });
 }
+const planMoves = require('./planMoves');
+const movePreview = (req) => planMoves.preview(req);
+const moveSchedule = (req) => planMoves.schedule(req, mutate);
+const moveCancel = (req) => planMoves.cancel(req, mutate);
 async function remove(req) {
   return mutate(req, 'platform.billing.manage', async (transaction, reason) => {
     const { plan, used } = await editablePlan(req.params.planId, transaction);
@@ -142,7 +149,7 @@ async function legacy(req) {
       if (open.length && await m.BillingPayment.count({ where: { invoice_id: { [Op.in]: open.map(invoice => invoice.invoice_id) }, status: { [Op.in]: ['initializing', 'pending', 'unknown'] } }, transaction })) throw d.fail(409, 'BILLING_PAYMENT_PENDING', 'A payment is in progress for this organization; wait for it to finish or expire');
       for (const invoice of open) await invoice.update({ status: 'void' }, { transaction });
       const now = new Date();
-      await row.update({ plan_id: d.LEGACY_PLAN_ID, seat_quantity: null, status: row.status === 'suspended' ? 'suspended' : 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
+      await row.update({ plan_id: d.LEGACY_PLAN_ID, seat_quantity: null, status: row.status === 'suspended' ? 'suspended' : 'active', period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null, cancel_at_period_end: false, auto_renew: false, renewal_consent_revision: row.renewal_consent_revision + 1, revision: row.revision + 1 }, { transaction });
       await audit('platform.legacy_granted', { voided_invoice_ids: open.map(invoice => invoice.invoice_id) });
       return { subscription_id: row.subscription_id, legacy: true, effective_at: now };
     }
@@ -150,9 +157,9 @@ async function legacy(req) {
     if (!free) throw d.fail(409, 'BILLING_FREE_PLAN_REQUIRED');
     const seats = free.max_seats ?? free.included_seats, used = await subscriptions.seatCount(row.organization_id, req.params.productKey, transaction);
     if (used > seats) throw d.fail(409, 'SUBSCRIPTION_SEAT_LIMIT', `${used} people use HR in this organization; ${free.name} allows ${seats}. Ask them to reduce HR seats or buy a plan first.`);
-    await row.update({ pending_plan_id: free.plan_id, pending_seat_quantity: seats, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
+    await row.update({ pending_plan_id: free.plan_id, pending_seat_quantity: seats, pending_not_before: null, cancel_at_period_end: false, revision: row.revision + 1 }, { transaction });
     await audit('platform.legacy_ended', { plan_id: free.plan_id, seats, effective_at: row.period_end });
     return { subscription_id: row.subscription_id, legacy: false, effective_at: row.period_end };
   });
 }
-module.exports = { provider, publish, availability, edit, remove, catalog, status, legacy };
+module.exports = { provider, publish, availability, edit, remove, catalog, movePreview, moveSchedule, moveCancel, status, legacy };

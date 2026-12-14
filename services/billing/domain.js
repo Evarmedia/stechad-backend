@@ -70,6 +70,15 @@ function recurringLines(plan, seats) {
   if (extra) lines.push({ kind: 'seats', description: 'Additional product seats', quantity: extra, unit_amount_minor: amount(plan.seat_amount_minor), amount_minor: integer(extra * amount(plan.seat_amount_minor), 'seat total') });
   return lines;
 }
+// A platform plan move applies at the first renewal on or after its notice ends; a customer's own
+// scheduled change (no date) applies at the next renewal.
+function pendingDueAt(row, renewalAt = row.period_end) { return !row.pending_plan_id ? false : !row.pending_not_before || +new Date(row.pending_not_before) <= +new Date(renewalAt); }
+function pendingEffectiveAt(row) {
+  if (!row.pending_plan_id) return null;
+  let at = new Date(row.period_end);
+  if (row.pending_not_before) while (+at < +new Date(row.pending_not_before)) at = monthAfter(at);
+  return at;
+}
 function total(lines) { return integer(lines.reduce((sum, line) => sum + amount(line.amount_minor), 0), 'invoice total'); }
 function accessState(subscription, plan, now = new Date()) {
   if (!subscription) return { allowed: false, status: 'missing' };
@@ -83,4 +92,4 @@ function accessState(subscription, plan, now = new Date()) {
   const graceEnd = end + plan.grace_days * DAY;
   return { allowed: time < graceEnd, status: time < graceEnd ? 'past_due' : 'suspended', grace_end: new Date(graceEnd) };
 }
-module.exports = { featureEnabled, FREE_PLAN_ID, LEGACY_PLAN_ID, FEATURES, METERS, MAX_AMOUNT, DAY, integer, amount, text, monthAfter, defaultFeatures, planValues, paidPlan, seatsFor, recurringLines, total, accessState, fail };
+module.exports = { pendingDueAt, pendingEffectiveAt, featureEnabled, FREE_PLAN_ID, LEGACY_PLAN_ID, FEATURES, METERS, MAX_AMOUNT, DAY, integer, amount, text, monthAfter, defaultFeatures, planValues, paidPlan, seatsFor, recurringLines, total, accessState, fail };
