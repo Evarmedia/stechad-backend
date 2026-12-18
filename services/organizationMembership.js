@@ -7,7 +7,7 @@ const uuid = (id) => { if (!isUUID(id)) throw fail('Invalid organization identif
 // Active organizations, plus deactivated ones for their owners (who can reactivate, export or delete them).
 async function listOrganizations(userId, transaction) {
   const rows = await OrganizationMembership.findAll({ where: { user_id: userId, status: 'active', [Op.or]: [{ '$organization.status$': 'active' }, { '$organization.status$': 'deactivated', membership_role: 'owner' }] }, include: [{ model: Organization, as: 'organization', required: true }], order: [['created_at', 'ASC']], transaction });
-  return rows.map((m) => ({ organization_id: m.organization_id, name: m.organization.name, slug: m.organization.slug, status: m.organization.status, membership_id: m.membership_id, membership_role: m.membership_role, membership_status: m.status }));
+  return rows.map((m) => ({ organization_id: m.organization_id, name: m.organization.name, slug: m.organization.slug, status: m.organization.status, deactivated_at: m.organization.deactivated_at, membership_id: m.membership_id, membership_role: m.membership_role, membership_status: m.status }));
 }
 // `deactivated: true` also accepts a deactivated organization, for its owners only.
 async function requireMembership(userId, organizationId, { transaction, manage = false, deactivated = false } = {}) {
