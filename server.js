@@ -151,6 +151,7 @@ app.use('/api/platform', require('./routes/platformRoutes'));
 app.use('/api', require('./routes/productRoutes'));
 app.use('/api', require('./routes/billingRoutes'));
 app.use('/api/organizations', require('./routes/organizationRoutes'));
+app.use('/api/account', require('./routes/accountRoutes'));
 hr.mountRoutes(app);
 // Link previews for chat and social bots, outside /api because the frontend host redirects /talent/* here.
 app.use('/talent', require('./routes/talentPreviewRoutes'));
@@ -220,6 +221,7 @@ const startServer = async () => {
     hr.startSchedulers();
     require('./services/billing/renewals').startScheduler();
     require('./services/demoRequests').startScheduler();
+    require('./services/dataExport').startScheduler();
 
     server.listen(PORT, () => {
       console.log(`Running in ${process.env.NODE_ENV} mode`);

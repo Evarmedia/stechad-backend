@@ -387,4 +387,8 @@ SupportAccessGrant.belongsTo(Organization, { foreignKey: 'organization_id', as: 
 SupportAccessGrant.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
 module.exports.SupportAccessGrant = SupportAccessGrant;
 module.exports.DemoRequest = require('./DemoRequest');
+const DataExport = require('./DataExport');
+DataExport.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
+DataExport.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
+module.exports.DataExport = DataExport;
 Object.assign(module.exports, require('./TalentPage'));
