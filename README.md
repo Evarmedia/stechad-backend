@@ -405,7 +405,7 @@ On Render (Web Service):
 
 `TRUST_PROXY` is the number of proxy hops in front of the app (default `1` in production, none elsewhere). Rate limits and `https` links depend on it. If rate limits act on the proxy's address instead of each visitor's, raise it.
 
-Link previews: the frontend host redirects chat and social bots asking for `/talent/:slug` or `/talent/:slug/jobs/:jobId` to the same path here. The backend answers with a small HTML page of Open Graph tags, whose canonical address is `FRONTEND_PROD_URL` (else `FRONTEND_URL`).
+Link previews: the frontend host redirects chat and social bots asking for `/talent/:slug` or `/talent/:slug/jobs/:jobId` to the same path here. The backend answers with a small HTML page of Open Graph tags, whose canonical address is `FRONTEND_PROD_URL` (else `FRONTEND_URL`). Image addresses use `BACKEND_PROD_URL` (else `BACKEND_URL`, then Render's `RENDER_EXTERNAL_URL`). If the talent page lookup takes longer than 2.5 seconds or fails, bots get a plain preview cached for 30 seconds.
 
 Recommended production checks:
 
@@ -430,11 +430,13 @@ Setup:
 Restore (into a new or empty database, never straight over production):
 
 ```bash
-gh run download <run-id> --repo Evarmedia/stechad-backend   # or download the artifact from the run page
+gh run download <run-id> --name stechad-public-<time> --repo Evarmedia/stechad-backend   # or download it from the run page and unzip
 gpg --decrypt --output backup.dump stechad-public-<time>.dump.gpg
 pg_restore --list backup.dump | head                         # check what it holds
 pg_restore --no-owner --no-privileges --dbname "<target-database-url>" backup.dump
 ```
+
+The copy holds the app schema only. Restore it into a database that already has the extensions the app uses (a new Supabase project does), and point `DATABASE_URL` at it only after checking the data.
 
 Once Supabase Pro's daily backups are on, the workflow can stay as an off-site copy or be disabled.
 

@@ -34,31 +34,45 @@ ${meta('name', 'twitter:title', preview.title)}${meta('name', 'twitter:descripti
 </head><body><h1>${escape(preview.title)}</h1><p>${escape(preview.description)}</p><p><a href="${escape(preview.url)}">Open the page</a></p></body></html>`;
 }
 
-// The app origin people open (the shared link), not the backend that answers the bot.
-function appOrigin(env = process.env) {
-  for (const value of [env.FRONTEND_PROD_URL, env.FRONTEND_URL]) {
+// The first valid origin among the given addresses.
+function originOf(...values) {
+  for (const value of values) {
     try { if (value) return new URL(value).origin; } catch { /* try the next one */ }
   }
   return null;
 }
+// The app origin people open (the shared link), not the backend that answers the bot.
+const appOrigin = (env = process.env) => originOf(env.FRONTEND_PROD_URL, env.FRONTEND_URL);
+// The backend's own public origin, for image addresses: configured, so a forged Host header can't
+// change what a publicly cached preview points at. The request's origin is only a last resort.
+const backendOrigin = (env = process.env, requestOrigin = null) => originOf(env.BACKEND_PROD_URL, env.BACKEND_URL, env.RENDER_EXTERNAL_URL, requestOrigin);
 
-const notFound = (error) => error?.status === 404;
+const LOOKUP_TIMEOUT_MS = 2500;
+// A missing or hidden page (404) is a normal answer; anything else, or a slow database, is a failure.
+function lookup(work) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Talent page lookup timed out')), LOOKUP_TIMEOUT_MS); });
+  return Promise.race([work().catch((error) => { if (error?.status === 404) return null; throw error; }), timeout]).finally(() => clearTimeout(timer));
+}
 
-// Returns { status, html, maxAge, noindex }. `pages` is the talent page service (injected for tests).
-async function render({ slug, jobId, apiOrigin, origin }, pages = require('./talentPage')) {
-  const base = origin || apiOrigin;
+// Returns { status, html, maxAge, noindex }. `pages` is the talent page service and `env` the
+// configuration (both injected for tests).
+async function render({ slug, jobId, requestOrigin }, pages = require('./talentPage'), env = process.env) {
+  const apiOrigin = backendOrigin(env, requestOrigin);
+  const base = appOrigin(env) || apiOrigin;
   if (typeof slug !== 'string' || !SLUG.test(slug) || slug.length > 100 || (jobId != null && !ID.test(jobId))) return result(previewFor({ page: null, pageUrl: `${base}/` }), 60);
   // The shared link without its query, so a personal invite code never becomes the canonical address.
   const pageUrl = `${base}/talent/${slug}${jobId ? `/jobs/${jobId}` : ''}`;
   try {
-    const page = await pages.publicView(slug).catch((error) => { if (notFound(error)) return null; throw error; });
-    const job = page && jobId ? (await pages.publicJob(slug, jobId).catch((error) => { if (notFound(error)) return null; throw error; }))?.job ?? null : null;
+    const page = await lookup(() => pages.publicView(slug));
+    const job = page && jobId ? (await lookup(() => pages.publicJob(slug, jobId)))?.job ?? null : null;
     return result(previewFor({ page, job, pageUrl, apiOrigin }), 300);
-  } catch {
+  } catch (error) {
+    console.error('Talent page preview failed:', error.message);
     // Storage is slow or down: a plain preview now, and a fresh try soon.
     return result({ status: 200, title: 'Talent pool | STECHAD', description: DEFAULT_DESCRIPTION, url: pageUrl, image: null, noindex: false }, 30);
   }
 }
 const result = (preview, maxAge) => ({ status: preview.status, html: previewHtml(preview), maxAge, noindex: preview.noindex });
 
-module.exports = { escape, plain, previewFor, previewHtml, appOrigin, render };
+module.exports = { plain, appOrigin, backendOrigin, render, LOOKUP_TIMEOUT_MS };

@@ -7,20 +7,17 @@ const preview = require('../services/talentPreview');
 const router = express.Router();
 router.use(rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }));
 
-async function send(req, res) {
-  const { status, html, maxAge, noindex } = await preview.render({
-    slug: req.params.slug,
-    jobId: req.params.jobId,
-    apiOrigin: `${req.protocol}://${req.get('host')}`,
-    origin: preview.appOrigin(),
-  });
-  res.status(status).set({
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': `public, max-age=${maxAge}, stale-while-revalidate=600`,
-    'X-Robots-Tag': noindex ? 'noindex' : 'all',
-  }).send(html);
+async function sendPreview(req, res, next) {
+  try {
+    const { status, html, maxAge, noindex } = await preview.render({ slug: req.params.slug, jobId: req.params.jobId, requestOrigin: `${req.protocol}://${req.get('host')}` });
+    res.status(status).set({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': `public, max-age=${maxAge}, s-maxage=${maxAge}, stale-while-revalidate=600`,
+      'X-Robots-Tag': noindex ? 'noindex' : 'all',
+    }).send(html);
+  } catch (error) { next(error); }
 }
-router.get('/:slug', send);
-router.get('/:slug/jobs/:jobId', send);
+router.get('/:slug', sendPreview);
+router.get('/:slug/jobs/:jobId', sendPreview);
 
 module.exports = router;
