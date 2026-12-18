@@ -6,6 +6,7 @@ const path = require('node:path');
 const { finished } = require('node:stream/promises');
 const { Op, QueryTypes } = require('sequelize');
 const { isUUID, runWithoutTenant } = require('./tenantContext');
+const escapeHtml = require('../utils/escapeHtml');
 
 const DAY = 24 * 60 * 60 * 1000;
 const LINK_DAYS = 7;
@@ -203,7 +204,8 @@ const bucket = () => require('../config/gcpStorage').bucket;
 const view = (row) => ({ export_id: row.export_id, kind: row.kind, status: row.status, size_bytes: row.size_bytes === null ? null : Number(row.size_bytes), created_at: row.created_at, completed_at: row.completed_at, expires_at: row.expires_at, requested_by: row.requester ? { user_id: row.requester.user_id, email: row.requester.email, first_name: row.requester.first_name, last_name: row.requester.last_name } : undefined });
 
 async function requireOwner(userId, organizationId, transaction) {
-  const membership = await require('./organizationMembership').requireMembership(userId, organizationId, { transaction });
+  // Owners can export a deactivated organization too.
+  const membership = await require('./organizationMembership').requireMembership(userId, organizationId, { transaction, deactivated: true });
   if (membership.membership_role !== 'owner') throw fail('Only organization owners can export its data', 403, 'ORGANIZATION_OWNER_REQUIRED');
   return membership;
 }
@@ -318,7 +320,7 @@ async function deliver(row, title) {
       to: user.email,
       subject: organization ? `${organization.name}'s data export is ready` : 'Your data export is ready',
       htmlFilePath: path.join(__dirname, '..', 'templates', 'dataExportReady.html'),
-      replacements: { firstName: user.first_name || 'there', title, link: `${origin}${page}`, expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
+      replacements: { firstName: escapeHtml(user.first_name || 'there'), title: escapeHtml(title), link: escapeHtml(`${origin}${page}`), expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
     }).catch((error) => console.error('Data export email failed:', error.message));
   }
 }

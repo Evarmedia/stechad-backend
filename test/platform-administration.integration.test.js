@@ -183,6 +183,12 @@ else {
     assert.equal((await request('/me')).status, 200);
     assert.equal((await request('/users/' + member.user_id, 'PATCH', { is_active: true, reason: 'Reactivate global fixture identity' })).status, 200);
     assert.equal((await request('/organizations/' + first.organization_id, 'PATCH', { status: 'active', reason: 'Reactivate A fixture' })).status, 200);
+    // An organization its owners deactivated goes back to deactivated when a suspension is lifted.
+    await models.Organization.update({ status: 'suspended', deactivated_at: new Date() }, { where: { organization_id: second.organization_id } });
+    const lifted = await request('/organizations/' + second.organization_id, 'PATCH', { status: 'active', reason: 'Lift suspension of B fixture' });
+    assert.equal(lifted.status, 200); assert.equal(lifted.data.organization.status, 'deactivated'); assert.ok(lifted.data.organization.deactivated_at);
+    assert.equal((await request('/organizations?status=deactivated')).data.organizations.length, 1);
+    await models.Organization.update({ status: 'active', deactivated_at: null }, { where: { organization_id: second.organization_id } });
   });
 
   test('operators cannot mutate privileged identities and simultaneous TOTP use succeeds only once', async () => {

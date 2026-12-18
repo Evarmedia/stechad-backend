@@ -30,6 +30,26 @@ Run the additive `20261121120000-organization-invitations.js` migration through 
 
 Verification uses disposable PostgreSQL schemas: set `MEMBERSHIP_TEST_DATABASE_URL` for the organization HTTP suite and versioned migration CLI suite; set `AUTH_TEST_DATABASE_URL` for existing email/password regression tests. SMTP is captured only at the external mail boundary. These tests cover selected/global sessions, role separation, membership suspension, management without HR, concurrent final-owner departures, invitation identity binding, unchanged existing passwords, concurrent single use, expiration, stored-digest rejection, legacy bearer compatibility, creation gating and Stechad signup provisioning. Live Google OAuth provider delivery requires configured external credentials; Google identities must supply Google's verified-email assertion before provisioning.
 
+## Deactivating and reactivating
+
+Any owner can deactivate an organization from the danger zone: `POST /api/organizations/:id/deactivate` with `{ "confirmation": "deactivate <slug>" }` (case and spacing forgiven; otherwise `400 CONFIRMATION_MISMATCH`).
+
+**While deactivated (`status: "deactivated"`, `deactivated_at` set):**
+- **Members:** the organization drops out of their `/api/auth/me` organizations, and requests return `403 MEMBERSHIP_UNAVAILABLE`. Their live connections end.
+- **Owners:** they still see it, with `status: "deactivated"`, no HR features and no role. They can use only `GET /api/organizations/:id`, the data export and `POST …/reactivate`. Settings changes return 403.
+- **Public entry points:** the talent page, public jobs, invitations and join codes behave as for any organization that isn't active (404 or invalid).
+- **Billing:** auto-renewal is turned off, stored card authorizations are deleted, and a checkout that settles afterwards saves no card. Renewals don't run. Nothing is refunded.
+- **Notice:** every member except the acting owner and talent-pool-only members is emailed. It is audited as `organization.deactivated`.
+
+**Reactivating** (`POST …/reactivate`, owners only, `409` unless deactivated) returns `plan`:
+- `continues`: the paid period was still running.
+- `moved_to_free`: the period had ended and everyone using HR fits HR Free.
+- `payment_required`: the period had ended and the team doesn't fit. The subscription gets `grace_waived`, so HR stays closed until an owner pays the renewal invoice. Paying clears it.
+
+Members are emailed, and it is audited as `organization.reactivated`.
+
+**A platform suspension wins:** owners get `409 ORGANIZATION_SUSPENDED`, and the organization leaves their list. Lifting the suspension returns it to `deactivated`.
+
 ## Business sign-up
 
 `POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` follows the same rule; other Google sign-ins keep enrolling new identities in the talent pool. `role: "talent"` sign-up is unchanged.

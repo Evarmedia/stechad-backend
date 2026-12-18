@@ -16,8 +16,18 @@ async function freePlan(productKey = 'hr', transaction) {
 }
 async function trialFallback(subscription, transaction) {
   if (subscription.status !== 'trialing' || !subscription.trial_end || +new Date(subscription.trial_end) > Date.now()) return null;
-  const free = await freePlan(subscription.product_key, transaction);
-  return free && await seatCount(subscription.organization_id, subscription.product_key, transaction) <= (free.max_seats ?? free.included_seats) ? free : null;
+  return freeFits(subscription.organization_id, subscription.product_key, transaction);
+}
+// Put a subscription on HR Free for a fresh month, clearing scheduled changes. `details` go to history.
+async function moveToFree(subscription, free, action, details, actor, transaction) {
+  const now = new Date(), seats = free.max_seats ?? free.included_seats;
+  await subscription.update({ plan_id: free.plan_id, seat_quantity: seats, status: 'active', grace_waived: false, period_start: now, period_end: d.monthAfter(now), trial_end: null, pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null, cancel_at_period_end: false, auto_renew: false, revision: subscription.revision + 1 }, { transaction });
+  await history(subscription, action, { moved_to_plan_id: free.plan_id, seats, ...details }, actor, transaction);
+}
+// Whether everyone using the product fits HR Free; returns the free plan when they do.
+async function freeFits(organizationId, key, transaction) {
+  const free = await freePlan(key, transaction);
+  return free && await seatCount(organizationId, key, transaction) <= (free.max_seats ?? free.included_seats) ? free : null;
 }
 // A person gets one free trial across every organization, as well as one per organization.
 async function trialUsedBy(actor, transaction) {
@@ -237,4 +247,4 @@ async function renewalPreference(actor, organizationId, input) {
     await row.update({ auto_renew: input.auto_renew, renewal_consent_revision: row.renewal_consent_revision + 1 }, { transaction }); await history(row, 'renewal.preference', { auto_renew: input.auto_renew }, actor, transaction); return {};
   });
 }
-module.exports = { enabledFeatures, trialUsedBy, freePlan, trialFallback, assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };
+module.exports = { enabledFeatures, trialUsedBy, freePlan, freeFits, moveToFree, trialFallback, assertFits, enabled, planView, invoiceView, history, plans, publicPlan, ensureSubscription, context, requireAccess, seatCount, assertSeats, assertMembershipRestore, manager, prepare, quote, summary, trial, change, cancel, renewalPreference, prepareTermsChange };

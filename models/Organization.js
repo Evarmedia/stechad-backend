@@ -4,7 +4,10 @@ module.exports = sequelize.define('Organization', {
   organization_id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
   slug: { type: DataTypes.STRING(100), allowNull: false, unique: true },
   name: { type: DataTypes.STRING(200), allowNull: false },
-  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'active', validate: { isIn: [['active', 'suspended', 'archived']] } },
+  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'active', validate: { isIn: [['active', 'deactivated', 'suspended', 'archived']] } },
+  // Set when an owner deactivates the organization; kept through a platform suspension.
+  deactivated_at: { type: DataTypes.DATE, allowNull: true },
+  deactivated_by_user_id: { type: DataTypes.UUID, allowNull: true },
   settings: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
   // Shared with prospective members by owners/admins; it only creates a pending
   // join request and never grants membership or product access by itself.
