@@ -23,7 +23,7 @@ router.use('/:organizationId', (req, res, next) => {
 router.use('/:organizationId/talent-page', require('./talentPageRoutes'));
 router.get('/', wrap(async (req, res) => res.json({ success: true, data: { organizations: await service.listOrganizations(req.user.user_id) } })));
 router.post('/', wrap(async (req, res) => res.status(201).json({ success: true, data: await service.createOrganization(req.user, req.body) })));
-router.get('/:organizationId', wrap(async (req, res) => { const membership = await service.requireMembership(req.user.user_id, req.params.organizationId); res.json({ success: true, data: { organization: membership.organization, can_manage: ['owner', 'admin'].includes(membership.membership_role) } }); }));
+router.get('/:organizationId', wrap(async (req, res) => { const membership = await service.requireMembership(req.user.user_id, req.params.organizationId, { deactivated: true }); res.json({ success: true, data: { organization: membership.organization, can_manage: ['owner', 'admin'].includes(membership.membership_role) } }); }));
 router.patch('/:organizationId', wrap(async (req, res) => {
   service.uuid(req.params.organizationId);
   const sequelize = require('../config/database');
@@ -49,6 +49,10 @@ router.get('/:organizationId/members', wrap(async (req, res) => {
 }));
 router.patch('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: req.body }) } })));
 router.delete('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: { status: 'removed' } }) } })));
+// Danger zone: an owner deactivates (typing "deactivate <code>") or reactivates the organization.
+const lifecycle = require('../services/organizationLifecycle');
+router.post('/:organizationId/deactivate', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.deactivate(req.user, req.params.organizationId, { confirmation: req.body?.confirmation }) })));
+router.post('/:organizationId/reactivate', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.reactivate(req.user, req.params.organizationId) })));
 // Data exports: owners only. The ZIP is built in the background; the download link is short-lived.
 const dataExports = require('../services/dataExport');
 router.get('/:organizationId/exports', wrap(async (req, res) => res.json({ success: true, data: await dataExports.list(req.user, { kind: 'organization', organizationId: req.params.organizationId }) })));

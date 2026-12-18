@@ -1,16 +1,19 @@
+const { Op } = require('sequelize');
 const { Organization, OrganizationMembership, HRProfile, Role } = require('../models');
 const sequelize = require('../config/database');
 const { isUUID, resolveTenantContext, runWithTenant, runWithoutTenant, getHRIdentity } = require('./tenantContext');
 const fail = (message, status = 403, code) => Object.assign(new Error(message), { status, code });
 const uuid = (id) => { if (!isUUID(id)) throw fail('Invalid organization identifier', 400); };
+// Active organizations, plus deactivated ones for their owners (who can reactivate, export or delete them).
 async function listOrganizations(userId, transaction) {
-  const rows = await OrganizationMembership.findAll({ where: { user_id: userId, status: 'active' }, include: [{ model: Organization, as: 'organization', where: { status: 'active' } }], order: [['created_at', 'ASC']], transaction });
+  const rows = await OrganizationMembership.findAll({ where: { user_id: userId, status: 'active', [Op.or]: [{ '$organization.status$': 'active' }, { '$organization.status$': 'deactivated', membership_role: 'owner' }] }, include: [{ model: Organization, as: 'organization', required: true }], order: [['created_at', 'ASC']], transaction });
   return rows.map((m) => ({ organization_id: m.organization_id, name: m.organization.name, slug: m.organization.slug, status: m.organization.status, membership_id: m.membership_id, membership_role: m.membership_role, membership_status: m.status }));
 }
-async function requireMembership(userId, organizationId, { transaction, manage = false } = {}) {
+// `deactivated: true` also accepts a deactivated organization, for its owners only.
+async function requireMembership(userId, organizationId, { transaction, manage = false, deactivated = false } = {}) {
   uuid(organizationId);
-  const membership = await OrganizationMembership.findOne({ where: { user_id: userId, organization_id: organizationId, status: 'active' }, include: [{ model: Organization, as: 'organization', where: { status: 'active' } }], transaction });
-  if (!membership) throw fail('Organization membership is unavailable', 403, 'MEMBERSHIP_UNAVAILABLE');
+  const membership = await OrganizationMembership.findOne({ where: { user_id: userId, organization_id: organizationId, status: 'active' }, include: [{ model: Organization, as: 'organization', where: { status: deactivated ? ['active', 'deactivated'] : 'active' } }], transaction });
+  if (!membership || (membership.organization.status === 'deactivated' && membership.membership_role !== 'owner')) throw fail('Organization membership is unavailable', 403, 'MEMBERSHIP_UNAVAILABLE');
   if (manage && !['owner', 'admin'].includes(membership.membership_role)) throw fail('Organization administrator access is required');
   return membership;
 }
@@ -51,7 +54,7 @@ async function sessionView(user, organizationId) {
       } catch (error) { if (error.status !== 403) throw error; }
     }
     // The plan's HR features, so the app shows nothing the plan doesn't include.
-    const features = active ? await require('./billing/subscriptions').enabledFeatures(active) : [];
+    const features = active && organizations.find((org) => org.organization_id === active).status === 'active' ? await require('./billing/subscriptions').enabledFeatures(active) : [];
     // Talent who joined from a talent page wait for approval with no HR access; the app shows them that.
     const pools = organizations.length ? await require('../models').Talent.findAll({ where: { user_id: user.user_id, organization_id: organizations.map((org) => org.organization_id) }, attributes: ['organization_id', 'pool_status', 'interested_job_id'] }) : [];
     // Only people whose one role is talent may leave a pool themselves (staff are removed by administrators).

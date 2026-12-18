@@ -46,7 +46,7 @@ async function migrateTenancy(client, { schema, mode }) {
       await run(`INSERT INTO ${table('organizations')} (organization_id,slug,name) VALUES ($1,'stechad','Stechad') ON CONFLICT (organization_id) DO NOTHING`, [STECHAD_ORGANIZATION_ID]);
       const bootstrap = await run(`SELECT organization_id FROM ${table('organizations')} WHERE slug='stechad'`);
       if (bootstrap.rows[0]?.organization_id !== STECHAD_ORGANIZATION_ID) throw new Error('Existing stechad organization has a conflicting identifier');
-      await addConstraint('organizations', 'organizations_status_valid', "CHECK (status IN ('active','suspended','archived'))");
+      await addConstraint('organizations', 'organizations_status_valid', "CHECK (status IN ('active','deactivated','suspended','archived'))");
       for (const name of owned) {
         if (existing.has('tenancy_migration_state')) {
           const ownership = originalColumns[name].find((column) => column.name === 'organization_id');

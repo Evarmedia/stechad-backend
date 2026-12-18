@@ -5,7 +5,7 @@ const { PERMISSIONS, ROLES } = require('./platformCatalog');
 const { fail, reason, serialize, requireAccess, authority, audit, assertSuperAdminSurvives } = require('./platformAuthorization');
 const { requireAssurance } = require('./platformMfa');
 const userFields = ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'created_at'];
-const orgFields = ['organization_id', 'slug', 'name', 'status', 'created_at'];
+const orgFields = ['organization_id', 'slug', 'name', 'status', 'deactivated_at', 'created_at'];
 const pick = (object, fields) => Object.fromEntries(fields.map((field) => [field, object[field]]));
 function pagination(query) {
   const page = query.page === undefined ? 1 : Number(query.page); const limit = query.limit === undefined ? 25 : Number(query.limit);
@@ -28,7 +28,7 @@ async function organizationDtos(rows, transaction) {
 }
 async function organizations(query) {
   const paging = pagination(query); const where = search(query, ['name', 'slug']);
-  if (query.status) { if (!['active', 'suspended', 'archived'].includes(query.status)) throw fail(400, 'INVALID_STATUS'); where.status = query.status; }
+  if (query.status) { if (!['active', 'deactivated', 'suspended', 'archived'].includes(query.status)) throw fail(400, 'INVALID_STATUS'); where.status = query.status; }
   if (query.organization_id !== undefined) where.organization_id = uuid(query.organization_id); // lets a saved link reopen one organization
   const { count, rows } = await Organization.findAndCountAll({ where, attributes: orgFields, limit: paging.limit, offset: paging.offset, order: [['created_at', 'DESC'], ['organization_id', 'ASC']] });
   return { organizations: await organizationDtos(rows), pagination: pageResult(count, paging) };
@@ -51,7 +51,8 @@ async function updateOrganization(req) {
   return mutate(req, 'platform.organizations.manage', async (transaction) => {
     const organization = await Organization.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!organization) throw fail(404, 'ORGANIZATION_NOT_FOUND');
-    const before = organization.status; await organization.update({ status: req.body.status }, { transaction });
+    // Lifting a suspension returns an organization its owners deactivated to `deactivated`.
+    const before = organization.status; await organization.update({ status: req.body.status === 'active' && organization.deactivated_at ? 'deactivated' : req.body.status }, { transaction });
     await audit(req.identity, 'platform.organization.status_changed', 'Organization', id, { previous_status: before, status: organization.status, reason: why }, transaction);
     if (organization.status === 'suspended') require('../utils/events').afterCommit(transaction, async () => {
       const memberships = await OrganizationMembership.findAll({ where: { organization_id: id }, attributes: ['user_id'] });
