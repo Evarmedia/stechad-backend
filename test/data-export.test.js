@@ -15,6 +15,8 @@ function sink() {
 test('secrets never leave the database, whatever the table calls them', () => {
   const row = { user_id: 'u1', email: 'a@example.test', password: 'x', password_hash: 'x', refresh_token: 'x', otp_code: 'x', session_version: 3, mfa_secret: 'x', recovery_codes: 'x', authorization_code: 'x', join_code: 'x', first_name: 'Ada' };
   assert.deepEqual(exporter.cleanRow(row), { user_id: 'u1', email: 'a@example.test', first_name: 'Ada' });
+  const nested = { changes: { before: { api_key: 'x', name: 'A' }, items: [{ authorization_code: 'x', amount: 5 }] }, created_at: new Date(0) };
+  assert.deepEqual(exporter.cleanRow(nested), { changes: { before: { name: 'A' }, items: [{ amount: 5 }] }, created_at: new Date(0) });
 });
 
 test('spreadsheet cells keep plain values, write objects as JSON and cut text past the Excel limit', () => {
@@ -67,4 +69,10 @@ test('chats, notifications and payment methods are not part of an organization e
   for (const table of ['chats', 'messages', 'notifications', 'billing_payment_methods']) assert.ok(!tables.includes(table), table);
   const names = exporter.ORGANIZATION_AREAS.map(([name]) => name);
   assert.equal(new Set(names).size, names.length, 'area names are unique');
+});
+
+test('a storage write error fails the archive instead of stalling the export queue', async () => {
+  const { Writable } = require('node:stream');
+  const broken = new Writable({ write(chunk, encoding, callback) { callback(Object.assign(new Error('upload refused'), { code: 'STORAGE_DOWN' })); } });
+  await assert.rejects(exporter.writeArchive({ title: 'x', areas: [{ name: 'a', rows: [{ id: 1 }] }], files: [], openFile: async () => null }, broken), { code: 'STORAGE_DOWN' });
 });

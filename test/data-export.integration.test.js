@@ -51,6 +51,19 @@ else {
     org = await m.Organization.create({ name: 'Kora Studio', slug: 'kora-studio' });
     for (const [person, membership_role] of [[owner, 'owner'], [coOwner, 'owner'], [member, 'member']]) await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: person.user_id, membership_role });
     await m.Department.create({ organization_id: org.organization_id, name: 'Operations', code: 'OPS' });
+    await m.Setting.create({ organization_id: org.organization_id, key: 'timezone', value: 'Africa/Lagos' });
+    await m.Setting.create({ organization_id: org.organization_id, key: 'smtp_password', value: 'do-not-export' });
+    // The member's own records, reached through their KPI and talent rows.
+    const kpi = await m.Kpi.create({ organization_id: org.organization_id, assigned_to_user_id: member.user_id, title: 'Ship the app', target: 'v1' });
+    await m.KpiAppraisal.create({ organization_id: org.organization_id, kpi_id: kpi.kpi_id, period_key: '2026-Q4', period_label: 'Q4 2026', overall_score: 4 });
+    const talent = await m.Talent.create({ organization_id: org.organization_id, user_id: member.user_id });
+    const job = await m.Job.create({ organization_id: org.organization_id, title: 'Engineer', company: 'Kora', location: 'Lagos', description: 'Build' });
+    await m.Application.create({ organization_id: org.organization_id, job_id: job.jobs_id, job_title: 'Engineer', talent_id: talent.talent_id });
+    await m.Notification.create({ organization_id: org.organization_id, user_id: member.user_id, title: 'Welcome', message: 'Hello' });
+    // A chat notice: without a chat in this schema, drop the key to the messages table so one can be recorded.
+    const [[{ conname }]] = await db.query(`SELECT conname FROM pg_constraint WHERE conrelid = '"${schema}".notifications'::regclass AND contype = 'f' AND pg_get_constraintdef(oid) LIKE '%chat_message_id%'`);
+    await db.query(`ALTER TABLE "${schema}".notifications DROP CONSTRAINT "${conname}"`);
+    await m.Notification.create({ organization_id: org.organization_id, user_id: member.user_id, title: 'New message', message: 'private chat text', chat_message_id: randomUUID() });
     stored.set(`organizations/${org.organization_id}/talent-page/hero.png`, Buffer.from('hero'));
     await m.StoredFile.create({ organization_id: org.organization_id, owner_user_id: owner.user_id, object_name: `organizations/${org.organization_id}/talent-page/hero.png`, purpose: 'talent-page', content_type: 'image/png', size_bytes: 4 });
     await m.StoredFile.create({ organization_id: org.organization_id, owner_user_id: owner.user_id, object_name: `organizations/${org.organization_id}/chats/secret.png`, purpose: 'chat', content_type: 'image/png', size_bytes: 4 });
@@ -88,9 +101,14 @@ else {
     assert.deepEqual(members.map((person) => person.email).sort(), [member.email, owner.email, coOwner.email].sort());
     assert.ok(!JSON.stringify(members).includes('password'));
 
-    assert.equal(sent.length, 1); assert.equal(sent[0].to, owner.email);
+    const settings = JSON.parse(await zip.file('company/settings.json').async('string'));
+    assert.deepEqual(settings.map((row) => row.key), ['timezone'], 'secret settings stay out');
+
+    // Every owner can download it, so every owner is told.
+    assert.deepEqual(sent.map((mail) => mail.to).sort(), [owner.email, coOwner.email].sort());
     assert.equal(sent[0].replacements.link, 'https://app.example.test/organization/settings');
-    assert.equal(await m.Notification.count({ where: { user_id: owner.user_id, organization_id: org.organization_id } }), 1);
+    for (const person of [owner, coOwner]) assert.equal(await m.Notification.count({ where: { user_id: person.user_id, organization_id: org.organization_id } }), 1);
+    assert.ok(listed.data.next_request_at, 'the next request time comes from the server');
 
     const download = await call(`/organizations/${org.organization_id}/exports/${row.export_id}/download`, { actor: coOwner });
     assert.equal(download.status, 200);
@@ -127,6 +145,7 @@ else {
   });
 
   test('anyone can download their own data, but not someone else\'s', async () => {
+    assert.equal((await call('/account/exports', { actor: member })).data.next_request_at, null);
     const created = await call('/account/exports', { method: 'POST', actor: member });
     assert.equal(created.status, 202);
     assert.equal((await call('/account/exports', { method: 'POST', actor: member })).status, 429);
@@ -140,9 +159,13 @@ else {
     assert.equal(profile[0].email, member.email);
     const memberships = JSON.parse(await zip.file('organizations/memberships.json').async('string'));
     assert.equal(memberships[0].organization_name, 'Kora Studio');
+    for (const area of ['work/kpis', 'work/appraisals', 'talent/talent_pools', 'talent/applications']) assert.equal(JSON.parse(await zip.file(`${area}.json`).async('string')).length, 1, area);
+    const notices = JSON.parse(await zip.file('notifications.json').async('string'));
+    assert.ok(!JSON.stringify(notices).includes('private chat text'), 'chat notices stay out');
+    assert.ok(!Object.keys(zip.files).some((name) => name.includes('talent_page')), 'organization files stay with the organization');
     assert.equal(sent.at(-1).to, member.email); assert.equal(sent.at(-1).replacements.link, 'https://app.example.test/settings');
     assert.equal((await call(`/account/exports/${row.export_id}/download`, { actor: owner })).status, 404);
     assert.equal((await call(`/account/exports/${row.export_id}/download`, { actor: member })).status, 200);
-    assert.equal(await m.IdentityAuditLog.count({ where: { actor_user_id: member.user_id, action: 'account.data_export_requested' } }), 1);
+    for (const action of ['account.data_export_requested', 'account.data_export_downloaded']) assert.equal(await m.IdentityAuditLog.count({ where: { actor_user_id: member.user_id, action } }), 1, action);
   });
 }

@@ -12,6 +12,7 @@ const LINK_DAYS = 7;
 const DOWNLOAD_URL_SECONDS = 300;
 const STALE_RUNNING_MS = 30 * 60 * 1000;
 const EXCEL_CELL_LIMIT = 32767;
+const ARCHIVE_TIME_LIMIT_MS = 20 * 60 * 1000;
 const fail = (message, status = 400, code) => Object.assign(new Error(message), { status, code });
 
 // Each area is one table, in a folder that says what it is. Chats and personal notifications are
@@ -25,22 +26,26 @@ const ORGANIZATION_AREAS = Object.freeze([
   ['recruitment/jobs', 'jobs'], ['recruitment/applications', 'applications'], ['recruitment/interviews', 'interviews'],
   ['recruitment/talent_pool', 'talents'], ['recruitment/talent_pool_invites', 'talent_pool_invites'], ['recruitment/talent_page', 'talent_pages'],
   ['projects/projects', 'projects'], ['projects/assignments', 'talent_project'], ['projects/project_managers', 'project_managers'],
-  ['company/settings', 'settings'], ['company/announcements', 'notification_broadcasts'], ['company/invoices', 'invoices'], ['company/audit_log', 'audit_logs'],
+  ['company/settings', 'settings'], ['company/announcements', 'notification_broadcasts'], ['company/invoices', 'invoices'], ['company/audit_log', 'audit_logs', "action NOT LIKE 'chat%'"],
   ['billing/subscriptions', 'billing_subscriptions'], ['billing/invoices', 'billing_invoices'], ['billing/payments', 'billing_payments'], ['billing/usage', 'billing_usage_events'],
 ]);
-// A person's own rows, across every organization they belong to.
+// A person's own rows, across every organization they belong to. The condition picks them out by
+// user ($1); KPIs, appraisals, applications and interviews reach the person through their KPI or talent rows.
+const mine = (table, column = 'user_id') => `${column} IN (SELECT ${table === 'kpis' ? 'kpi_id' : 'talent_id'} FROM {${table}} WHERE ${table === 'kpis' ? 'assigned_to_user_id' : 'user_id'} = $1)`;
 const PERSONAL_AREAS = Object.freeze([
   ['work/hr_profiles', 'hr_profiles'], ['work/attendance', 'attendance_entries'], ['work/leave_requests', 'leave_requests'],
-  ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis'], ['work/appraisals', 'kpi_appraisals'],
-  ['talent/talent_pools', 'talents'], ['talent/applications', 'applications'], ['talent/interviews', 'interviews'],
-  ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications'],
+  ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis', 'assigned_to_user_id = $1'], ['work/appraisals', 'kpi_appraisals', mine('kpis', 'kpi_id')],
+  ['talent/talent_pools', 'talents'], ['talent/applications', 'applications', mine('talents', 'talent_id')], ['talent/interviews', 'interviews', mine('talents', 'candidate_id')],
+  ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications', 'user_id = $1 AND chat_message_id IS NULL'],
 ]);
-// Credentials and secrets never leave the database, whatever table they sit in.
-const SECRET_COLUMN = /password|token|secret|hash|otp|session_version|mfa|recovery|authorization|join_code/i;
+// Credentials and secrets never leave the database, whatever table or JSON value they sit in.
+const SECRET_COLUMN = /password|token|secret|hash|otp|session_version|mfa|recovery|authorization|join_code|api_?key|credential|signature|cvv|card_number/i;
 
 function cleanRow(row) {
+  if (Array.isArray(row)) return row.map(cleanRow);
+  if (!row || typeof row !== 'object' || row instanceof Date || Buffer.isBuffer(row)) return row;
   const result = {};
-  for (const [key, value] of Object.entries(row)) if (!SECRET_COLUMN.test(key)) result[key] = value;
+  for (const [key, value] of Object.entries(row)) if (!SECRET_COLUMN.test(key)) result[key] = cleanRow(value);
   return result;
 }
 // Spreadsheet cells hold text, numbers, dates and booleans. Anything else is written as JSON, and
@@ -70,7 +75,15 @@ async function writeArchive({ title, areas, files, openFile }, destination) {
   const archiver = require('archiver');
   const archive = archiver('zip', { zlib: { level: 6 } });
   const done = finished(destination);
-  const failed = new Promise((_, reject) => archive.on('error', reject));
+  done.catch(() => {}); // awaited below; a rejection here is also reported through `failed`
+  // A storage write error or a stalled upload fails the export instead of holding the queue.
+  let timer;
+  const failed = new Promise((_, reject) => {
+    archive.on('error', reject); destination.on('error', reject);
+    timer = setTimeout(() => reject(Object.assign(new Error('The export took too long'), { code: 'EXPORT_TIMEOUT' })), ARCHIVE_TIME_LIMIT_MS);
+    timer.unref?.();
+  });
+  failed.catch(() => {});
   archive.on('warning', (warning) => { if (warning.code !== 'ENOENT') archive.emit('error', warning); });
   archive.pipe(destination);
   const manifest = { title, generated_at: new Date().toISOString(), areas: [], files: [], missing_files: [] };
@@ -91,8 +104,10 @@ async function writeArchive({ title, areas, files, openFile }, destination) {
   }
   archive.append(readme(manifest), { name: 'README.txt' });
   archive.append(jsonBuffer(manifest), { name: 'manifest.json' });
-  await Promise.race([archive.finalize(), failed]);
-  await Promise.race([done, failed]);
+  try {
+    await Promise.race([archive.finalize(), failed]);
+    await Promise.race([done, failed]);
+  } catch (error) { archive.abort(); destination.destroy?.(); throw error; } finally { clearTimeout(timer); }
   return manifest;
 }
 function readme(manifest) {
@@ -127,16 +142,22 @@ function database(sequelize = require('../config/database')) {
     },
   };
 }
-async function rowsWhere(db, name, column, value) {
+// Rows of one table matching `condition` ($1 is the organization or person). A table that isn't
+// there, or has no such column, is left out. `{table}` in a condition names another table.
+async function rowsWhere(db, name, column, condition, value) {
   const columns = await db.columnsOf(name);
   if (!columns.includes(column)) return null;
   const order = columns.includes('created_at') ? ' ORDER BY created_at' : '';
-  return (await db.query(`SELECT * FROM ${db.table(name)} WHERE ${column} = $1${order}`, [value])).map(cleanRow);
+  const where = condition.replace(/\{(\w+)\}/g, (_, table) => db.table(table));
+  const rows = await db.query(`SELECT * FROM ${db.table(name)} WHERE ${where}${order}`, [value]);
+  // Key/value tables such as settings name their secrets in the key column.
+  return rows.filter((row) => typeof row.key !== 'string' || !SECRET_COLUMN.test(row.key)).map(cleanRow);
 }
-async function collectAreas(db, list, column, value) {
+async function collectAreas(db, list, column, value, scope) {
   const areas = [];
-  for (const [name, table] of list) {
-    const rows = await rowsWhere(db, table, column, value);
+  for (const [name, table, condition] of list) {
+    const filter = scope === 'organization' ? `organization_id = $1${condition ? ` AND ${condition}` : ''}` : condition || 'user_id = $1';
+    const rows = await rowsWhere(db, table, scope === 'organization' ? 'organization_id' : column(condition), filter, value);
     if (rows) areas.push({ name, rows });
   }
   return areas;
@@ -152,7 +173,7 @@ async function collectOrganization(db, organizationId) {
   const [organization] = await db.query(`SELECT * FROM ${db.table('organizations')} WHERE organization_id = $1`, [organizationId]);
   const members = await db.query(`SELECT m.membership_id, m.membership_role, m.status, m.created_at AS joined_at, u.user_id, u.email, u.first_name, u.last_name
     FROM ${db.table('organization_memberships')} m JOIN ${db.table('users')} u ON u.user_id = m.user_id WHERE m.organization_id = $1 ORDER BY m.created_at`, [organizationId]);
-  const areas = [{ name: 'company/organization', rows: [cleanRow(organization)] }, { name: 'people/members', rows: members }, ...await collectAreas(db, ORGANIZATION_AREAS, 'organization_id', organizationId)];
+  const areas = [{ name: 'company/organization', rows: [cleanRow(organization)] }, { name: 'people/members', rows: members }, ...await collectAreas(db, ORGANIZATION_AREAS, null, organizationId, 'organization')];
   // Registered files (not chats or profile photos), plus older CVs and receipts recorded only on their rows.
   const stored = await db.query(`SELECT object_name, purpose FROM ${db.table('stored_files')} WHERE organization_id = $1 AND purpose NOT LIKE 'chat%' AND purpose <> 'avatars' ORDER BY created_at`, [organizationId]);
   const cvs = await db.query(`SELECT cv_object_name AS object_name FROM ${db.table('talents')} WHERE organization_id = $1 AND cv_object_name IS NOT NULL`, [organizationId]).catch(() => []);
@@ -165,8 +186,8 @@ async function collectPersonal(db, userId) {
   const [user] = await db.query(`SELECT * FROM ${db.table('users')} WHERE user_id = $1`, [userId]);
   const memberships = await db.query(`SELECT o.organization_id, o.name AS organization_name, m.membership_role, m.status, m.created_at AS joined_at
     FROM ${db.table('organization_memberships')} m JOIN ${db.table('organizations')} o ON o.organization_id = m.organization_id WHERE m.user_id = $1 ORDER BY m.created_at`, [userId]);
-  const areas = [{ name: 'profile', rows: [cleanRow(user)] }, { name: 'organizations/memberships', rows: memberships }, ...await collectAreas(db, PERSONAL_AREAS, 'user_id', userId)];
-  const stored = await db.query(`SELECT object_name, purpose FROM ${db.table('stored_files')} WHERE owner_user_id = $1 AND purpose NOT LIKE 'chat%' ORDER BY created_at`, [userId]);
+  const areas = [{ name: 'profile', rows: [cleanRow(user)] }, { name: 'organizations/memberships', rows: memberships }, ...await collectAreas(db, PERSONAL_AREAS, (condition) => (condition || 'user_id').match(/^\w+/)[0], userId, 'personal')];
+  const stored = await db.query(`SELECT object_name, purpose FROM ${db.table('stored_files')} WHERE owner_user_id = $1 AND organization_id IS NULL AND purpose NOT LIKE 'chat%' ORDER BY created_at`, [userId]);
   const cvs = await db.query(`SELECT cv_object_name AS object_name FROM ${db.table('talents')} WHERE user_id = $1 AND cv_object_name IS NOT NULL`, [userId]).catch(() => []);
   const files = uniqueFiles([
     ...(user.avatar_object_name ? [{ objectName: user.avatar_object_name, folder: 'avatars' }] : []),
@@ -201,7 +222,7 @@ async function request(actor, { kind, organizationId }) {
     if (recent) throw Object.assign(fail('You can request one export a day. Download the latest one, or try again later.', 429, 'DATA_EXPORT_RATE_LIMITED'), { retry_at: new Date(+recent.created_at + DAY) });
     const created = await models().DataExport.create({ kind, organization_id: kind === 'organization' ? organizationId : null, requested_by_user_id: actor.user_id }, { transaction });
     if (kind === 'organization') await audit(actor, organizationId, 'organization.data_export_requested', created.export_id, transaction);
-    else await models().IdentityAuditLog.create({ actor_user_id: actor.user_id, actor_name: actor.email, action: 'account.data_export_requested', target_type: 'DataExport', target_id: created.export_id, changes: {} }, { transaction });
+    else await identityAudit(actor, 'account.data_export_requested', created.export_id, transaction);
     return created;
   });
   kick();
@@ -212,11 +233,16 @@ async function audit(actor, organizationId, action, exportId, transaction) {
   await models().AuditLog.create({ organization_id: organizationId, actor_user_id: recorded.actor_user_id, actor_name: actor.email, action, target_type: 'DataExport', target_id: exportId, changes: recorded.changes }, { transaction });
 }
 
+// The latest exports, and when the next one can be requested (null: now).
+const identityAudit = (actor, action, exportId, transaction) => models().IdentityAuditLog.create({ actor_user_id: actor.user_id, actor_name: actor.email, action, target_type: 'DataExport', target_id: exportId, changes: {} }, { transaction });
+
 async function list(actor, { kind, organizationId }) {
   if (kind === 'organization') await requireOwner(actor.user_id, organizationId);
   const { DataExport, User } = models();
+  const scope = scopeOf({ kind, organizationId, userId: actor.user_id });
+  const counted = await DataExport.findOne({ where: { ...scope, status: { [Op.ne]: 'failed' }, created_at: { [Op.gt]: new Date(Date.now() - DAY) } }, order: [['created_at', 'DESC']] });
   const rows = await DataExport.findAll({ where: scopeOf({ kind, organizationId, userId: actor.user_id }), order: [['created_at', 'DESC']], limit: 5, include: kind === 'organization' ? [{ model: User.unscoped(), as: 'requester', attributes: ['user_id', 'email', 'first_name', 'last_name'] }] : [] });
-  return rows.map(view);
+  return { exports: rows.map(view), next_request_at: counted ? new Date(+counted.created_at + DAY) : null };
 }
 
 // A short-lived link to the ZIP, for a signed-in owner (or the person themselves).
@@ -228,12 +254,20 @@ async function downloadUrl(actor, { kind, organizationId, exportId }) {
   if (row.status !== 'ready' || +row.expires_at <= Date.now()) throw fail(row.status === 'expired' || row.status === 'ready' ? 'This export has expired. Request a new one.' : 'This export isn\'t ready yet.', 409, 'DATA_EXPORT_UNAVAILABLE');
   const [url] = await bucket().file(row.object_name).getSignedUrl({ version: 'v4', action: 'read', expires: Date.now() + DOWNLOAD_URL_SECONDS * 1000, responseDisposition: `attachment; filename="${path.posix.basename(row.object_name)}"` });
   if (kind === 'organization') await audit(actor, organizationId, 'organization.data_export_downloaded', row.export_id);
+  else await identityAudit(actor, 'account.data_export_downloaded', row.export_id);
   return { url, expires_in: DOWNLOAD_URL_SECONDS };
 }
 
-// Exports are built one at a time, so a large one can't crowd out the API's memory.
+// Exports are built one at a time in this process, so only one export's data is in memory at once.
+// Kicks while a run is already waiting collapse into it, so the chain doesn't grow.
 let queue = Promise.resolve();
-function kick() { queue = queue.then(() => runWithoutTenant(processPending)).catch((error) => console.error('Data export queue failed:', error.message)); return queue; }
+let waiting = false;
+function kick() {
+  if (waiting) return queue;
+  waiting = true;
+  queue = queue.then(() => { waiting = false; return runWithoutTenant(processPending); }).catch((error) => console.error('Data export queue failed:', error.message));
+  return queue;
+}
 async function processPending() {
   const { DataExport } = models();
   // Exports a crash left half-built start again.
@@ -249,6 +283,7 @@ async function processPending() {
 async function build(exportId, { db = database(), storage = bucket(), notify = deliver } = {}) {
   const { DataExport } = models();
   const row = await DataExport.findByPk(exportId);
+  if (!row) return;
   const owner = row.kind === 'organization' ? `organizations/${row.organization_id}` : `users/${row.requested_by_user_id}`;
   const objectName = `${owner}/exports/stechad-export-${new Date().toISOString().slice(0, 10)}-${row.export_id.slice(0, 8)}.zip`;
   try {
@@ -266,22 +301,26 @@ async function build(exportId, { db = database(), storage = bucket(), notify = d
   }
 }
 
-// An email to the person who asked, and for organizations an in-app notice too.
+// Organization exports: an email and an in-app notice to every active owner, since any of them can
+// download it. Personal exports: an email to the person.
 async function deliver(row, title) {
-  const { User, Organization, Notification } = models();
-  const user = await User.unscoped().findByPk(row.requested_by_user_id, { attributes: ['email', 'first_name'] });
-  if (!user) return;
+  const { User, Organization, OrganizationMembership, Notification } = models();
   const organization = row.organization_id ? await Organization.findByPk(row.organization_id, { attributes: ['name'] }) : null;
+  const people = organization
+    ? (await OrganizationMembership.findAll({ where: { organization_id: row.organization_id, membership_role: 'owner', status: 'active' }, include: [{ model: User.unscoped(), as: 'user', attributes: ['user_id', 'email', 'first_name'] }] })).map((membership) => membership.user).filter(Boolean)
+    : [await User.unscoped().findByPk(row.requested_by_user_id, { attributes: ['user_id', 'email', 'first_name'] })].filter(Boolean);
   const page = organization ? '/organization/settings' : '/settings';
   const origin = require('./talentPreview').appOrigin() || '';
   const expiresOn = row.expires_at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  if (organization) await Notification.create({ organization_id: row.organization_id, user_id: row.requested_by_user_id, title: 'Your data export is ready', message: `Download ${organization.name}'s data from Organization settings before ${expiresOn}.`, type: 'success', action_url: page, metadata: { kind: 'data_export.ready', export_id: row.export_id } });
-  await require('../utils/sendEmail')({
-    to: user.email,
-    subject: organization ? `${organization.name}'s data export is ready` : 'Your data export is ready',
-    htmlFilePath: path.join(__dirname, '..', 'templates', 'dataExportReady.html'),
-    replacements: { firstName: user.first_name || 'there', title, link: `${origin}${page}`, expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
-  });
+  for (const user of people) {
+    if (organization) await Notification.create({ organization_id: row.organization_id, user_id: user.user_id, title: 'Your data export is ready', message: `Download ${organization.name}'s data from Organization settings before ${expiresOn}.`, type: 'success', action_url: page, metadata: { kind: 'data_export.ready', export_id: row.export_id } });
+    await require('../utils/sendEmail')({
+      to: user.email,
+      subject: organization ? `${organization.name}'s data export is ready` : 'Your data export is ready',
+      htmlFilePath: path.join(__dirname, '..', 'templates', 'dataExportReady.html'),
+      replacements: { firstName: user.first_name || 'there', title, link: `${origin}${page}`, expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
+    }).catch((error) => console.error('Data export email failed:', error.message));
+  }
 }
 
 // Every minute: build anything waiting, and remove downloads past their 7 days.
