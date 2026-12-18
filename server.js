@@ -88,8 +88,8 @@ app.use(
 
 app.use(cors(corsOptions));
 app.use(compression());
-// Trust the proxy to correctly handle X-Forwarded-For headers
-app.set('trust proxy', false);
+// Client IPs (rate limits) and https come from the hosting proxy's X-Forwarded-* headers; see utils/trustProxy.
+app.set('trust proxy', require('./utils/trustProxy').trustProxy());
 
 // Rate limiting
 const limiter = rateLimit({
@@ -152,6 +152,8 @@ app.use('/api', require('./routes/productRoutes'));
 app.use('/api', require('./routes/billingRoutes'));
 app.use('/api/organizations', require('./routes/organizationRoutes'));
 hr.mountRoutes(app);
+// Link previews for chat and social bots, outside /api because the frontend host redirects /talent/* here.
+app.use('/talent', require('./routes/talentPreviewRoutes'));
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

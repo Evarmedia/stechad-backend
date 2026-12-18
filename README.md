@@ -197,6 +197,7 @@ The development GCS helper looks for `config/googleServiceKey.json`. The product
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
 | `ACCEPT_BEARER_AUTH` | Bearer-auth behavior override |
 | `COOKIE_SECURE` | Enable secure cookies |
+| `TRUST_PROXY` | Proxy hops in front of the app for client IPs and `https` (default `1` in production, none elsewhere) |
 | `GEOAPIFY_API_KEY` | Reverse-geocoding API key |
 | `GEOAPIFY_TIMEOUT_MS` | Reverse-geocoding timeout |
 
@@ -391,17 +392,20 @@ Some tests require PostgreSQL and environment-specific database configuration. R
 
 ## Deployment
 
-The backend can run as a traditional Node process or as a Vercel-exported HTTP server.
+Production runs as one always-on Node process (Render, Starter instance or larger) against Supabase PostgreSQL. The frontend is static files on separate hosting. Don't use a host that pauses idle processes: Socket.IO connections drop, and the billing renewal, attendance and notification schedulers stop.
 
-For a traditional host or container:
+On Render (Web Service):
 
-1. Set `NODE_ENV=production`.
-2. Set `DATABASE_URL`, JWT secrets, CORS origins, and all required integrations.
-3. Set `DB_SCHEMA` if the database uses a schema other than `public`.
-4. Install dependencies and run migrations.
-5. Start with `npm start`.
+1. Pick the region closest to the database (Frankfurt for Supabase `eu-central-1`).
+2. Build command `npm ci`. Start command `npm start`. Health check path `/api/health`.
+3. Set `NODE_ENV=production`, `NODE_OPTIONS=--max-old-space-size=384` on a 512 MB instance, and everything in `.env.prod`. `GOOGLE_APPLICATION_CREDENTIALS` holds the credential JSON itself.
+4. Use the Supabase session pooler (port 5432) for `DATABASE_URL`. Render connects over IPv4 only, and the free plan's direct connection is IPv6. Migrations run at startup, which needs session mode.
+5. Add the custom domain (for example `api.stechad.com`), set `FRONTEND_PROD_URL` to the app origin, and point payment webhooks and the Google OAuth callback at it.
+6. Run one instance only. Several instances need a Socket.IO adapter, scheduler locking and migrations moved out of startup first.
 
-For Vercel, `server.js` exports the HTTP server and startup migrations depend on the `VERCEL` environment guard. Ensure the deployed environment has sufficient database and function timeout capacity for migrations and scheduled work.
+`TRUST_PROXY` is the number of proxy hops in front of the app (default `1` in production, none elsewhere). Rate limits and `https` links depend on it. If rate limits act on the proxy's address instead of each visitor's, raise it.
+
+Link previews: the frontend host redirects chat and social bots asking for `/talent/:slug` or `/talent/:slug/jobs/:jobId` to the same path here. The backend answers with a small HTML page of Open Graph tags, whose canonical address is `FRONTEND_PROD_URL` (else `FRONTEND_URL`). Image addresses use `BACKEND_PROD_URL` (else `BACKEND_URL`, then Render's `RENDER_EXTERNAL_URL`). If the talent page lookup takes longer than 2.5 seconds or fails, bots get a plain preview cached for 30 seconds.
 
 Recommended production checks:
 
@@ -412,6 +416,29 @@ Recommended production checks:
 - Use least-privilege GCS credentials.
 - Back up PostgreSQL before migrations.
 - Configure application-level logging and database monitoring.
+
+### Database backups
+
+`.github/workflows/database-backup.yml` copies the database every night at 01:30 UTC and keeps each copy as an encrypted workflow artifact for 14 days. It is needed while Supabase is on the free plan, which keeps no backups.
+
+Setup:
+
+1. Add repository secrets `BACKUP_DATABASE_URL` (the session pooler URL) and `BACKUP_PASSPHRASE` (a long random passphrase). Store the passphrase outside GitHub as well.
+2. Optionally set repository variables `BACKUP_SCHEMA` (default `public`) and `BACKUP_RETENTION_DAYS` (default 14, at most 90).
+3. The workflow file must be on the default branch: GitHub runs schedules and manual runs only from there. Run it once by hand from the Actions tab to check it.
+
+Restore (into a new or empty database, never straight over production):
+
+```bash
+gh run download <run-id> --name stechad-public-<time> --repo Evarmedia/stechad-backend   # or download it from the run page and unzip
+gpg --decrypt --output backup.dump stechad-public-<time>.dump.gpg
+pg_restore --list backup.dump | head                         # check what it holds
+pg_restore --no-owner --no-privileges --dbname "<target-database-url>" backup.dump
+```
+
+The copy holds the app schema only. Restore it into a database that already has the extensions the app uses (a new Supabase project does), and point `DATABASE_URL` at it only after checking the data.
+
+Once Supabase Pro's daily backups are on, the workflow can stay as an off-site copy or be disabled.
 
 ## Project Structure
 

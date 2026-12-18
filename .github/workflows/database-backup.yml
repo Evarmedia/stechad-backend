@@ -1,0 +1,77 @@
+name: Database backup
+
+# Nightly encrypted copy of the production database, kept as a workflow artifact.
+# Needed while Supabase is on the free plan, which has no backups of its own.
+#
+# Repository secrets:
+#   BACKUP_DATABASE_URL  Postgres URL to copy (the Supabase session pooler, port 5432).
+#   BACKUP_PASSPHRASE    Long random passphrase that encrypts each copy. Keep it outside GitHub too:
+#                        without it, no copy can be restored.
+# Optional repository variables:
+#   BACKUP_SCHEMA          Schema to copy (default: public, the app's DB_SCHEMA).
+#   BACKUP_RETENTION_DAYS  Days to keep each copy (default: 14, at most 90).
+#
+# GitHub runs scheduled and manual workflows only from the default branch (main), so this
+# file must be on main before the nightly run starts. Restore steps: README "Database backups".
+
+on:
+  schedule:
+    - cron: "30 1 * * *" # 01:30 UTC = 02:30 in Lagos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      SCHEMA: ${{ vars.BACKUP_SCHEMA || 'public' }}
+    steps:
+      - name: Check configuration
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$PASSPHRASE" ]; then
+            echo "::error::Set the BACKUP_DATABASE_URL and BACKUP_PASSPHRASE repository secrets."
+            exit 1
+          fi
+
+      # pg_dump must be at least the server's major version. A newer client dumps older servers.
+      - name: Install the PostgreSQL 17 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Dump, check and encrypt
+        run: |
+          set -euo pipefail
+          name="stechad-${SCHEMA}-$(date -u +%Y%m%dT%H%MZ)"
+          echo "BACKUP_NAME=$name" >> "$GITHUB_ENV"
+          pg_dump --version
+          pg_dump "$DATABASE_URL" --schema="$SCHEMA" --format=custom --no-owner --no-privileges --file="$name.dump"
+          # A dump that can't be listed can't be restored: fail now rather than on the day it's needed.
+          tables=$(pg_restore --list "$name.dump" | grep -c " TABLE DATA " || true)
+          echo "Tables with data: $tables"
+          if [ "$tables" -lt 1 ]; then echo "::error::The dump contains no table data."; exit 1; fi
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --output "$name.dump.gpg" "$name.dump"
+          rm "$name.dump"
+          ls -lh "$name.dump.gpg"
+
+      - name: Keep the encrypted copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BACKUP_NAME }}
+          path: ${{ env.BACKUP_NAME }}.dump.gpg
+          retention-days: ${{ vars.BACKUP_RETENTION_DAYS || 14 }}
+          if-no-files-found: error
+          compression-level: 0
