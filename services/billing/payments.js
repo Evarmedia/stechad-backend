@@ -215,14 +215,16 @@ async function settle(paymentId, data, provider) {
       let methodId = subscription.payment_method_id;
       const canceledAtEnd = invoice.purpose === 'initial' ? false : subscription.cancel_at_period_end;
       const authorization = data.authorization;
-      if (provider.recurring && authorization?.reusable === true && typeof authorization.code === 'string' && providers.encryptionConfigured()) {
+      // A deactivated organization keeps no cards, even when a checkout started earlier settles now.
+      const organization = await m.Organization.findByPk(payment.organization_id, { attributes: ['status'], transaction });
+      if (organization?.status === 'active' && provider.recurring && authorization?.reusable === true && typeof authorization.code === 'string' && providers.encryptionConfigured()) {
         const fingerprint = createHash('sha256').update(`${provider.key}:${authorization.code}`).digest('hex');
         const [method] = await m.BillingPaymentMethod.findOrCreate({ where: { organization_id: payment.organization_id, provider_key: provider.key, fingerprint }, defaults: { email: payment.email, mode: provider.mode, reusable: true, encrypted_authorization: providers.encrypt({ authorization_code: authorization.code }) }, transaction });
         methodId = method.payment_method_id;
       }
       // A renewal paid before a plan move's notice ran keeps the move for a later renewal.
       const deferred = invoice.purpose === 'renewal' && subscription.pending_not_before && subscription.pending_plan_id !== invoice.plan_id;
-      await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', period_start: start, period_end: end, trial_end: null, ...(deferred ? {} : { pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null }), payment_method_id: methodId, cancel_at_period_end: canceledAtEnd, auto_renew: (payment.consent_revision === subscription.renewal_consent_revision ? payment.consent_auto_renew : subscription.auto_renew) && Boolean(methodId) && !canceledAtEnd, revision: subscription.revision + 1 }, { transaction });
+      await subscription.update({ plan_id: invoice.plan_id, seat_quantity: invoice.seat_quantity, status: subscription.status === 'suspended' ? 'suspended' : 'active', grace_waived: false, period_start: start, period_end: end, trial_end: null, ...(deferred ? {} : { pending_plan_id: null, pending_seat_quantity: null, pending_not_before: null }), payment_method_id: methodId, cancel_at_period_end: canceledAtEnd, auto_renew: (payment.consent_revision === subscription.renewal_consent_revision ? payment.consent_auto_renew : subscription.auto_renew) && Boolean(methodId) && !canceledAtEnd, revision: subscription.revision + 1 }, { transaction });
     }
     if (keeping) await subscriptions.history(subscription, 'trial.kept', { plan_id: invoice.plan_id, trial_end: trialEnd.toISOString(), paid_until: end.toISOString() }, null, transaction);
     await subscriptions.history(subscription, 'payment.settled', { invoice_id: invoice.invoice_id, payment_id: paymentId, amount_minor: d.amount(invoice.amount_minor), currency: invoice.currency, provider_key: payment.provider_key }, null, transaction);

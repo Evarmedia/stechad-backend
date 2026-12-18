@@ -89,7 +89,8 @@ function accessState(subscription, plan, now = new Date()) {
   if (subscription.cancel_at_period_end && time >= end) return { allowed: false, status: 'canceled' };
   if (!paidPlan(plan)) return { allowed: true, status: 'active' };
   if (time < end) return { allowed: true, status: 'active' };
-  const graceEnd = end + plan.grace_days * DAY;
+  // A reactivated organization whose paid period ended pays before anyone uses HR again.
+  const graceEnd = subscription.grace_waived ? end : end + plan.grace_days * DAY;
   return { allowed: time < graceEnd, status: time < graceEnd ? 'past_due' : 'suspended', grace_end: new Date(graceEnd) };
 }
 module.exports = { pendingDueAt, pendingEffectiveAt, featureEnabled, FREE_PLAN_ID, LEGACY_PLAN_ID, FEATURES, METERS, MAX_AMOUNT, DAY, integer, amount, text, monthAfter, defaultFeatures, planValues, paidPlan, seatsFor, recurringLines, total, accessState, fail };

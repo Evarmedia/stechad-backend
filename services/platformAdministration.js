@@ -45,14 +45,15 @@ async function mutate(req, permission, operation) {
     return operation(transaction);
   });
 }
+// Lifting a suspension returns an organization its owners deactivated to `deactivated`, not `active`.
+const statusAfter = (organization, requested) => (requested === 'active' && organization.deactivated_at ? 'deactivated' : requested);
 async function updateOrganization(req) {
   const id = uuid(req.params.organizationId); const why = reason(req.body.reason);
   if (!['active', 'suspended'].includes(req.body.status)) throw fail(400, 'INVALID_STATUS');
   return mutate(req, 'platform.organizations.manage', async (transaction) => {
     const organization = await Organization.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!organization) throw fail(404, 'ORGANIZATION_NOT_FOUND');
-    // Lifting a suspension returns an organization its owners deactivated to `deactivated`.
-    const before = organization.status; await organization.update({ status: req.body.status === 'active' && organization.deactivated_at ? 'deactivated' : req.body.status }, { transaction });
+    const before = organization.status; await organization.update({ status: statusAfter(organization, req.body.status) }, { transaction });
     await audit(req.identity, 'platform.organization.status_changed', 'Organization', id, { previous_status: before, status: organization.status, reason: why }, transaction);
     if (organization.status === 'suspended') require('../utils/events').afterCommit(transaction, async () => {
       const memberships = await OrganizationMembership.findAll({ where: { organization_id: id }, attributes: ['user_id'] });

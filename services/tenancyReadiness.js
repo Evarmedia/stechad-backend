@@ -37,6 +37,7 @@ const PLATFORM_STORAGE = Object.freeze([
   { table: 'demo_requests', columns: ['request_id', 'redacted_at'], migration: '20261212150000-demo-requests.js' },
   { table: 'data_exports', columns: ['export_id', 'status', 'expires_at'], migration: '20261219100000-data-exports.js' },
   { table: 'organizations', columns: ['deactivated_at', 'deactivated_by_user_id'], migration: '20261219110000-organization-deactivation.js' },
+  { table: 'billing_subscriptions', columns: ['grace_waived'], migration: '20261219110000-organization-deactivation.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;

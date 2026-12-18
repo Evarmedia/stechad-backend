@@ -12,6 +12,14 @@ _Avoid_: Employee account, tenant user
 A company using the platform, with its own members, configuration and business records.
 _Avoid_: Company profile, project-manager company
 
+**Deactivated organization**:
+An organization its owners have closed for now. Nothing is deleted; members lose access, and owners can reactivate it, export its data or delete it. It is the owners' choice, unlike a suspension.
+_Avoid_: Disabled, paused, archived
+
+**Suspended organization**:
+An organization the platform has closed. Its owners can't undo it. Lifting a suspension returns an organization its owners had deactivated to deactivated.
+_Avoid_: Deactivated, blocked
+
 **Referral code**:
 A global user's own sign-up code (`users.referral_code`), with `users.referred_by` naming who referred them. Kept for a future platform-wide referral program; no HR product rewards referrals.
 _Avoid_: HR referral, reward balance

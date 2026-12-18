@@ -76,11 +76,17 @@ else {
   });
   after(async () => { if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } try { await db.dropSchema(schema, { cascade: true }); } finally { await db.close(); } });
 
+  let pooled;
   const base = () => `/organizations/${org.organization_id}`;
   const subscription = () => m.BillingSubscription.findOne({ where: { organization_id: org.organization_id, product_key: 'hr' } });
   const listed = async (actor) => (await request('/organizations', { actor })).data.organizations.find((row) => row.organization_id === org.organization_id);
 
   test('only an owner who types "deactivate <code>" can deactivate; renewal stops and cards are removed', async () => {
+    // Someone in the talent pool only: they hear about the organization only if it's deleted.
+    pooled = await identity('pooled@lifecycle.example.test');
+    await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: pooled.user_id, membership_role: 'member' });
+    await m.Talent.create({ organization_id: org.organization_id, user_id: pooled.user_id });
+    await m.Organization.update({ join_code: 'KORA234567', join_code_enabled: true }, { where: { organization_id: org.organization_id } });
     const method = await m.BillingPaymentMethod.create({ organization_id: org.organization_id, provider_key: 'paystack', fingerprint: 'f'.repeat(64), encrypted_authorization: 'sealed', email: owner.email, mode: 'test', reusable: true });
     await (await subscription()).update({ auto_renew: true, payment_method_id: method.payment_method_id });
     const denied = await request(`${base()}/deactivate`, { body: { confirmation: 'deactivate kora-studio' }, actor: member });
@@ -96,7 +102,7 @@ else {
     assert.equal(await m.BillingPaymentMethod.count({ where: { organization_id: org.organization_id } }), 0);
     assert.equal(await m.AuditLog.count({ where: { organization_id: org.organization_id, action: 'organization.deactivated' } }), 1);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(sent.map((mail) => mail.to).sort(), [coOwner.email, member.email].sort(), 'everyone but the owner who did it is told');
+    assert.deepEqual(sent.map((mail) => mail.to).sort(), [coOwner.email, member.email].sort(), 'the team is told, except the owner who did it and talent-pool members');
     assert.match(sent.find((mail) => mail.to === coOwner.email).replacements.detail, /reactivate it/);
     assert.equal((await request(`${base()}/deactivate`, { body: { confirmation: 'deactivate kora-studio' } })).status, 409);
   });
@@ -112,6 +118,10 @@ else {
     assert.equal(session.active_organization_id, org.organization_id);
     assert.deepEqual(session.features, []); assert.equal(session.user.role, null);
     assert.equal((await request(base(), { method: 'PATCH', body: { name: 'Renamed' } })).status, 403);
+    // The join code and the public talent page stop working.
+    const joining = await request('/organizations/join-requests', { body: { code: 'KORA234567' }, actor: other || await identity('joiner@lifecycle.example.test') });
+    assert.equal(joining.status, 404); assert.equal(joining.code, 'JOIN_CODE_INVALID');
+    assert.equal((await request('/public/talent-pages/kora-studio', { actor: null })).status, 404);
     // Owners can still take their data.
     assert.equal((await request(`${base()}/exports`, { body: {} })).status, 202);
     assert.equal((await request(`${base()}/exports`, { body: {}, actor: member })).status, 403);
@@ -143,9 +153,34 @@ else {
     assert.ok(+after.period_end > Date.now());
   });
 
+  test('when the team does not fit HR Free, members cannot use HR until an owner pays', async () => {
+    // A newer HR Free one seat smaller than the team, so it no longer fits.
+    const roles = Object.fromEntries((await m.Role.findAll({ where: { organization_id: org.organization_id, product_key: 'hr', is_system: true } })).map((role) => [role.role_key, role]));
+    for (const person of [coOwner, member]) {
+      const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: person.user_id } });
+      const assigned = await request(`${base()}/products/hr/assignments/${membership.membership_id}`, { method: 'PUT', body: { role_id: roles.staff.role_id } });
+      assert.equal(assigned.status, 200, JSON.stringify(assigned));
+    }
+    const team = await require('../services/billing/subscriptions').seatCount(org.organization_id, 'hr');
+    assert.equal(team, 2);
+    await m.BillingPlan.create({ product_key: 'hr', plan_key: 'free', version: 99, name: 'HR Free', currency: 'NGN', base_amount_minor: 0, seat_amount_minor: 0, included_seats: team - 1, max_seats: team - 1, trial_days: 0, grace_days: 0, features: d.defaultFeatures(), visibility: 'public', available: true });
+    const paid = await m.BillingPlan.findOne({ where: { plan_key: 'studio' } });
+    await (await subscription()).update({ plan_id: paid.plan_id, seat_quantity: 3, period_start: new Date(Date.now() - 32 * 86400000), period_end: new Date(Date.now() - 2 * 86400000), status: 'active' });
+    // Without the waiver the plan's 7 grace days would let members in now.
+    assert.equal((await require('../services/billing/subscriptions').context(org.organization_id)).state.allowed, true);
+    assert.equal((await request(`${base()}/deactivate`, { body: { confirmation: 'deactivate kora-studio' } })).status, 200);
+    const back = await request(`${base()}/reactivate`, { body: {} });
+    assert.equal(back.status, 200, JSON.stringify(back)); assert.equal(back.data.plan, 'payment_required');
+    const row = await subscription();
+    assert.equal(row.grace_waived, true);
+    assert.equal((await require('../services/billing/subscriptions').context(org.organization_id)).state.allowed, false);
+    assert.equal(await m.BillingInvoice.count({ where: { subscription_id: row.subscription_id, purpose: 'renewal' } }), 1, 'the renewal invoice is ready to pay');
+  });
+
   test('a platform suspension wins: owners cannot reactivate or see it', async () => {
     assert.equal((await request(`${base()}/deactivate`, { body: { confirmation: 'deactivate kora-studio' } })).status, 200);
     await m.Organization.update({ status: 'suspended' }, { where: { organization_id: org.organization_id } });
+    assert.equal((await request(`${base()}/reactivate`, { body: {}, actor: member })).status, 403, 'only owners learn it is suspended');
     const refused = await request(`${base()}/reactivate`, { body: {} });
     assert.equal(refused.status, 409); assert.equal(refused.code, 'ORGANIZATION_SUSPENDED');
     assert.equal(await listed(owner), undefined);
