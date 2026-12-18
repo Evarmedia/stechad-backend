@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { authenticateIdentity } = require('../middleware/auth');
 const service = require('../services/organizationMembership');
-const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { if (!error.status) console.error(`Organization request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message); res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code }); } };
+const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (error) { if (!error.status) console.error(`Organization request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message); res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.status ? error.message : 'Organization request failed. Try again.', code: error.code, retry_at: error.retry_at }); } };
 router.use(authenticateIdentity);
 const joins = require('../services/organizationJoinRequests');
 // Per-identity throttle: a join code is not a credential, but guessing must stay impractical.
@@ -49,6 +49,11 @@ router.get('/:organizationId/members', wrap(async (req, res) => {
 }));
 router.patch('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: req.body }) } })));
 router.delete('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: { status: 'removed' } }) } })));
+// Data exports: owners only. The ZIP is built in the background; the download link is short-lived.
+const exports_ = require('../services/dataExport');
+router.get('/:organizationId/exports', wrap(async (req, res) => res.json({ success: true, data: { exports: await exports_.list(req.user, { kind: 'organization', organizationId: req.params.organizationId }) } })));
+router.post('/:organizationId/exports', wrap(async (req, res) => res.status(202).json({ success: true, data: { export: await exports_.request(req.user, { kind: 'organization', organizationId: req.params.organizationId }) } })));
+router.get('/:organizationId/exports/:exportId/download', wrap(async (req, res) => res.json({ success: true, data: await exports_.downloadUrl(req.user, { kind: 'organization', organizationId: req.params.organizationId, exportId: req.params.exportId }) })));
 // Talent leave their pool here: the talent role goes, their CV is deleted, their applications stay.
 router.post('/:organizationId/talent-pool/leave', wrap(async (req, res) => res.json({ success: true, data: await require('../services/talentSignups').leave(req.user, req.params.organizationId) })));
 router.post('/:organizationId/leave', wrap(async (req, res) => {

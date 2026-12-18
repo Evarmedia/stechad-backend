@@ -19,6 +19,8 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'billing_plans', 'billing_webhooks', 'billing_migration_state', 'billing_payment_providers',
   // Requests from the public marketing sites, before any organization exists.
   'demo_requests',
+  // Export jobs belong to the requesting identity; organization exports also name their organization.
+  'data_exports',
   // Last values of contracted legacy HR columns, keyed by global user (ADR 0001).
   'legacy_user_columns_archive',
 ]);
