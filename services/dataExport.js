@@ -286,6 +286,11 @@ async function build(exportId, { db = database(), storage = bucket(), notify = d
   const { DataExport } = models();
   const row = await DataExport.findByPk(exportId);
   if (!row) return;
+  // An organization deleted after the export was requested gets no export.
+  if (row.kind === 'organization') {
+    const organization = await models().Organization.findByPk(row.organization_id, { attributes: ['status'] });
+    if (!organization || organization.status === 'archived') { await row.update({ status: 'failed', completed_at: new Date(), failure_code: 'ORGANIZATION_DELETED' }); return; }
+  }
   const owner = row.kind === 'organization' ? `organizations/${row.organization_id}` : `users/${row.requested_by_user_id}`;
   const objectName = `${owner}/exports/stechad-export-${new Date().toISOString().slice(0, 10)}-${row.export_id.slice(0, 8)}.zip`;
   try {

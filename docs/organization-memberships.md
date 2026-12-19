@@ -61,7 +61,17 @@ Codes are stored only as an HMAC (`CONFIRMATION_CODE_SECRET`, falling back to `J
 
 **Once deleted** (`status: "archived"`, `archived_at`, `archived_by_user_id`, `purge_after` = 30 days later): it leaves every list, owners included, and every route refuses it. Everyone, talent-pool members included, is disconnected and emailed with the purge date, except the owner who deleted it. It is audited as `organization.deleted`. The slug and join code stay taken.
 
-**Purge:** an hourly job (`services/organizationPurge.js`) erases each organization whose `purge_after` has passed. It deletes every row carrying its `organization_id`, except the organization itself, `organization_products` and the billing tables, in foreign-key order (tables that point at each other, like chats and messages, go in one statement). Then it removes its stored files and its `organizations/<id>/` folder. The organization keeps its row with `purged_at` set, and the purge is recorded as `organization.purged` in the identity audit log. Users keep their accounts.
+**Purge:** an hourly job (`services/organizationPurge.js`) erases each organization whose `purge_after` has passed.
+- **Deleted:** every row in a base table carrying its `organization_id`, in foreign-key order. Tables that point at each other, like chats and messages, go in one statement.
+- **Kept:**
+  - the organization row, with `purged_at` set and its slug and join code (disabled) still reserved;
+  - `organization_products`;
+  - the billing tables, payment methods included;
+  - the audit entries of its lifecycle (deactivated, reactivated, deletion code sent, deleted), with only the actor's name.
+- **Files:** it removes the stored files it knows about, then anything else in its `organizations/<id>/` folder. Profile photos that accounts still use are kept.
+- **Checks:** columns it reads files from are checked first, so a missing one never aborts the purge.
+- **Record:** the purge is recorded as `organization.purged` in the identity audit log. Users keep their accounts.
+- **Before the purge:** an export requested before the deletion is not built (`failure_code: ORGANIZATION_DELETED`), and talent-pool actions on it return 404.
 
 **Restore:** until the purge, STECHAD support can restore it from the platform console (see `platform-administration.md`). It comes back deactivated, and its owners are emailed.
 
