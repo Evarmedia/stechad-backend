@@ -41,10 +41,11 @@ router.patch('/:organizationId', wrap(async (req, res) => {
   });
   res.json({ success: true, data: { organization } });
 }));
+// Deleted accounts (paranoid users) drop out: their memberships are restored only with the account.
 router.get('/:organizationId/members', wrap(async (req, res) => {
   const { OrganizationMembership, User, HRProfile } = require('../models');
   await service.requireMembership(req.user.user_id, req.params.organizationId, { manage: true });
-  const members = await OrganizationMembership.findAll({ where: { organization_id: req.params.organizationId }, include: [{ model: User.unscoped(), as: 'user', attributes: ['user_id', 'email', 'first_name', 'last_name'] }], order: [['created_at', 'ASC']] });
+  const members = await OrganizationMembership.findAll({ where: { organization_id: req.params.organizationId }, include: [{ model: User.unscoped(), as: 'user', required: true, attributes: ['user_id', 'email', 'first_name', 'last_name'] }], order: [['created_at', 'ASC']] });
   res.json({ success: true, data: { members } });
 }));
 router.patch('/:organizationId/members/:membershipId', wrap(async (req, res) => res.json({ success: true, data: { membership: await service.changeMembership({ actor: req.user, organizationId: req.params.organizationId, membershipId: req.params.membershipId, updates: req.body }) } })));

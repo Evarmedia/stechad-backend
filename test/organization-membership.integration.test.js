@@ -145,6 +145,17 @@ else {
     const members = await request(`/api/organizations/${organization.organization_id}/members`, survivor);
     assert.equal(members.body.data.members.filter((row) => row.membership_role === 'owner' && row.status === 'active').length, 1);
   });
+  test('memberships of deleted accounts stay out of the member and product access lists', async () => {
+    const gone = await models.User.create({ email: 'gone@example.test', password, role_id: roleA.role_id, is_verified: true });
+    const membership = await models.OrganizationMembership.create({ user_id: gone.user_id, organization_id: orgA.organization_id, membership_role: 'member', status: 'removed' });
+    await gone.destroy(); // paranoid: sets deleted_at, as account deletion and legacy deletes do
+    const members = await request(`/api/organizations/${orgA.organization_id}/members`);
+    assert.equal(members.status, 200);
+    assert.ok(members.body.data.members.every((row) => row.user?.email), 'every listed member has a user');
+    assert.ok(!members.body.data.members.some((row) => row.membership_id === membership.membership_id));
+    const access = await require('../services/productAccess').management(owner.user_id, orgA.organization_id, 'hr');
+    assert.ok(!access.members.some((row) => row.membership_id === membership.membership_id));
+  });
   test('public talent signup joins stechad with its scoped HR profile and a global identity', async () => {
     const organizationId = require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID;
     await models.Organization.create({ organization_id: organizationId, name: 'Stechad', slug: 'stechad' });
