@@ -119,7 +119,7 @@ async function requireHRAccess({ userId, organizationId, membershipId, transacti
 async function management(userId, organizationId, key) {
   productKey(key, true); await requireMember(userId, organizationId, { manage: true });
   const activation = await OrganizationProduct.findOne({ where: { organization_id: organizationId, product_key: key } });
-  const members = await OrganizationMembership.findAll({ where: { organization_id: organizationId }, include: [{ model: User.unscoped(), as: 'user', attributes: ['user_id', 'email', 'first_name', 'last_name'] }] });
+  const members = await OrganizationMembership.findAll({ where: { organization_id: organizationId }, include: [{ model: User.unscoped(), as: 'user', required: true, attributes: ['user_id', 'email', 'first_name', 'last_name'] }] });
   return { activation: activationView(activation), roles: (await rolesFor(organizationId)).map(roleView), assignments: (await ProductAssignment.findAll({ where: { organization_id: organizationId, product_key: key } })).map(assignmentView), members: members.map((m) => ({ membership_id: m.membership_id, user_id: m.user_id, status: m.status, email: m.user.email, first_name: m.user.first_name, last_name: m.user.last_name })), permissions: catalog, can_manage: true };
 }
 function usableAdmin(role) { return role?.permissions_managed ? ['hr.super_admin', 'hr.admin', 'hr.users.manage_protected'].every((key) => role.permission_keys.includes(key)) : role?.role_key === 'super_admin'; }
