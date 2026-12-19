@@ -15,9 +15,9 @@ else {
   process.env.JWT_SECRET = randomUUID(); process.env.JWT_REFRESH_SECRET = randomUUID();
   process.env.GOOGLE_CLIENT_ID ||= 'talent-page-client'; process.env.GOOGLE_CLIENT_SECRET ||= 'talent-page-secret';
   // Storage stand-in: records what was written and signs a recognisable URL.
-  const stored = new Map(); const removedFiles = [], removedPrefixes = [];
+  const stored = new Map(); const removedFiles = [], bucketFiles = [];
   const gcp = require.resolve('../config/gcpStorage');
-  require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: (name) => ({ save: async (buffer, options) => { stored.set(name, { buffer, options }); }, delete: async () => { stored.delete(name); removedFiles.push(name); }, getSignedUrl: async () => [`https://storage.example.test/${name}`] }), deleteFiles: async ({ prefix }) => { removedPrefixes.push(prefix); } }, getV4ReadSignedUrl: async (name) => `https://storage.example.test/${name}` } };
+  require.cache[gcp] = { id: gcp, filename: gcp, loaded: true, exports: { bucket: { file: (name) => ({ save: async (buffer, options) => { stored.set(name, { buffer, options }); }, delete: async () => { stored.delete(name); removedFiles.push(name); }, getSignedUrl: async () => [`https://storage.example.test/${name}`] }), getFiles: async ({ prefix }) => [bucketFiles.filter((name) => name.startsWith(prefix)).map((name) => ({ name, delete: async () => { removedFiles.push(name); } }))] }, getV4ReadSignedUrl: async (name) => `https://storage.example.test/${name}` } };
   const email = require.resolve('../utils/sendEmail'); require.cache[email] = { id: email, filename: email, loaded: true, exports: async (mail) => { sent.push(mail); } };
   const sent = [];
   const m = require('../models');
@@ -156,18 +156,36 @@ else {
     const neighbour = await m.Organization.create({ name: 'Neighbour', slug: 'neighbour' });
     await m.OrganizationMembership.create({ organization_id: neighbour.organization_id, user_id: owner.user_id, membership_role: 'owner' });
     await m.Department.create({ organization_id: neighbour.organization_id, name: 'Design', code: 'DSN' });
+    // A profile photo uploaded while in the organization stays with the account; an untracked leftover goes.
+    const photo = `organizations/${id}/profile-images/member.png`, leftover = `organizations/${id}/uploads/old.bin`;
+    await m.User.update({ avatar_object_name: photo }, { where: { user_id: member.user_id } });
+    await m.StoredFile.create({ organization_id: id, owner_user_id: member.user_id, object_name: photo, purpose: 'profile-images' });
+    await m.StoredFile.create({ organization_id: id, owner_user_id: owner.user_id, object_name: `organizations/${id}/receipts/r.pdf`, purpose: 'receipts' });
+    bucketFiles.push(photo, leftover, `organizations/${id}/receipts/r.pdf`);
+    const joinCode = (await m.Organization.findByPk(id)).join_code || 'KORA987654';
+    await m.Organization.update({ join_code: joinCode }, { where: { organization_id: id } });
+    // An export requested before the deletion is not built.
+    const queued = await m.DataExport.create({ kind: 'organization', organization_id: id, requested_by_user_id: owner.user_id });
+    await require('../services/dataExport').build(queued.export_id, { notify: async () => { throw new Error('should not notify'); } });
+    assert.equal((await queued.reload()).failure_code, 'ORGANIZATION_DELETED');
+    // Its talent pool is gone too.
+    assert.equal((await request(`${base()}/talent-pool/leave`, { body: {}, actor: pooled })).status, 404);
     const purge = require('../services/organizationPurge');
     assert.equal(await purge.purge(id), null, 'not due yet');
     await m.Organization.update({ purge_after: new Date(Date.now() - 1000) }, { where: { organization_id: id } });
     const result = await purge.purge(id);
     assert.ok(result, 'purged');
-    for (const model of [m.OrganizationMembership, m.Talent, m.Chat, m.Message, m.Department, m.AuditLog]) assert.equal(await model.count({ where: { organization_id: id } }), 0, model.name);
+    for (const model of [m.OrganizationMembership, m.Talent, m.Chat, m.Message, m.Department]) assert.equal(await model.count({ where: { organization_id: id } }), 0, model.name);
     assert.equal(await m.Department.count({ where: { department_id: department.department_id } }), 0);
     const row = await m.Organization.findByPk(id);
-    assert.equal(row.status, 'archived'); assert.ok(row.purged_at); assert.equal(row.join_code, null);
+    assert.equal(row.status, 'archived'); assert.ok(row.purged_at);
+    assert.equal(row.join_code, joinCode, 'the join code is never handed out again'); assert.equal(row.join_code_enabled, false);
+    assert.equal(await m.AuditLog.count({ where: { organization_id: id, action: 'organization.deleted' } }), 1, 'the record of who deleted it stays');
+    assert.ok(!removedFiles.includes(photo), 'the profile photo stays'); assert.equal((await m.User.findByPk(member.user_id)).avatar_object_name, photo);
+    assert.ok(removedFiles.includes(leftover)); assert.ok(removedFiles.includes(`organizations/${id}/receipts/r.pdf`));
     assert.equal(await m.BillingSubscription.count({ where: { organization_id: id } }), 1, 'billing records stay');
     assert.equal(await m.IdentityAuditLog.count({ where: { action: 'organization.purged', target_id: id } }), 1);
-    assert.ok(removedFiles.includes(`organizations/${id}/cv.pdf`)); assert.deepEqual(removedPrefixes, [`organizations/${id}/`]);
+    assert.ok(removedFiles.includes(`organizations/${id}/cv.pdf`));
     // Other organizations are untouched, and a second run does nothing.
     assert.equal(await m.OrganizationMembership.count({ where: { organization_id: neighbour.organization_id } }), 1);
     assert.equal(await m.Department.count({ where: { organization_id: neighbour.organization_id } }), 1);

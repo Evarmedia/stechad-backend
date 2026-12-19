@@ -141,7 +141,8 @@ function leave(actor, organizationId) {
   if (!isUUID(organizationId)) throw fail(404, 'TALENT_POOL_NOT_MEMBER', "You're not in this talent pool");
   return runWithoutTenant(() => db.transaction(async (transaction) => {
     const organization = await m.Organization.findByPk(organizationId, { transaction, lock: transaction.LOCK.UPDATE });
-    const member = organization && await m.OrganizationMembership.findOne({ where: { organization_id: organizationId, user_id: actor.user_id, status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
+    // A deleted organization is gone, talent pool included.
+    const member = organization && organization.status !== 'archived' && await m.OrganizationMembership.findOne({ where: { organization_id: organizationId, user_id: actor.user_id, status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
     const talent = member && await m.Talent.findOne({ where: { organization_id: organizationId, user_id: actor.user_id, pool_status: STATUSES }, transaction, lock: transaction.LOCK.UPDATE });
     if (!talent) throw fail(404, 'TALENT_POOL_NOT_MEMBER', "You're not in this talent pool");
     const assignment = await m.ProductAssignment.findOne({ where: { organization_id: organizationId, product_key: 'hr', membership_id: member.membership_id, status: 'active' }, transaction });
