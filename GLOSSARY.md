@@ -14,7 +14,19 @@ _Avoid_: Company profile, project-manager company
 
 **Deactivated organization**:
 An organization its owners have closed for now. Nothing is deleted; members lose access, and owners can reactivate it, export its data or delete it. It is the owners' choice, unlike a suspension.
-_Avoid_: Disabled, paused, archived
+_Avoid_: Disabled, paused
+
+**Deleted organization**:
+An organization its owners have deleted (stored as status `archived`). It is gone for everyone at once, and its data is purged 30 days later; until then STECHAD support can restore it, as a deactivated organization. The organization row and its billing records outlive the purge, so its address is never reused.
+_Avoid_: Archived organization (in the product), removed
+
+**Purge**:
+Erasing a deleted organization's data for good once its 30 days are over: every row with its `organization_id` except the organization itself, its product activations and billing records, plus its stored files.
+_Avoid_: Hard delete, cleanup
+
+**Confirmation code**:
+A six-digit code emailed to the person asking for an irreversible action (deleting an organization or an account), valid for 10 minutes and five tries.
+_Avoid_: OTP (that is email verification), PIN
 
 **Suspended organization**:
 An organization the platform has closed. Its owners can't undo it. Lifting a suspension returns an organization its owners had deactivated to deactivated.

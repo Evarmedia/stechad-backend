@@ -8,6 +8,11 @@ module.exports = sequelize.define('Organization', {
   // Set when an owner deactivates the organization; kept through a platform suspension.
   deactivated_at: { type: DataTypes.DATE, allowNull: true },
   deactivated_by_user_id: { type: DataTypes.UUID, allowNull: true },
+  // Set when an owner deletes it: archived at once, data purged after `purge_after`. The row stays.
+  archived_at: { type: DataTypes.DATE, allowNull: true },
+  archived_by_user_id: { type: DataTypes.UUID, allowNull: true },
+  purge_after: { type: DataTypes.DATE, allowNull: true },
+  purged_at: { type: DataTypes.DATE, allowNull: true },
   settings: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
   // Shared with prospective members by owners/admins; it only creates a pending
   // join request and never grants membership or product access by itself.

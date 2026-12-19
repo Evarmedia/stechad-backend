@@ -15,6 +15,8 @@ else {
   require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: db };
   process.env.JWT_SECRET = randomUUID(); process.env.JWT_REFRESH_SECRET = randomUUID();
   process.env.PLATFORM_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 12).toString('base64');
+  const mailed = [];
+  const emailPath = require.resolve('../utils/sendEmail'); require.cache[emailPath] = { id: emailPath, filename: emailPath, loaded: true, exports: async (mail) => { mailed.push(mail); } };
   const models = require('../models');
   let server, io, origin, user, token, recoveryCodes, enrolledSecret;
   const sockets = new Set();
@@ -188,7 +190,22 @@ else {
     const lifted = await request('/organizations/' + second.organization_id, 'PATCH', { status: 'active', reason: 'Lift suspension of B fixture' });
     assert.equal(lifted.status, 200); assert.equal(lifted.data.organization.status, 'deactivated'); assert.ok(lifted.data.organization.deactivated_at);
     assert.equal((await request('/organizations?status=deactivated')).data.organizations.length, 1);
-    await models.Organization.update({ status: 'active', deactivated_at: null }, { where: { organization_id: second.organization_id } });
+    // An organization its owners deleted: support can restore it, back to deactivated, until its purge date.
+    await models.Organization.update({ status: 'archived', deactivated_at: null, archived_at: new Date(), purge_after: new Date(Date.now() + 86400000) }, { where: { organization_id: second.organization_id } });
+    assert.equal((await request('/organizations/' + second.organization_id, 'PATCH', { status: 'active', reason: 'Activate deleted B fixture' })).code, 'ORGANIZATION_DELETED');
+    assert.equal((await request('/organizations/' + first.organization_id, 'PATCH', { status: 'deactivated', reason: 'Restore active A fixture' })).code, 'ORGANIZATION_NOT_RESTORABLE');
+    mailed.length = 0;
+    const restored = await request('/organizations/' + second.organization_id, 'PATCH', { status: 'deactivated', reason: 'Restore deleted B fixture' });
+    assert.equal(restored.status, 200, JSON.stringify(restored));
+    assert.equal(restored.data.organization.status, 'deactivated'); assert.ok(restored.data.organization.deactivated_at);
+    assert.equal(restored.data.organization.archived_at, null); assert.equal(restored.data.organization.purge_after, null);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(mailed.map((mail) => mail.to), [member.email], 'its owners are told'); assert.match(mailed[0].subject, /restored/i);
+    await models.Organization.update({ status: 'archived', archived_at: new Date(), purge_after: new Date(Date.now() - 1000) }, { where: { organization_id: second.organization_id } });
+    assert.equal((await request('/organizations/' + second.organization_id, 'PATCH', { status: 'deactivated', reason: 'Restore overdue B fixture' })).code, 'ORGANIZATION_NOT_RESTORABLE');
+    await models.Organization.update({ purge_after: new Date(Date.now() + 86400000), purged_at: new Date() }, { where: { organization_id: second.organization_id } });
+    assert.equal((await request('/organizations/' + second.organization_id, 'PATCH', { status: 'deactivated', reason: 'Restore purged B fixture' })).code, 'ORGANIZATION_NOT_RESTORABLE');
+    await models.Organization.update({ status: 'active', deactivated_at: null, archived_at: null, purge_after: null, purged_at: null }, { where: { organization_id: second.organization_id } });
   });
 
   test('operators cannot mutate privileged identities and simultaneous TOTP use succeeds only once', async () => {

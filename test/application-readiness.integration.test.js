@@ -52,6 +52,8 @@ else {
     await require('../migrations/20261211140000-support-access-grants').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'organization deactivation columns are required');
     await require('../migrations/20261219110000-organization-deactivation').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await health()).status, 503, 'organization deletion storage is required');
+    await require('../migrations/20261219120000-organization-deletion').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');

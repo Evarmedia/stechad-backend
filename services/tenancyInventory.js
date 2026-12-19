@@ -26,7 +26,9 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
 // they must never enter the HR facade or the legacy HR ownership backfill.
 const PLATFORM_TENANT_TABLES = Object.freeze(['organization_join_requests', 'support_access_grants', 'billing_accounts', 'billing_payment_methods', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_usage_events', 'billing_history', 'talent_pages', 'talent_page_versions', 'talent_pool_invites',
   // Export jobs: organization exports name their organization; personal ones (no organization) belong to the person.
-  'data_exports']);
+  'data_exports',
+  // Emailed confirmation codes; organization deletion codes name their organization, account ones don't.
+  'confirmation_codes']);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',
   'reporting_manager_mode', 'employment_type', 'hire_date', 'date_of_birth',

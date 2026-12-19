@@ -50,6 +50,21 @@ Members are emailed, and it is audited as `organization.reactivated`.
 
 **A platform suspension wins:** owners get `409 ORGANIZATION_SUSPENDED`, and the organization leaves their list. Lifting the suspension returns it to `deactivated`.
 
+## Deleting an organization
+
+Only a deactivated organization can be deleted (`409 ORGANIZATION_NOT_DEACTIVATED` otherwise), by any of its owners, in two steps:
+
+1. `POST /api/organizations/:id/deletion-code` with `{ "confirmation": "delete <slug>" }` emails the owner a six-digit confirmation code and returns `{ expires_at, email }`. A new code can be requested after 60 seconds (`429 CONFIRMATION_CODE_RECENT` with `retry_at`); it replaces the old one. `502 EMAIL_UNAVAILABLE` if the email could not be sent.
+2. `POST /api/organizations/:id/delete` with `{ "confirmation", "code" }`. The phrase is checked before the code, so a typo costs no attempt. A wrong code returns `400 CONFIRMATION_CODE_INVALID`; after five wrong tries or 10 minutes the code is spent.
+
+Codes are stored only as an HMAC (`CONFIRMATION_CODE_SECRET`, falling back to `JWT_SECRET`), in `confirmation_codes`, and belong to the owner they were sent to.
+
+**Once deleted** (`status: "archived"`, `archived_at`, `archived_by_user_id`, `purge_after` = 30 days later): it leaves every list, owners included, and every route refuses it. Everyone, talent-pool members included, is disconnected and emailed with the purge date, except the owner who deleted it. It is audited as `organization.deleted`. The slug and join code stay taken.
+
+**Purge:** an hourly job (`services/organizationPurge.js`) erases each organization whose `purge_after` has passed. It deletes every row carrying its `organization_id`, except the organization itself, `organization_products` and the billing tables, in foreign-key order (tables that point at each other, like chats and messages, go in one statement). Then it removes its stored files and its `organizations/<id>/` folder. The organization keeps its row with `purged_at` set, and the purge is recorded as `organization.purged` in the identity audit log. Users keep their accounts.
+
+**Restore:** until the purge, STECHAD support can restore it from the platform console (see `platform-administration.md`). It comes back deactivated, and its owners are emailed.
+
 ## Business sign-up
 
 `POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` follows the same rule; other Google sign-ins keep enrolling new identities in the talent pool. `role: "talent"` sign-up is unchanged.
