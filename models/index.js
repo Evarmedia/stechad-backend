@@ -391,4 +391,5 @@ const DataExport = require('./DataExport');
 DataExport.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
 DataExport.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organization' });
 module.exports.DataExport = DataExport;
+module.exports.ConfirmationCode = require('./ConfirmationCode');
 Object.assign(module.exports, require('./TalentPage'));

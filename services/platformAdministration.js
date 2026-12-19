@@ -5,7 +5,7 @@ const { PERMISSIONS, ROLES } = require('./platformCatalog');
 const { fail, reason, serialize, requireAccess, authority, audit, assertSuperAdminSurvives } = require('./platformAuthorization');
 const { requireAssurance } = require('./platformMfa');
 const userFields = ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'created_at'];
-const orgFields = ['organization_id', 'slug', 'name', 'status', 'deactivated_at', 'created_at'];
+const orgFields = ['organization_id', 'slug', 'name', 'status', 'deactivated_at', 'archived_at', 'purge_after', 'purged_at', 'created_at'];
 const pick = (object, fields) => Object.fromEntries(fields.map((field) => [field, object[field]]));
 function pagination(query) {
   const page = query.page === undefined ? 1 : Number(query.page); const limit = query.limit === undefined ? 25 : Number(query.limit);
@@ -49,11 +49,18 @@ async function mutate(req, permission, operation) {
 const statusAfter = (organization, requested) => (requested === 'active' && organization.deactivated_at ? 'deactivated' : requested);
 async function updateOrganization(req) {
   const id = uuid(req.params.organizationId); const why = reason(req.body.reason);
-  if (!['active', 'suspended'].includes(req.body.status)) throw fail(400, 'INVALID_STATUS');
+  // `deactivated` restores an organization its owners deleted, within the 30 days before its purge.
+  if (!['active', 'suspended', 'deactivated'].includes(req.body.status)) throw fail(400, 'INVALID_STATUS');
   return mutate(req, 'platform.organizations.manage', async (transaction) => {
     const organization = await Organization.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!organization) throw fail(404, 'ORGANIZATION_NOT_FOUND');
-    const before = organization.status; await organization.update({ status: statusAfter(organization, req.body.status) }, { transaction });
+    const restoring = req.body.status === 'deactivated';
+    if (organization.status === 'archived' && !restoring) throw fail(409, 'ORGANIZATION_DELETED');
+    if (restoring && (organization.status !== 'archived' || organization.purged_at || +organization.purge_after <= Date.now())) throw fail(409, 'ORGANIZATION_NOT_RESTORABLE');
+    const before = organization.status;
+    if (restoring) await organization.update({ status: 'deactivated', deactivated_at: organization.deactivated_at || new Date(), archived_at: null, archived_by_user_id: null, purge_after: null }, { transaction });
+    else await organization.update({ status: statusAfter(organization, req.body.status) }, { transaction });
+    if (restoring) require('../utils/events').afterCommit(transaction, () => require('./organizationLifecycle').announce(organization, null, 'restored'));
     await audit(req.identity, 'platform.organization.status_changed', 'Organization', id, { previous_status: before, status: organization.status, reason: why }, transaction);
     if (organization.status === 'suspended') require('../utils/events').afterCommit(transaction, async () => {
       const memberships = await OrganizationMembership.findAll({ where: { organization_id: id }, attributes: ['user_id'] });

@@ -53,6 +53,9 @@ router.delete('/:organizationId/members/:membershipId', wrap(async (req, res) =>
 const lifecycle = require('../services/organizationLifecycle');
 router.post('/:organizationId/deactivate', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.deactivate(req.user, req.params.organizationId, { confirmation: req.body?.confirmation }) })));
 router.post('/:organizationId/reactivate', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.reactivate(req.user, req.params.organizationId) })));
+// Deleting a deactivated organization: typed "delete <code>" sends a code by email; both confirm it.
+router.post('/:organizationId/deletion-code', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.requestDeletionCode(req.user, req.params.organizationId, { confirmation: req.body?.confirmation }) })));
+router.post('/:organizationId/delete', wrap(async (req, res) => res.json({ success: true, data: await lifecycle.remove(req.user, req.params.organizationId, { confirmation: req.body?.confirmation, code: req.body?.code }) })));
 // Data exports: owners only. The ZIP is built in the background; the download link is short-lived.
 const dataExports = require('../services/dataExport');
 router.get('/:organizationId/exports', wrap(async (req, res) => res.json({ success: true, data: await dataExports.list(req.user, { kind: 'organization', organizationId: req.params.organizationId }) })));

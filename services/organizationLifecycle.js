@@ -89,12 +89,57 @@ async function reactivate(actor, organizationId) {
   return { ...view(outcome.row), plan: outcome.plan };
 }
 
-const view = (row) => ({ organization: { organization_id: row.organization_id, name: row.name, slug: row.slug, status: row.status, deactivated_at: row.deactivated_at } });
+// ---- Deleting (only while deactivated): typed "delete <code>", then an emailed code ----
+const DELETION = 'organization_deletion';
+const PURGE_DAYS = 30;
+const codes = () => require('./confirmationCodes');
+
+async function requestDeletionCode(actor, organizationId, { confirmation } = {}) {
+  const issued = await sequelize.transaction(async (transaction) => {
+    const row = await lockOwned(actor, organizationId, transaction);
+    if (row.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
+    confirm(confirmation, phrase('delete', row));
+    const { code, expires_at } = await codes().issue({ purpose: DELETION, user: actor, organizationId, transaction });
+    await audit(actor, organizationId, 'organization.deletion_code_sent', organizationId, {}, transaction);
+    return { row, code, expires_at };
+  });
+  try {
+    await codes().send({ user: actor, code: issued.code, subject: `Your code to delete ${issued.row.name}`, heading: 'Confirm deleting your organization', message: `Use this code to delete ${issued.row.name} (${issued.row.slug}) on STECHAD. Deleting closes it at once for everyone, and its data is erased after ${PURGE_DAYS} days.` });
+  } catch (error) {
+    console.error('Deletion code email failed:', error.message);
+    throw fail("We couldn't send the code. Try again in a minute.", 502, 'EMAIL_UNAVAILABLE');
+  }
+  return { expires_at: issued.expires_at, email: actor.email };
+}
+
+async function remove(actor, organizationId, { confirmation, code } = {}) {
+  // Check the phrase first, so a slip doesn't use up one of the code's tries.
+  const current = await requireMembership(actor.user_id, organizationId, { deactivated: true });
+  if (current.membership_role !== 'owner') throw fail('Only organization owners can do this', 403, 'ORGANIZATION_OWNER_REQUIRED');
+  if (current.organization.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
+  confirm(confirmation, phrase('delete', current.organization));
+  await codes().consume({ purpose: DELETION, userId: actor.user_id, organizationId, code });
+  const organization = await sequelize.transaction(async (transaction) => {
+    const row = await lockOwned(actor, organizationId, transaction);
+    if (row.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
+    const now = new Date();
+    await row.update({ status: 'archived', archived_at: now, archived_by_user_id: actor.user_id, purge_after: new Date(+now + PURGE_DAYS * 86400000) }, { transaction });
+    await audit(actor, organizationId, 'organization.deleted', organizationId, { purge_after: row.purge_after }, transaction);
+    require('../utils/events').afterCommit(transaction, () => afterChange(row, actor, 'deleted'));
+    return row;
+  });
+  return view(organization);
+}
+
+const view = (row) => ({ organization: { organization_id: row.organization_id, name: row.name, slug: row.slug, status: row.status, deactivated_at: row.deactivated_at, purge_after: row.purge_after || null } });
 
 const NOTICES = {
   deactivated: (name, by, owner) => ({ subject: `${name} has been deactivated`, heading: 'Organization deactivated', message: `${by} deactivated ${name} on STECHAD. Nothing has been deleted.`, detail: owner ? 'As an owner you can still reactivate it, export its data or delete it from Organization settings.' : "You can't open it until an owner reactivates it. Your account and other organizations aren't affected." }),
   reactivated: (name, by) => ({ subject: `${name} is active again`, heading: 'Organization reactivated', message: `${by} reactivated ${name} on STECHAD.`, detail: 'You can sign in and use it again as before.' }),
+  deleted: (name, by, owner, organization) => ({ subject: `${name} has been deleted`, heading: 'Organization deleted', message: `${by} deleted ${name} on STECHAD.`, detail: `Its data, including anything you shared with it such as your CV, is erased on ${longDate(organization.purge_after)}. Your STECHAD account and other organizations aren't affected.` }),
+  restored: (name) => ({ subject: `${name} has been restored`, heading: 'Organization restored', message: `STECHAD support restored ${name}, which had been deleted. Nothing was erased.`, detail: 'It is deactivated: as an owner you can reactivate it from STECHAD when you are ready.' }),
 };
+const longDate = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 // Members whose only tie is the talent pool. They hear about the organization only if it's deleted.
 async function talentOnly(organizationId, members) {
@@ -112,13 +157,14 @@ async function talentOnly(organizationId, members) {
 async function afterChange(organization, actor, change) {
   const { OrganizationMembership, User } = models();
   const members = await OrganizationMembership.findAll({ where: { organization_id: organization.organization_id, status: 'active' }, include: [{ model: User.unscoped(), as: 'user', attributes: ['user_id', 'email', 'first_name'] }] });
-  if (change === 'deactivated') for (const member of members) if (member.membership_role !== 'owner') await require('../utils/events').disconnectMembership(member.user_id, organization.organization_id);
-  const pool = await talentOnly(organization.organization_id, members).catch(() => new Set());
+  if (change === 'deactivated' || change === 'deleted') for (const member of members) if (change === 'deleted' || member.membership_role !== 'owner') await require('../utils/events').disconnectMembership(member.user_id, organization.organization_id);
+  // Talent-pool members hear only about deletion; a restore concerns the owners.
+  const pool = change === 'deleted' ? new Set() : await talentOnly(organization.organization_id, members).catch(() => new Set());
   const origin = require('./talentPreview').appOrigin() || '';
-  const by = [actor.first_name, actor.last_name].filter(Boolean).join(' ') || actor.email;
+  const by = actor ? [actor.first_name, actor.last_name].filter(Boolean).join(' ') || actor.email : 'STECHAD support';
   for (const member of members) {
-    if (!member.user || member.user_id === actor.user_id || pool.has(member.user_id)) continue;
-    const copy = NOTICES[change](organization.name, by, member.membership_role === 'owner');
+    if (!member.user || member.user_id === actor?.user_id || pool.has(member.user_id) || (change === 'restored' && member.membership_role !== 'owner')) continue;
+    const copy = NOTICES[change](organization.name, by, member.membership_role === 'owner', organization);
     await require('../utils/sendEmail')({
       to: member.user.email, subject: copy.subject,
       htmlFilePath: path.join(__dirname, '..', 'templates', 'organizationStatus.html'),
@@ -127,4 +173,4 @@ async function afterChange(organization, actor, change) {
   }
 }
 
-module.exports = { deactivate, reactivate };
+module.exports = { deactivate, reactivate, requestDeletionCode, remove, announce: afterChange, PURGE_DAYS };
