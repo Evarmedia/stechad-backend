@@ -65,6 +65,24 @@ Codes are stored only as an HMAC (`CONFIRMATION_CODE_SECRET`, falling back to `J
 
 **Restore:** until the purge, STECHAD support can restore it from the platform console (see `platform-administration.md`). It comes back deactivated, and its owners are emailed.
 
+## Deleting an account
+
+Anyone can delete their own account from My settings, in two steps like deleting an organization:
+
+1. `GET /api/account/deletion` returns `{ phrase, purge_days, leaving, blocking, platform_staff }`: the organizations they would leave, and the ones where they are the only active owner.
+2. `POST /api/account/deletion-code` with `{ "confirmation": "delete my account" }` emails a confirmation code (purpose `account_deletion`, same rules as above). It is refused with `409 ACCOUNT_LAST_OWNER` (with `organizations`) while they are the only owner of any organization that isn't deleted, and with `409 PLATFORM_ROLE_ACTIVE` while they hold a platform role.
+3. `POST /api/account/delete` with `{ confirmation, code }`.
+
+**Once deleted** (`is_active` false and `purge_after` = 30 days later; `users.deleted_at` stays the legacy HR soft delete, which would hide employer records): every session ends and sockets disconnect. Every active or suspended membership becomes `removed`, pending or approved talent pools become `left`, and pending join requests are cancelled. The person is emailed, and it is audited as `account.deleted` in the identity audit log, with what they left. Signing in with the right password returns `403 ACCOUNT_DELETED` with the date to contact support by; a wrong password still returns the usual 401. The email stays taken until the purge.
+
+**Purge** (`services/accountPurge.js`, hourly): it erases what was theirs alone.
+- **Cleared on the user row:** name (it becomes "Deleted user"), password, phone, avatar, links and location. The email becomes `deleted-<id>@deleted.invalid`, so the address can sign up again.
+- **Removed:** the CV and personal fields on their talent profiles, their name on applications (now "Deleted user"), their chat messages (left as deleted placeholders, attachments removed), notifications, chat states, personal exports and sign-in records. Stored files are removed too.
+- **Kept:** employer records (attendance, leave, expenses, applications, memberships and HR profiles).
+- **Audit:** `account.purged`.
+
+**Restore:** until the purge, support can restore it from the platform console. The memberships and talent pools it left come back too, unless the organization was deleted or has no seat for them.
+
 ## Business sign-up
 
 `POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` follows the same rule; other Google sign-ins keep enrolling new identities in the talent pool. `role: "talent"` sign-up is unchanged.

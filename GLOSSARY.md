@@ -21,7 +21,7 @@ An organization its owners have deleted (stored as status `archived`). It is gon
 _Avoid_: Archived organization (in the product), removed
 
 **Purge**:
-Erasing a deleted organization's data for good once its 30 days are over: every row with its `organization_id` except the organization itself, its product activations and billing records, plus its stored files.
+Erasing for good, once its 30 days are over, a deleted organization's data (every row with its `organization_id` except the organization itself, its product activations and billing records, plus its stored files) or a deleted account's own data (profile, CVs, chats, notifications, sign-in records; employer records stay).
 _Avoid_: Hard delete, cleanup
 
 **Confirmation code**:
@@ -31,6 +31,10 @@ _Avoid_: OTP (that is email verification), PIN
 **Suspended organization**:
 An organization the platform has closed. Its owners can't undo it. Lifting a suspension returns an organization its owners had deactivated to deactivated.
 _Avoid_: Deactivated, blocked
+
+**Deleted account**:
+A global user who deleted their own account. They are signed out and leave every organization at once, and support can restore the account for 30 days. Then the purge erases what was theirs alone, and the account remains only as "Deleted user" on employer records.
+_Avoid_: Deactivated user, suspended user (that is the platform's choice)
 
 **Referral code**:
 A global user's own sign-up code (`users.referral_code`), with `users.referred_by` naming who referred them. Kept for a future platform-wide referral program; no HR product rewards referrals.

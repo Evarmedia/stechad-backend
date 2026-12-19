@@ -38,6 +38,8 @@ User.init(
     },
     deleted_at: { type: DataTypes.DATE, allowNull: true },
     deleted_by_user_id: { type: DataTypes.UUID, allowNull: true },
+    purge_after: { type: DataTypes.DATE, allowNull: true },
+    purged_at: { type: DataTypes.DATE, allowNull: true },
     session_version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     auto_clock_out_enabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     auto_clock_out_time: { type: DataTypes.TIME, allowNull: true },

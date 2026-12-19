@@ -21,6 +21,7 @@ else {
   before(async () => {
     await db.createSchema(schema); await db.sync();
     for (const table of ['hr_profiles', 'organization_memberships', 'organizations']) await db.query(`DROP TABLE "${schema}"."${table}" CASCADE`);
+    await db.query(`ALTER TABLE "${schema}".users DROP COLUMN purge_after, DROP COLUMN purged_at`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: require('node:path').resolve(__dirname, '..') });
     server = require('../server'); server.listen(0, '127.0.0.1'); await once(server, 'listening');
     origin = `http://127.0.0.1:${server.address().port}`;
@@ -54,6 +55,8 @@ else {
     await require('../migrations/20261219110000-organization-deactivation').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'organization deletion storage is required');
     await require('../migrations/20261219120000-organization-deletion').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await health()).status, 503, 'account deletion columns are required');
+    await require('../migrations/20261219130000-account-deletion').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');
