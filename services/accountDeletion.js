@@ -17,12 +17,24 @@ const fail = (message, status, code, extra = {}) => Object.assign(new Error(mess
 const models = () => require('../models');
 const codes = () => require('./confirmationCodes');
 const normalize = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// A deleted account is inactive with a purge date (users.deleted_at is the legacy HR soft delete, and
+// paranoid: using it would hide the person's employer records before the purge). Until the purge,
+// support can restore it and sign-in says so.
+const ownerDeleted = (user) => Boolean(user?.purge_after && !user.purged_at);
 const longDate = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 // Where the person belongs, and what would stop them deleting the account.
-async function standing(userId, transaction, lock = false) {
+async function membershipStanding(userId, transaction, lock = false) {
   const { OrganizationMembership, Organization, PlatformRoleGrant } = models();
-  const memberships = await OrganizationMembership.findAll({ where: { user_id: userId, status: { [Op.in]: ['active', 'suspended'] } }, transaction, ...(lock ? { lock: transaction.LOCK.UPDATE } : {}) });
+  const where = { user_id: userId, status: { [Op.in]: ['active', 'suspended'] } };
+  let memberships = await OrganizationMembership.findAll({ where, transaction });
+  // Locking the organizations (in the same order as owner changes: organization, then membership)
+  // serialises this check with co-owners deleting their accounts at the same moment, so an
+  // organization is never left without an owner.
+  if (lock && memberships.length) {
+    await Organization.findAll({ where: { organization_id: memberships.map((row) => row.organization_id) }, attributes: ['organization_id'], order: [['organization_id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE });
+    memberships = await OrganizationMembership.findAll({ where, transaction, lock: transaction.LOCK.UPDATE });
+  }
   const organizations = memberships.length ? await Organization.findAll({ where: { organization_id: memberships.map((row) => row.organization_id) }, attributes: ['organization_id', 'name', 'slug', 'status'], transaction }) : [];
   const byId = new Map(organizations.map((row) => [row.organization_id, row]));
   const blocking = [];
@@ -51,14 +63,14 @@ function confirm(confirmation) {
 
 // What the account settings page shows before the dialogs open.
 async function check(user) {
-  const state = await runWithoutTenant(() => standing(user.user_id));
+  const state = await runWithoutTenant(() => membershipStanding(user.user_id));
   return { phrase: PHRASE, purge_days: PURGE_DAYS, leaving: state.leaving, blocking: state.blocking, platform_staff: state.platform_staff };
 }
 
 async function requestCode(user, { confirmation } = {}) {
   confirm(confirmation);
   const issued = await runWithoutTenant(() => sequelize.transaction(async (transaction) => {
-    refuseIfBlocked(await standing(user.user_id, transaction));
+    refuseIfBlocked(await membershipStanding(user.user_id, transaction));
     return codes().issue({ purpose: PURPOSE, user, transaction });
   }));
   try {
@@ -73,29 +85,28 @@ async function requestCode(user, { confirmation } = {}) {
 async function remove(user, { confirmation, code } = {}) {
   // Check the phrase and blockers first, so neither costs one of the code's tries.
   confirm(confirmation);
-  refuseIfBlocked(await runWithoutTenant(() => standing(user.user_id)));
+  refuseIfBlocked(await runWithoutTenant(() => membershipStanding(user.user_id)));
   await codes().consume({ purpose: PURPOSE, userId: user.user_id, code });
   const { User, Talent, OrganizationJoinRequest, IdentityAuditLog } = models();
   const result = await runWithoutTenant(() => sequelize.transaction(async (transaction) => {
     const row = await User.unscoped().findByPk(user.user_id, { transaction, lock: transaction.LOCK.UPDATE });
-    if (!row || row.deleted_at) throw fail('This account is already deleted', 409, 'ACCOUNT_DELETED');
-    const state = await standing(user.user_id, transaction, true);
+    if (!row || row.purge_after) throw fail('This account is already deleted', 409, 'ACCOUNT_DELETED');
+    const state = await membershipStanding(user.user_id, transaction, true);
     refuseIfBlocked(state);
     const now = new Date(), purgeAfter = new Date(+now + PURGE_DAYS * 86400000);
     // Leave everything; the record of what was left lets support restore it.
-    const left = state.memberships.map((membership) => ({ membership_id: membership.membership_id, organization_id: membership.organization_id, status: membership.status }));
+    const leftMemberships = state.memberships.map((membership) => ({ membership_id: membership.membership_id, organization_id: membership.organization_id, status: membership.status }));
     for (const membership of state.memberships) await membership.update({ status: 'removed' }, { transaction });
     const talents = await Talent.findAll({ where: { user_id: user.user_id, pool_status: { [Op.in]: ['pending', 'approved'] } }, transaction, lock: transaction.LOCK.UPDATE });
-    const pools = talents.map((talent) => ({ talent_id: talent.talent_id, pool_status: talent.pool_status }));
+    const pools = talents.map((talent) => ({ talent_id: talent.talent_id, organization_id: talent.organization_id, pool_status: talent.pool_status }));
     for (const talent of talents) await talent.update({ pool_status: 'left', pool_left_at: now }, { transaction });
     await OrganizationJoinRequest.update({ status: 'cancelled' }, { where: { user_id: user.user_id, status: 'pending' }, transaction });
-    await row.update({ deleted_by_user_id: user.user_id, purge_after: purgeAfter, session_version: (row.session_version || 0) + 1 }, { transaction, audit: false });
-    // users is paranoid: Sequelize sets deleted_at only through destroy (and clears it through restore).
-    await row.destroy({ transaction, audit: false });
+    // Going inactive bumps session_version (a model hook), which voids every access token too.
+    await row.update({ is_active: false, purge_after: purgeAfter }, { transaction, audit: false });
     await require('./authSessions').revokeAllSessions(user.user_id, { actor: row, reason: 'account_deleted', transaction });
-    await IdentityAuditLog.create({ actor_user_id: user.user_id, actor_name: row.email, action: 'account.deleted', target_type: 'GlobalUser', target_id: user.user_id, changes: { purge_after: purgeAfter, memberships: left, talent_pools: pools } }, { transaction });
+    await IdentityAuditLog.create({ actor_user_id: user.user_id, actor_name: 'Account owner', action: 'account.deleted', target_type: 'GlobalUser', target_id: user.user_id, changes: { purge_after: purgeAfter, memberships: leftMemberships, talent_pools: pools } }, { transaction });
     require('../utils/events').afterCommit(transaction, async () => {
-      for (const membership of left) await require('../utils/events').disconnectMembership?.(user.user_id, membership.organization_id);
+      for (const membership of leftMemberships) await require('../utils/events').disconnectMembership(user.user_id, membership.organization_id);
       await notify(row, 'deleted');
     });
     return { purge_after: purgeAfter };
@@ -108,24 +119,23 @@ async function remove(user, { confirmation, code } = {}) {
 // has no seat for it, stays removed; the response says which).
 async function restore(userId, actor, transaction) {
   const { User, OrganizationMembership, Organization, Talent, IdentityAuditLog } = models();
-  const row = await User.unscoped().findByPk(userId, { transaction, lock: transaction.LOCK.UPDATE, paranoid: false });
+  const row = await User.unscoped().findByPk(userId, { transaction, lock: transaction.LOCK.UPDATE });
   if (!row) throw fail('User not found', 404, 'USER_NOT_FOUND');
-  if (!row.deleted_at || !row.purge_after || row.purged_at || +row.purge_after <= Date.now()) throw fail('Only an account deleted by its owner, and not yet erased, can be restored', 409, 'ACCOUNT_NOT_RESTORABLE');
+  if (!ownerDeleted(row) || +row.purge_after <= Date.now()) throw fail('Only an account deleted by its owner, and not yet erased, can be restored', 409, 'ACCOUNT_NOT_RESTORABLE');
   const record = await IdentityAuditLog.findOne({ where: { action: 'account.deleted', target_id: userId }, order: [['occurred_at', 'DESC']], transaction });
-  await row.restore({ transaction, audit: false });
-  await row.update({ deleted_by_user_id: null, purge_after: null }, { transaction, audit: false });
+  await row.update({ is_active: true, purge_after: null }, { transaction, audit: false });
   const restored = [], skipped = [];
   for (const left of record?.changes?.memberships || []) {
     const membership = await OrganizationMembership.findOne({ where: { membership_id: left.membership_id, user_id: userId, status: 'removed' }, transaction, lock: transaction.LOCK.UPDATE });
     const organization = membership && await Organization.findByPk(left.organization_id, { attributes: ['organization_id', 'name', 'status'], transaction });
     if (!membership || !organization || organization.status === 'archived') { skipped.push(left.organization_id); continue; }
     try { if (left.status === 'active') await require('./billing/subscriptions').assertMembershipRestore(left.organization_id, membership.membership_id, transaction); }
-    catch { skipped.push(left.organization_id); continue; }
+    catch (error) { if (!error.status) throw error; skipped.push(left.organization_id); continue; } // no seat for them
     await membership.update({ status: left.status }, { transaction });
     restored.push(left.organization_id);
   }
   for (const pool of record?.changes?.talent_pools || []) {
-    if (!restored.length) break;
+    if (!restored.includes(pool.organization_id)) continue;
     await Talent.update({ pool_status: pool.pool_status, pool_left_at: null }, { where: { talent_id: pool.talent_id, user_id: userId, pool_status: 'left' }, transaction });
   }
   require('../utils/events').afterCommit(transaction, () => notify(row, 'restored'));
@@ -146,4 +156,4 @@ async function notify(row, change) {
   }).catch((error) => console.error('Account status email failed:', error.message));
 }
 
-module.exports = { check, requestCode, remove, restore, PHRASE, PURGE_DAYS };
+module.exports = { check, requestCode, remove, restore, ownerDeleted, longDate, PHRASE, PURGE_DAYS };

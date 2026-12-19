@@ -73,11 +73,11 @@ Anyone can delete their own account from My settings, in two steps like deleting
 2. `POST /api/account/deletion-code` with `{ "confirmation": "delete my account" }` emails a confirmation code (purpose `account_deletion`, same rules as above). It is refused with `409 ACCOUNT_LAST_OWNER` (with `organizations`) while they are the only owner of any organization that isn't deleted, and with `409 PLATFORM_ROLE_ACTIVE` while they hold a platform role.
 3. `POST /api/account/delete` with `{ confirmation, code }`.
 
-**Once deleted** (`users.deleted_at`, `purge_after` = 30 days later): every session ends and sockets disconnect. Every active or suspended membership becomes `removed`, pending or approved talent pools become `left`, and pending join requests are cancelled. The person is emailed, and it is audited as `account.deleted` in the identity audit log, with what they left. Signing in with the right password returns `403 ACCOUNT_DELETED` with the date to contact support by; a wrong password still returns the usual 401. The email stays taken until the purge.
+**Once deleted** (`is_active` false and `purge_after` = 30 days later; `users.deleted_at` stays the legacy HR soft delete, which would hide employer records): every session ends and sockets disconnect. Every active or suspended membership becomes `removed`, pending or approved talent pools become `left`, and pending join requests are cancelled. The person is emailed, and it is audited as `account.deleted` in the identity audit log, with what they left. Signing in with the right password returns `403 ACCOUNT_DELETED` with the date to contact support by; a wrong password still returns the usual 401. The email stays taken until the purge.
 
 **Purge** (`services/accountPurge.js`, hourly): it erases what was theirs alone.
 - **Cleared on the user row:** name (it becomes "Deleted user"), password, phone, avatar, links and location. The email becomes `deleted-<id>@deleted.invalid`, so the address can sign up again.
-- **Removed:** the CV and personal fields on their talent profiles, their chat messages (left as deleted placeholders, attachments removed), notifications, chat states, personal exports and sign-in records. Stored files are removed too.
+- **Removed:** the CV and personal fields on their talent profiles, their name on applications (now "Deleted user"), their chat messages (left as deleted placeholders, attachments removed), notifications, chat states, personal exports and sign-in records. Stored files are removed too.
 - **Kept:** employer records (attendance, leave, expenses, applications, memberships and HR profiles).
 - **Audit:** `account.purged`.
 

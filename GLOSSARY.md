@@ -21,7 +21,7 @@ An organization its owners have deleted (stored as status `archived`). It is gon
 _Avoid_: Archived organization (in the product), removed
 
 **Purge**:
-Erasing a deleted organization's data for good once its 30 days are over: every row with its `organization_id` except the organization itself, its product activations and billing records, plus its stored files.
+Erasing for good, once its 30 days are over, a deleted organization's data (every row with its `organization_id` except the organization itself, its product activations and billing records, plus its stored files) or a deleted account's own data (profile, CVs, chats, notifications, sign-in records; employer records stay).
 _Avoid_: Hard delete, cleanup
 
 **Confirmation code**:

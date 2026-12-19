@@ -4,7 +4,7 @@ const { User, Organization, OrganizationMembership, PlatformRole, PlatformRoleGr
 const { PERMISSIONS, ROLES } = require('./platformCatalog');
 const { fail, reason, serialize, requireAccess, authority, audit, assertSuperAdminSurvives } = require('./platformAuthorization');
 const { requireAssurance } = require('./platformMfa');
-const userFields = ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'deleted_at', 'purge_after', 'purged_at', 'created_at'];
+const userFields = ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'purge_after', 'purged_at', 'created_at'];
 const orgFields = ['organization_id', 'slug', 'name', 'status', 'deactivated_at', 'archived_at', 'purge_after', 'purged_at', 'created_at'];
 const pick = (object, fields) => Object.fromEntries(fields.map((field) => [field, object[field]]));
 function pagination(query) {
@@ -38,10 +38,10 @@ async function users(query) {
   // Accounts their owners deleted are listed too (as `deleted`), so support can restore them.
   if (query.status) {
     if (!['active', 'suspended', 'deleted'].includes(query.status)) throw fail(400, 'INVALID_STATUS');
-    if (query.status === 'deleted') where.deleted_at = { [Op.ne]: null };
-    else { where.is_active = query.status === 'active'; where.deleted_at = null; }
-  }
-  const { count, rows } = await User.unscoped().findAndCountAll({ where, attributes: userFields, paranoid: false, limit: paging.limit, offset: paging.offset, order: [['created_at', 'DESC'], ['user_id', 'ASC']] });
+    if (query.status === 'deleted') where.purge_after = { [Op.ne]: null };
+    else { where.is_active = query.status === 'active'; where.purge_after = null; }
+  } else where.purged_at = null; // Erased "Deleted user" rows appear only under status=deleted.
+  const { count, rows } = await User.unscoped().findAndCountAll({ where, attributes: userFields, limit: paging.limit, offset: paging.offset, order: [['created_at', 'DESC'], ['user_id', 'ASC']] });
   return { users: rows.map((user) => pick(user, userFields)), pagination: pageResult(count, paging) };
 }
 async function mutate(req, permission, operation) {
@@ -84,9 +84,9 @@ async function updateUser(req) {
   });
   if (typeof req.body.is_active !== 'boolean') throw fail(400, 'INVALID_STATUS');
   return mutate(req, 'platform.users.manage', async (transaction) => {
-    const user = await User.unscoped().findByPk(id, { transaction, lock: transaction.LOCK.UPDATE, paranoid: false });
+    const user = await User.unscoped().findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!user) throw fail(404, 'USER_NOT_FOUND');
-    if (user.deleted_at) throw fail(409, 'ACCOUNT_DELETED');
+    if (user.purge_after) throw fail(409, 'ACCOUNT_DELETED');
     const target = await authority(id, { transaction });
     if (target.roles.length && !req.platform.permissions.includes('platform.grants.manage')) throw fail(403, 'PRIVILEGED_TARGET_PROTECTED');
     if (!req.body.is_active) {

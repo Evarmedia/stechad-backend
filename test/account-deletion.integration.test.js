@@ -129,6 +129,7 @@ else {
     assert.equal((await membershipOf(pooled)).status, 'removed');
     assert.equal((await m.Talent.findOne({ where: { user_id: pooled.user_id } })).pool_status, 'left');
     assert.equal(await m.IdentityAuditLog.count({ where: { action: 'account.deleted', target_id: pooled.user_id } }), 1);
+    assert.ok(await m.User.findByPk(pooled.user_id), 'employer records still find the person until the purge');
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(sent.some((mail) => mail.to === pooled.email && /deleted/.test(mail.subject)));
     // Every session ends; signing in says how to restore it.
@@ -146,14 +147,17 @@ else {
     await db.query(`INSERT INTO "${schema}".messages (messages_id, organization_id, chat_id, sender_id, content, attachments, created_at, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, 'My phone is 0803', $4::jsonb, now(), now())`, { bind: [org.organization_id, chat.chats_id, id, JSON.stringify([{ object_name: 'chat/photo.jpg', name: 'photo.jpg' }])] });
     const purge = require('../services/accountPurge');
     assert.equal(await purge.purge(id), null, 'not due yet');
-    await m.User.unscoped().update({ purge_after: new Date(Date.now() - 1000) }, { where: { user_id: id }, paranoid: false });
+    await m.User.unscoped().update({ purge_after: new Date(Date.now() - 1000) }, { where: { user_id: id } });
     const result = await purge.purge(id);
     assert.ok(result);
-    const [row] = await db.query(`SELECT email, first_name, last_name, password, purged_at, deleted_at FROM "${schema}".users WHERE user_id = $1`, { bind: [id], type: Sequelize.QueryTypes.SELECT });
+    const [row] = await db.query(`SELECT email, first_name, last_name, password, purged_at, is_active FROM "${schema}".users WHERE user_id = $1`, { bind: [id], type: Sequelize.QueryTypes.SELECT });
     assert.equal(row.first_name, 'Deleted'); assert.equal(row.last_name, 'user'); assert.equal(row.password, null);
-    assert.match(row.email, /^deleted-.+@deleted\.invalid$/); assert.ok(row.purged_at); assert.ok(row.deleted_at);
+    assert.match(row.email, /^deleted-.+@deleted\.invalid$/); assert.ok(row.purged_at); assert.equal(row.is_active, false);
     const talent = await m.Talent.findOne({ where: { user_id: id } });
     assert.ok(talent, 'the talent profile stays for the employer'); assert.equal(talent.cv_object_name, null);
+    // Employer screens load the person through ordinary (paranoid) queries and now see the placeholder.
+    const shown = await m.User.findByPk(id);
+    assert.equal(`${shown.first_name} ${shown.last_name}`, 'Deleted user');
     const [message] = await db.query(`SELECT content, attachments, is_deleted FROM "${schema}".messages WHERE sender_id = $1`, { bind: [id], type: Sequelize.QueryTypes.SELECT });
     assert.equal(message.content, ''); assert.deepEqual(message.attachments, []); assert.equal(message.is_deleted, true);
     assert.equal(await m.Notification.count({ where: { user_id: id } }), 0);
