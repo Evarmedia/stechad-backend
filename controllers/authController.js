@@ -148,7 +148,10 @@ const login = async (req, res) => {
     const { email, password } = req.body;
 
     // Find user
-    const user = await User.unscoped().findOne({ where: emailWhere(email) });
+    const found = await User.unscoped().findOne({ where: emailWhere(email), paranoid: false });
+    // An account its owner deleted answers only after the right password, with how to restore it.
+    const ownerDeleted = Boolean(found?.deleted_at && found.purge_after && !found.purged_at);
+    const user = found && (!found.deleted_at || ownerDeleted) ? found : null;
 
     if (!user) {
       await require("../utils/audit").recordAudit({ action: "auth.login", target_type: "User", outcome: "failure" });
@@ -165,6 +168,11 @@ const login = async (req, res) => {
         success: false,
         message: "Invalid email or password",
       });
+    }
+
+    if (ownerDeleted) {
+      const until = new Date(user.purge_after).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DELETED', message: `This account was deleted. Contact STECHAD support before ${until} to restore it.` });
     }
 
     // Check if account is active

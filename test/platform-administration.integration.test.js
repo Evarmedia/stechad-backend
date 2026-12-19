@@ -139,7 +139,7 @@ else {
     assert.equal((await request('/mfa/confirm', 'POST', { code: authenticator(setup.data.secret) }, viewerSession.token)).status, 200);
     const list = await request('/users?limit=1&page=2', 'GET', null, viewerSession.token); assert.equal(list.status, 200); assert.equal(list.data.pagination.limit, 1); assert.equal(list.data.pagination.page, 2);
     const all = await request('/users', 'GET', null, viewerSession.token);
-    assert.deepEqual(Object.keys(all.data.users.find((entry) => entry.user_id === viewer.user_id)).sort(), ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'created_at'].sort());
+    assert.deepEqual(Object.keys(all.data.users.find((entry) => entry.user_id === viewer.user_id)).sort(), ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'deleted_at', 'purge_after', 'purged_at', 'created_at'].sort());
     assert.ok(!JSON.stringify(all).includes('SECRET_HR_JOB')); assert.ok(!JSON.stringify(all).includes('PRIVATE_PHONE'));
     assert.equal((await request('/roles', 'GET', null, viewerSession.token)).code, 'PLATFORM_ACCESS_DENIED');
     assert.equal((await request('/grants', 'GET', null, viewerSession.token)).status, 403);
@@ -206,6 +206,25 @@ else {
     await models.Organization.update({ purge_after: new Date(Date.now() + 86400000), purged_at: new Date() }, { where: { organization_id: second.organization_id } });
     assert.equal((await request('/organizations/' + second.organization_id, 'PATCH', { status: 'deactivated', reason: 'Restore purged B fixture' })).code, 'ORGANIZATION_NOT_RESTORABLE');
     await models.Organization.update({ status: 'active', deactivated_at: null, archived_at: null, purge_after: null, purged_at: null }, { where: { organization_id: second.organization_id } });
+    // An account its owner deleted: listed as deleted, refuses suspension changes, and can be restored
+    // with the organizations it left until its purge date.
+    const leaver = await models.User.create({ email: 'leaver@example.test', is_verified: true, first_name: 'Lola' });
+    const left = await models.OrganizationMembership.create({ organization_id: first.organization_id, user_id: leaver.user_id, membership_role: 'member', status: 'removed' });
+    await models.IdentityAuditLog.create({ actor_user_id: leaver.user_id, actor_name: leaver.email, action: 'account.deleted', target_type: 'GlobalUser', target_id: leaver.user_id, changes: { memberships: [{ membership_id: left.membership_id, organization_id: first.organization_id, status: 'active' }], talent_pools: [] } });
+    await leaver.update({ purge_after: new Date(Date.now() + 86400000) }); await leaver.destroy();
+    const listed = (await request('/users?status=deleted')).data.users;
+    assert.deepEqual(listed.map((row) => row.email), ['leaver@example.test']); assert.ok(listed[0].purge_after);
+    assert.equal((await request('/users/' + leaver.user_id, 'PATCH', { is_active: false, reason: 'Suspend deleted fixture' })).code, 'ACCOUNT_DELETED');
+    mailed.length = 0;
+    const back = await request('/users/' + leaver.user_id, 'PATCH', { restore: true, reason: 'Restore deleted account fixture' });
+    assert.equal(back.status, 200, JSON.stringify(back));
+    assert.equal(back.data.user.deleted_at, null); assert.equal(back.data.user.purge_after, null);
+    assert.deepEqual(back.data.organizations_restored, [first.organization_id]);
+    assert.equal((await models.OrganizationMembership.findByPk(left.membership_id)).status, 'active');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(mailed.some((mail) => mail.to === leaver.email && /restored/.test(mail.subject)));
+    assert.equal((await request('/users/' + leaver.user_id, 'PATCH', { restore: true, reason: 'Restore again fixture' })).code, 'ACCOUNT_NOT_RESTORABLE');
+    await models.OrganizationMembership.update({ status: 'removed' }, { where: { membership_id: left.membership_id } });
   });
 
   test('operators cannot mutate privileged identities and simultaneous TOTP use succeeds only once', async () => {
