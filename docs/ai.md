@@ -50,6 +50,6 @@ Organization owners and admins turn AI on or off for their organization with `PA
 | `anthropic` | `ANTHROPIC_API_KEY` | Official SDK `@anthropic-ai/sdk`, structured outputs |
 | `fake` | none | Only under `NODE_ENV=test`; answers from a script |
 
-Free tiers are for development with fake data only; some may use what they receive to train their models. Real organization data goes only to paid providers under a data processing agreement.
+Free tiers are for development with fake data only; some may use what they receive to train their models. Real organization data goes only to paid providers under a data processing agreement. The Privacy Policy promises this: production `GEMINI_API_KEY`, `GROQ_API_KEY` and `ANTHROPIC_API_KEY` must come from paid accounts, never free tiers.
 
 `node scripts/ai-smoke.js [provider]` checks that each provider with a key answers. It is the only code that calls real providers, and it touches no database.

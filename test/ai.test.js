@@ -119,3 +119,14 @@ test('a plan can cap AI requests but never price them', () => {
   assert.equal(plan({ enabled: true, included_units: 200, hard_limit: null, unit_amount_minor: 0 }).features['hr.ai'].included_units, 200);
   assert.throws(() => plan({ enabled: true, included_units: 200, hard_limit: null, unit_amount_minor: 5 }), { code: 'BILLING_FEATURE_INVALID' });
 });
+
+test('the free plan cannot include AI', () => {
+  const d = require('../services/billing/domain');
+  assert.throws(() => d.planValues({ plan_key: 'free', version: 2, name: 'Free', currency: 'NGN', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, features: { 'hr.core': { enabled: true }, 'hr.ai': { enabled: true } } }), { code: 'BILLING_FEATURE_INVALID' });
+});
+
+test('the seeded Free plan has no AI and the seeded legacy plan has it', () => {
+  const d = require('../services/billing/domain');
+  assert.equal(d.featureEnabled({ plan_key: 'free', features: d.defaultFeatures() }, 'hr.ai'), false);
+  assert.equal(d.featureEnabled({ plan_key: 'legacy', features: d.defaultFeatures() }, 'hr.ai'), true);
+});

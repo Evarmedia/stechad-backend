@@ -1,5 +1,5 @@
 // The AI gateway: the only way features reach an AI provider. `run(task, input, ctx)` checks the
-// platform switch, spend cap, the organization's own switch, its plan and its monthly allowance;
+// platform switch, the organization's own switch, the spend cap, its plan and its monthly allowance;
 // asks the primary provider, falling back to the next ones when allowed; validates the answer;
 // logs the action (never its prompt or answer); and counts one request against the allowance.
 //
@@ -115,8 +115,9 @@ async function run(task, input, { organizationId, userId = null }) {
   const spent = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
   let provider = null, model = null;
   const entry = (extra) => ({ organization_id: organizationId, user_id: userId, task_key: task.key, provider_key: provider, model, ...spent, ...extra });
+  let result;
   try {
-    const result = await runChain(chain, async (key) => {
+    result = await runChain(chain, async (key) => {
       const price = settings.providers[key][task.slot || 'fast'];
       provider = key; model = price.model;
       const answer = await providers[key].generate({ ...request, model: price.model });
@@ -125,15 +126,19 @@ async function run(task, input, { organizationId, userId = null }) {
       if (!matches(task.schema, answer.output)) throw providerError('invalid', 'AI_OUTPUT_INVALID');
       return answer.output;
     });
-    await record(entry({ attempts: result.attempts, fell_back: result.key !== chain[0] }), current);
-    checkSpend(settings).catch((error) => console.error('AI spend alert failed:', error.message));
-    return result.value;
   } catch (error) {
-    await record(entry({ attempts: error.attempts || 1, fell_back: (error.attempts || 1) > 1, error_code: (error.code || 'AI_FAILED').slice(0, 40) }), current);
+    try { await record(entry({ attempts: error.attempts || 1, fell_back: (error.attempts || 1) > 1, error_code: (error.code || 'AI_FAILED').slice(0, 40) }), current); }
+    finally { spendAlerts(settings); }
     if (error.kind === 'invalid') throw fail(502, 'AI_OUTPUT_INVALID', 'The AI answer could not be used. Try again.');
     throw fail(503, 'AI_UNAVAILABLE', 'AI is unavailable right now. Try again in a moment; everything else works as usual.');
   }
+  // Recorded outside the provider try: a failed log write must not turn a paid answer into a second, failed row.
+  try { await record(entry({ attempts: result.attempts, fell_back: result.key !== chain[0] }), current); }
+  finally { spendAlerts(settings); }
+  return result.value;
 }
+// A failed answer can still cost tokens, so every attempt checks the spend alerts, in the background.
+const spendAlerts = (settings) => checkSpend(settings).catch((error) => console.error('AI spend alert failed:', error.message));
 
 // Platform super admins hear once a month when spend reaches 80% of the cap, and again at 100%
 // (when AI pauses for everyone until the month ends or the cap is raised).
@@ -146,7 +151,7 @@ async function checkSpend(settings) {
   const due = await db.transaction(async (transaction) => {
     const { AiSettings } = models();
     let row = await AiSettings.findByPk('platform', { transaction, lock: transaction.LOCK.UPDATE });
-    if (!row) row = await AiSettings.create({ settings_key: 'platform', config: settings, alerts: {} }, { transaction });
+    if (!row) row = await AiSettings.create({ settings_key: 'platform', config: {}, alerts: {} }, { transaction }); // {} keeps the defaults in force until an admin saves
     const sent = row.alerts?.[month] || [];
     if (sent.includes(level)) return false;
     await row.update({ alerts: { [month]: [...sent, level] } }, { transaction });
