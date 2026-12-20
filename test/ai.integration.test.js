@@ -124,6 +124,19 @@ else {
     await save((next) => { next.enabled = true; });
   });
 
+  test('job draft: a recruiter gets a cleaned draft built from the job fields and the organization name only', async () => {
+    const { draft } = require('../services/ai/tasks/jobDescription');
+    const req = { organizationId: org.organization_id, userId: member.user_id, body: { title: 'Payments engineer', location: 'Lagos', notes: 'Must know Paystack', skill_options: ['Node.js', 'PostgreSQL', 'Go'] } };
+    fake.script.push({ output: { description: ' We are hiring. ', responsibilities: ['Build payments', 'Build payments', ''], requirements: ['3 years of Node.js'], skills: ['Cobol', 'Fortran', 'Pascal', 'Ada', 'Lisp', 'Perl', 'Basic', 'Logo', 'Forth', 'Node.js'] }, input_tokens: 10, output_tokens: 10 });
+    assert.deepEqual(await draft(req), { description: 'We are hiring.', responsibilities: ['Build payments'], requirements: ['3 years of Node.js'], skills: ['Node.js'] });
+    const sent = JSON.parse(fake.calls.at(-1).prompt);
+    assert.deepEqual(Object.keys(sent).sort(), ['allowed_skills', 'location', 'notes_from_recruiter', 'organization', 'title']);
+    assert.equal(sent.organization, 'AI Alpha');
+    assert.equal((await m.AiUsage.findOne({ where: { task_key: 'job_description' } })).error_code, null);
+    await assert.rejects(draft({ ...req, body: {} }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
+  });
+
   test('super admins are told at 80% and 100% of the spend cap, once each, and AI pauses at 100%', async () => {
     const spent = await ai.monthSpend();
     mail.length = 0;

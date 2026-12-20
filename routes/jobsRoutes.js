@@ -401,6 +401,51 @@ router.get('/stats/overview', authenticate, productRecruitment, getJobStats);
  *               $ref: '#/components/schemas/Error'
  */
 router.put('/update/:jobs_id', authenticate, productRecruitment, updateJob);
+/**
+ * @swagger
+ * /jobs/ai/draft:
+ *   post:
+ *     summary: Draft a job post with AI (description, responsibilities, requirements, skills); saves nothing
+ *     tags: [Jobs]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [title]
+ *             properties:
+ *               title: { type: string, maxLength: 200 }
+ *               company: { type: string, maxLength: 200 }
+ *               location: { type: string, maxLength: 200 }
+ *               job_type: { type: string }
+ *               experience_level: { type: string }
+ *               skills: { type: array, items: { type: string } }
+ *               notes: { type: string, maxLength: 500 }
+ *               skill_options: { type: array, items: { type: string }, description: Skills the draft may suggest }
+ *     responses:
+ *       200:
+ *         description: The draft; counts as one AI request
+ *       400:
+ *         description: Invalid input (VALIDATION_ERROR)
+ *       403:
+ *         description: No recruitment access, plan without AI, or AI turned off by the organization
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.post('/ai/draft', authenticate, productRecruitment, async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/jobDescription').draft({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error('Job draft failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The draft could not be made. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
 
 /**
  * @swagger
