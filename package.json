@@ -17,6 +17,7 @@
     "migrate:tenancy": "node scripts/migrate-tenancy.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@google-cloud/storage": "^7.17.2",
     "archiver": "^7.0.1",
     "bcryptjs": "^2.4.3",

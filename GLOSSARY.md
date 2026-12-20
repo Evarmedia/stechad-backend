@@ -135,5 +135,13 @@ The organization's request for payment for a product subscription, including its
 _Avoid_: HR invoice, Finance invoice
 
 **Metered usage**:
-Successfully created HR projects or recruitment job postings counted within the organization's product billing period.
+Successfully created HR projects or recruitment job postings, and successful AI requests, counted within the organization's product billing period.
 _Avoid_: Existing record count, attempted creation
+
+**AI request**:
+One user action answered by AI (one question, one CV, one receipt), however many provider calls it took. The unit of an organization's monthly AI cap.
+_Avoid_: Token, API call
+
+**AI provider**:
+An outside AI service the platform sends requests to (Gemini, Groq, Claude). Platform super admins choose the primary provider and whether to fall back to others.
+_Avoid_: Model, vendor

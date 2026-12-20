@@ -57,6 +57,9 @@ protectedRoute('put', '/organizations/:organizationId/billing/products/:productK
 const demoRequests = require('../services/demoRequests');
 protectedRoute('get', '/sales/requests', 'platform.sales.read', (req) => demoRequests.list(req.query));
 protectedRoute('patch', '/sales/requests/:requestId', 'platform.sales.manage', demoRequests.update);
+const aiAdmin = require('../services/ai/admin');
+protectedRoute('get', '/ai', 'platform.ai.read', () => aiAdmin.platformView());
+protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);
 router.use(async (error, req, res, next) => {
   if (error.status && req.identity && !req.platformDenialAudited) {
     try { await audit(req.identity, 'platform.access.denied', 'Platform', null, { code: error.code || 'PLATFORM_REQUEST_FAILED' }, undefined, 'denied'); } catch { /* Preserve the denial even if the audit store is unavailable. */ }

@@ -16,7 +16,19 @@ async function usageView(subscription, transaction) {
   const period = periodFor(subscription);
   return { period_start: period.start, period_end: period.end, quantities: await counts(subscription, period, transaction) };
 }
-async function record({ organizationId, feature, resourceId, transaction }) {
+// The most a period may use under the plan's own terms; null when the plan sets no limit
+// (including versions published before the feature existed, which carry no entry for it).
+function planLimit(current, feature) {
+  const entitlement = current.effectivePlan.features[feature];
+  if (!entitlement) return null;
+  let limit = entitlement.hard_limit;
+  if (current.subscription.status === 'trialing' || !d.paidPlan(current.effectivePlan) || !entitlement.unit_amount_minor) {
+    if (entitlement.included_units !== null) limit = limit === null ? entitlement.included_units : Math.min(limit, entitlement.included_units);
+  }
+  return limit;
+}
+// `limit` replaces the plan's own limit when the feature's policy decides it elsewhere (AI caps).
+async function record({ organizationId, feature, resourceId, transaction, limit: override }) {
   if (!subscriptions.enabled()) return;
   if (!transaction || !d.METERS[feature]) throw new Error('Usage writes require a supported product meter and the resource transaction');
   // Called before the resource transaction commits. Its caller holds organization
@@ -25,11 +37,7 @@ async function record({ organizationId, feature, resourceId, transaction }) {
   const period = periodFor(current.subscription);
   if (await m.BillingUsageEvent.findOne({ where: { organization_id: organizationId, product_key: 'hr', feature_key: feature, resource_id: resourceId }, transaction })) return;
   const used = (await counts(current.subscription, period, transaction))[feature];
-  const entitlement = current.effectivePlan.features[feature];
-  let limit = entitlement.hard_limit;
-  if (current.subscription.status === 'trialing' || !d.paidPlan(current.effectivePlan) || !entitlement.unit_amount_minor) {
-    if (entitlement.included_units !== null) limit = limit === null ? entitlement.included_units : Math.min(limit, entitlement.included_units);
-  }
+  const limit = override !== undefined ? override : planLimit(current, feature);
   if (limit !== null && used + 1 > limit) throw d.fail(409, 'SUBSCRIPTION_USAGE_LIMIT', 'The plan’s usage allowance for this billing period is exhausted');
   await m.BillingUsageEvent.create({ organization_id: organizationId, product_key: 'hr', subscription_id: current.subscription.subscription_id, feature_key: feature, resource_id: resourceId, quantity: 1, period_start: period.start, period_end: period.end }, { transaction });
 }
@@ -50,4 +58,4 @@ async function requireModel(model, organizationId, transaction) {
   const feature = TABLE_FEATURES[model.tableName];
   if (feature) await subscriptions.requireAccess(organizationId, 'hr', { feature, transaction });
 }
-module.exports = { periodFor, counts, usageView, record, overageLines, requireModel, TABLE_FEATURES };
+module.exports = { periodFor, counts, usageView, planLimit, record, overageLines, requireModel, TABLE_FEATURES };

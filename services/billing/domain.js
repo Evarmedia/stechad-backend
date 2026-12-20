@@ -48,7 +48,7 @@ function planValues(input) {
 }
 // Plan versions are immutable, so a feature added after a version was published takes a default there.
 // Versions published since then say explicitly whether they include it.
-const LATER_FEATURES = Object.freeze({ 'hr.talent_page': (plan) => plan.plan_key !== 'free' });
+const LATER_FEATURES = Object.freeze({ 'hr.talent_page': (plan) => plan.plan_key !== 'free', 'hr.ai': (plan) => plan.plan_key !== 'free' });
 function featureEnabled(plan, key) {
   const value = plan?.features?.[key];
   if (value) return Boolean(value.enabled);

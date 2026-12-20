@@ -798,7 +798,7 @@ if (!url) {
     assert.equal((await request("auth/edit-password", "POST", { old_password: "valid-password", new_password: "valid-password", confirm_password: "valid-password" }, user)).status, 400);
     const change = await request("auth/edit-password", "POST", { old_password: "valid-password", new_password: "different-password", confirm_password: "different-password" }, user);
     assert.equal(change.status, 200); assert.equal((await request("auth/me", "GET", undefined, prior)).status, 401); assert.equal((await request("auth/me", "GET", undefined, change.data.token)).status, 200);
-    assert.equal((await request("auth/signup", "POST", { accept_terms: true, terms_version: 1, email: admin.email, role: "talent", password: "valid-password", confirm_password: "valid-password", googleSignIn: true })).status, 403);
+    assert.equal((await request("auth/signup", "POST", { accept_terms: true, terms_version: require('../services/terms').TERMS_VERSION, email: admin.email, role: "talent", password: "valid-password", confirm_password: "valid-password", googleSignIn: true })).status, 403);
   });
   test("attendance cutoff uses company time and independent disabled/enabled preferences", async () => {
     assert.equal(isAfterAutoClockOut("2026-01-05T15:59:59Z"), false); assert.equal(isAfterAutoClockOut("2026-01-05T16:00:00Z"), true);

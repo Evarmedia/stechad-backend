@@ -224,6 +224,7 @@ const startServer = async () => {
     require('./services/dataExport').startScheduler();
     require('./services/organizationPurge').startScheduler();
     require('./services/accountPurge').startScheduler();
+    require('./services/ai').startScheduler();
 
     server.listen(PORT, () => {
       console.log(`Running in ${process.env.NODE_ENV} mode`);

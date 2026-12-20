@@ -1,0 +1,55 @@
+# AI layer
+
+Every AI feature goes through one gateway, `services/ai`. No feature calls an AI provider directly. If AI is off, paused or unavailable, the feature's screen keeps working without it.
+
+## Request path
+
+`ai.run(task, input, { organizationId, userId })`:
+
+1. **Checks**, in this order. A failed check returns its error without calling any provider.
+   - Platform master switch is on, or `AI_DISABLED`.
+   - The organization has not turned AI off, or `AI_ORG_DISABLED`.
+   - This month's platform spend is under the cap, or `AI_SPEND_CAP`.
+   - The plan includes `hr.ai`, or `FEATURE_NOT_ENTITLED`.
+   - The organization has requests left this billing period, or `AI_QUOTA_EXHAUSTED` with `retry_at`.
+2. **Providers to try:** the primary, then the fallback order. Only providers that are enabled, have a key and support the task's capability count. That's at most three providers, or only the primary when fallback is off.
+3. **Fallback:** a rate limit, 5xx, timeout, network error, rejected key or refusal moves on to the next provider. A bad request from us, or an answer that doesn't match the task's JSON Schema, stops right away.
+4. **Logging:** one `ai_usage` row per action, successful or not. It holds organization, user, task, provider, model, tokens, estimated USD cost, attempts, whether it fell back, and the error code. Prompts and answers are never stored. Rows are deleted after 12 months.
+5. **Metering:** a successful action counts as one `hr.ai` request in `billing_usage_events`, inside the same transaction as its log row.
+
+A task is `{ key, slot: 'fast' | 'smart', capability: 'text', system, prompt(input), schema }`. Chunk 0 ships no tasks; each feature chunk adds its own.
+
+## Caps
+
+| Organization's plan | Monthly AI requests |
+| --- | --- |
+| A plan version that sets an `hr.ai` cap | That cap (`included_units` / `hard_limit`) |
+| A paid plan version with no AI cap, including versions published before AI | `default_cap` (starts at 50) |
+| Preserved legacy HR | `legacy_cap` (starts at 50) |
+| HR Free | No AI |
+
+Caps apply only when `BILLING_ENFORCED=true`.
+
+The platform-wide spend cap (`spend_cap_usd`, starting at $50) counts calendar months in UTC. Platform super admins get an email once at 80% and once at 100%. At 100%, AI pauses for every organization. Spend is estimated from each model slot's price, so free tiers priced at 0 never reach the cap. **Set real prices before using paid keys.**
+
+## Settings
+
+There is one `ai_settings` record, edited in `/platform-admin.html?view=ai`:
+- `platform.ai.read` lets every platform role view it.
+- `platform.ai.manage` lets only super admins change it. Changes need MFA assurance and a reason, and land in the identity audit log.
+- Until someone saves, the defaults in `services/ai/settings.js` apply.
+
+Organization owners and admins turn AI on or off for their organization with `PATCH /api/organizations/:id/ai`. Any member can read the state and this period's allowance with `GET`.
+
+## Providers
+
+| Key | Env var | How it is called |
+| --- | --- | --- |
+| `gemini` | `GEMINI_API_KEY` | REST, JSON schema output |
+| `groq` | `GROQ_API_KEY` | REST, JSON mode, with the schema sent in the prompt |
+| `anthropic` | `ANTHROPIC_API_KEY` | Official SDK `@anthropic-ai/sdk`, structured outputs |
+| `fake` | none | Only under `NODE_ENV=test`; answers from a script |
+
+Free tiers are for development with fake data only; some may use what they receive to train their models. Real organization data goes only to paid providers under a data processing agreement.
+
+`node scripts/ai-smoke.js [provider]` checks that each provider with a key answers. It is the only code that calls real providers, and it touches no database.
