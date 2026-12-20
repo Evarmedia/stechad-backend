@@ -112,3 +112,10 @@ test('the test provider follows its script', async () => {
   assert.deepEqual((await fake.generate({})).output, { reply: 'pong' });
   assert.deepEqual((await fake.generate({})).output, { ok: true });
 });
+
+test('a plan can cap AI requests but never price them', () => {
+  const d = require('../services/billing/domain');
+  const plan = (ai) => d.planValues({ plan_key: 'growth', version: 1, name: 'Growth', currency: 'NGN', base_amount_minor: 100, seat_amount_minor: 0, included_seats: 1, features: { 'hr.core': { enabled: true }, 'hr.ai': ai } });
+  assert.equal(plan({ enabled: true, included_units: 200, hard_limit: null, unit_amount_minor: 0 }).features['hr.ai'].included_units, 200);
+  assert.throws(() => plan({ enabled: true, included_units: 200, hard_limit: null, unit_amount_minor: 5 }), { code: 'BILLING_FEATURE_INVALID' });
+});

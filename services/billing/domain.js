@@ -38,6 +38,8 @@ function planValues(input) {
     features[key] = { enabled: value.enabled, included_units: integer(included, 'included units', { nullable: true }), hard_limit: integer(hard, 'hard limit', { nullable: true }), unit_amount_minor: integer(value.unit_amount_minor ?? 0, 'unit price') };
     if (included !== null && hard !== null && hard < included) throw fail(400, 'BILLING_FEATURE_INVALID');
     if (features[key].unit_amount_minor && included === null) throw fail(400, 'BILLING_FEATURE_INVALID');
+    // AI requests are capped, never billed per request (no AI overage yet).
+    if (key === 'hr.ai' && features[key].unit_amount_minor) throw fail(400, 'BILLING_FEATURE_INVALID', 'AI requests cannot have an overage price');
   }
   if (!features['hr.core'].enabled) throw fail(400, 'BILLING_CORE_REQUIRED');
   if (key === 'free' ? input.base_amount_minor !== 0 || input.seat_amount_minor !== 0 || Object.values(features).some(value => value.unit_amount_minor) : !(input.base_amount_minor > 0)) throw fail(400, 'BILLING_PLAN_PRICE_INVALID', 'Free plans cannot charge; paid plans require a positive base price');
