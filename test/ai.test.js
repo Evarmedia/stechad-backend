@@ -141,3 +141,17 @@ test('job draft input: title required, fields trimmed and bounded, nothing unexp
   assert.equal(task.slot, 'fast');
   assert.match(task.system, /Never invent salary/);
 });
+
+test('a retired or unknown model falls back to the next provider, and its reason is logged, not shown', async () => {
+  const { postJson } = require('../services/ai/providers/http');
+  const realFetch = global.fetch, realWarn = console.warn, warned = [];
+  global.fetch = async () => new Response(JSON.stringify({ error: { message: 'This model models/old is no longer available' } }), { status: 404 });
+  console.warn = (line) => warned.push(line);
+  try { await assert.rejects(postJson('https://generativelanguage.googleapis.com/x', {}, {}), { kind: 'unavailable', code: 'AI_PROVIDER_MODEL_NOT_FOUND' }); }
+  finally { global.fetch = realFetch; console.warn = realWarn; }
+  assert.match(warned[0], /generativelanguage\.googleapis\.com answered 404: This model models\/old is no longer available/);
+});
+
+test('the Gemini default models are ones Google still serves to new keys', () => {
+  assert.deepEqual([settingsStore.DEFAULTS.providers.gemini.fast.model, settingsStore.DEFAULTS.providers.gemini.smart.model], ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+});

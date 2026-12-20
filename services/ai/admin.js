@@ -4,7 +4,7 @@ const { fn, col, literal, Op } = require('sequelize');
 const db = require('../../config/database');
 const settingsStore = require('./settings');
 const ai = require('./index');
-const { registry } = require('./providers');
+const { registry, modelsFor } = require('./providers');
 const models = () => require('../../models');
 
 async function monthUsage() {
@@ -24,7 +24,7 @@ async function monthUsage() {
 }
 async function platformView() {
   const settings = await settingsStore.load();
-  const providers = Object.values(registry()).map(({ key, name, capabilities, configured }) => ({ key, name, capabilities, configured: configured() }));
+  const providers = await Promise.all(Object.values(registry()).map(async (provider) => ({ key: provider.key, name: provider.name, capabilities: provider.capabilities, configured: provider.configured(), models: await modelsFor(provider) })));
   return { settings, providers, spend: { month_start: ai.monthStart(), spent_usd: await ai.monthSpend(), cap_usd: settings.spend_cap_usd }, usage: await monthUsage() };
 }
 async function platformUpdate(req) {

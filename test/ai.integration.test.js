@@ -76,6 +76,7 @@ else {
     settings = view.data.settings;
     assert.equal(settings.spend_cap_usd, 50); assert.equal(settings.legacy_cap, 50); assert.equal(settings.default_cap, 50); assert.equal(settings.fallback_enabled, true);
     assert.deepEqual(view.data.providers.map((entry) => [entry.key, entry.configured]), [['gemini', false], ['groq', false], ['anthropic', false], ['fake', true]]);
+    assert.deepEqual(view.data.providers.map((entry) => [entry.key, entry.models]), [['gemini', null], ['groq', null], ['anthropic', null], ['fake', ['fake-fast', 'fake-smart']]], 'model lists only for providers with a key');
     assert.equal((await call('/platform/ai', 'PUT', { settings, reason: 'Nope' }, owner)).status, 403);
     assert.equal((await call('/platform/ai', 'PUT', { settings, reason: 'Nope' }, viewer)).status, 403);
     assert.equal((await call('/platform/ai', 'PUT', { settings })).code, 'AUDIT_REASON_REQUIRED');

@@ -1,7 +1,11 @@
-const { providerError, postJson, parseJson } = require('./http');
+const { providerError, postJson, getJson, parseJson } = require('./http');
 module.exports = {
   key: 'groq', name: 'Groq', capabilities: ['text'],
   configured: () => Boolean(process.env.GROQ_API_KEY),
+  async models() {
+    const payload = await getJson('https://api.groq.com/openai/v1/models', { Authorization: `Bearer ${process.env.GROQ_API_KEY}` });
+    return (payload.data || []).filter((entry) => entry.active !== false && !/whisper|tts|guard|orpheus|playai/.test(entry.id)).map((entry) => entry.id).sort();
+  },
   async generate({ model, system, prompt, schema }) {
     // JSON mode works on every Groq model; strict schema mode only on some, so the schema rides in the prompt
     // and services/ai/index.js validates the reply.

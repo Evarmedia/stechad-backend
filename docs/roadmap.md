@@ -51,7 +51,7 @@ AI features run beside the phases and never block them. The master list of all 4
 | Chunk | Status | Details |
 | --- | --- | --- |
 | 0. Foundation: AI gateway, platform AI settings, usage log, caps | Done | backend #89, frontend #103 |
-| 1. Job description writer | In progress | backend #91, frontend #105 |
+| 1. Job description writer | Done | backend #91, frontend #105 |
 
 ## Open follow-ups
 
