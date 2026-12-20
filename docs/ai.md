@@ -17,7 +17,13 @@ Every AI feature goes through one gateway, `services/ai`. No feature calls an AI
 4. **Logging:** one `ai_usage` row per action, successful or not. It holds organization, user, task, provider, model, tokens, estimated USD cost, attempts, whether it fell back, and the error code. Prompts and answers are never stored. Rows are deleted after 12 months.
 5. **Metering:** a successful action counts as one `hr.ai` request in `billing_usage_events`, inside the same transaction as its log row.
 
-A task is `{ key, slot: 'fast' | 'smart', capability: 'text', system, prompt(input), schema }`. Chunk 0 ships no tasks; each feature chunk adds its own.
+A task is `{ key, slot: 'fast' | 'smart', capability: 'text', system, prompt(input), schema }`. Tasks live in `services/ai/tasks/`, one file per feature.
+
+## Tasks
+
+| Task | Endpoint | Slot | Sends | Returns |
+| --- | --- | --- | --- | --- |
+| `job_description` (Chunk 1) | `POST /api/jobs/ai/draft`, recruitment access | fast | Job title (required), company, location, job type, experience level, chosen skills, the recruiter's notes, the allowed skill list, the organization's name. Never people data. | A draft description, responsibilities, requirements and skills (only from the allowed list). Nothing is saved: the recruiter reviews it in a preview. |
 
 ## Caps
 

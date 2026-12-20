@@ -401,6 +401,14 @@ router.get('/stats/overview', authenticate, productRecruitment, getJobStats);
  *               $ref: '#/components/schemas/Error'
  */
 router.put('/update/:jobs_id', authenticate, productRecruitment, updateJob);
+// Draft with AI: returns a draft for the recruiter to review; saves nothing.
+router.post('/ai/draft', authenticate, productRecruitment, async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/jobDescription').draft(req) }); }
+  catch (error) {
+    if (!error.status) console.error('Job draft failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The draft could not be made. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
 
 /**
  * @swagger

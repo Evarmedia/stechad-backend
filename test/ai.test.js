@@ -130,3 +130,14 @@ test('the seeded Free plan has no AI and the seeded legacy plan has it', () => {
   assert.equal(d.featureEnabled({ plan_key: 'free', features: d.defaultFeatures() }, 'hr.ai'), false);
   assert.equal(d.featureEnabled({ plan_key: 'legacy', features: d.defaultFeatures() }, 'hr.ai'), true);
 });
+
+test('job draft input: title required, fields trimmed and bounded, nothing unexpected passed on', () => {
+  const { inputFrom, task } = require('../services/ai/tasks/jobDescription');
+  assert.throws(() => inputFrom({ location: 'Lagos' }, 'Kora'), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => inputFrom({ title: 'x'.repeat(201) }, 'Kora'), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => inputFrom({ title: 'Engineer', skills: 'React' }, 'Kora'), { code: 'VALIDATION_ERROR' });
+  assert.deepEqual(inputFrom({ title: ' Backend engineer ', location: '', skills: ['Node.js', 'Node.js', ' '], skill_options: ['Node.js', 'Go'], salary: '9m', email: 'x@y.z' }, 'Kora'),
+    { organization: 'Kora', title: 'Backend engineer', skills_already_chosen: ['Node.js'], allowed_skills: ['Node.js', 'Go'] });
+  assert.equal(task.slot, 'fast');
+  assert.match(task.system, /Never invent salary/);
+});
