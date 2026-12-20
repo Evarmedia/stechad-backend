@@ -17,6 +17,8 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'platform_recovery_codes', 'platform_session_assurances',
   'products', 'product_role_templates', 'product_access_migration_state',
   'billing_plans', 'billing_webhooks', 'billing_migration_state', 'billing_payment_providers',
+  // Platform AI configuration: providers, models, prices and caps (services/ai/settings.js).
+  'ai_settings',
   // Requests from the public marketing sites, before any organization exists.
   'demo_requests',
   // Last values of contracted legacy HR columns, keyed by global user (ADR 0001).
@@ -28,7 +30,9 @@ const PLATFORM_TENANT_TABLES = Object.freeze(['organization_join_requests', 'sup
   // Export jobs: organization exports name their organization; personal ones (no organization) belong to the person.
   'data_exports',
   // Emailed confirmation codes; organization deletion codes name their organization, account ones don't.
-  'confirmation_codes']);
+  'confirmation_codes',
+  // One row per AI action: who, which provider and model, tokens and estimated cost. No prompts or outputs.
+  'ai_usage']);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',
   'reporting_manager_mode', 'employment_type', 'hire_date', 'date_of_birth',

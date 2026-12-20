@@ -94,7 +94,7 @@ if (!databaseUrl) {
   });
 
   test("signup normalizes without removing email dots or plus tags, rejects duplicates and returns field errors", async () => {
-    const body = { accept_terms: true, terms_version: 1, email: " Jane.Doe+Team@Gmail.com ", password: "valid6", confirm_password: "valid6", role: "talent" };
+    const body = { accept_terms: true, terms_version: require('../services/terms').TERMS_VERSION, email: " Jane.Doe+Team@Gmail.com ", password: "valid6", confirm_password: "valid6", role: "talent" };
     const created = await request("signup", body);
     assert.equal(created.status, 201);
     assert.equal(created.data.user.email, "jane.doe+team@gmail.com");

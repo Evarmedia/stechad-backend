@@ -1,0 +1,170 @@
+// AI gateway against PostgreSQL, with the test provider: platform settings, the organization
+// switch, the spend cap and its alerts, plan allowances, the usage log and its retention.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const url = process.env.PLATFORM_TEST_DATABASE_URL;
+if (!url) test('AI gateway (set PLATFORM_TEST_DATABASE_URL)', { skip: true }, () => {});
+else {
+  const { Sequelize } = require('sequelize');
+  const schema = `ai_${randomUUID().replaceAll('-', '')}`;
+  const db = new Sequelize(url, { schema, logging: false }); db.schema = schema;
+  db.afterDefine((model) => { model.options.schema = schema; });
+  const databasePath = require.resolve('../config/database');
+  require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: db };
+  process.env.NODE_ENV = 'test';
+  process.env.JWT_SECRET = randomUUID(); process.env.JWT_REFRESH_SECRET = randomUUID();
+  process.env.PLATFORM_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 31).toString('base64');
+  process.env.AI_EMAILS_ENABLED = 'true';
+  delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+  const mail = [];
+  const emailPath = require.resolve('../utils/sendEmail');
+  require.cache[emailPath] = { id: emailPath, filename: emailPath, loaded: true, exports: async (message) => mail.push(message) };
+  const m = require('../models');
+  const ai = require('../services/ai');
+  const fake = require('../services/ai/providers/fake');
+  const d = require('../services/billing/domain');
+  const root = require('node:path').resolve(__dirname, '..');
+  const execute = require('node:util').promisify(require('node:child_process').execFile);
+  let server, origin, operator, viewer, owner, admin, member, org, other, settings;
+  const task = { key: 'test.echo', slot: 'fast', system: 'Test', prompt: (input) => input.text, schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] } };
+  const identity = async (email) => { const row = await m.User.create({ email, is_verified: true, role_id: null }); row.token = (await require('../services/authSessions').createSession(row)).token; return row; };
+  const call = async (path, method = 'GET', body, actor = operator) => {
+    const response = await fetch(origin + '/api' + path, { method, headers: { authorization: `Bearer ${actor.token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, ...await response.json() };
+  };
+  const save = async (change) => { const next = structuredClone(settings); change(next); const response = await call('/platform/ai', 'PUT', { settings: next, reason: 'Test configuration' }); assert.equal(response.status, 200, JSON.stringify(response)); settings = response.data.settings; return response; };
+  const runFor = (organization = org) => ai.run(task, { text: 'Fake text only' }, { organizationId: organization.organization_id, userId: member.user_id });
+  const rejectsWith = (promise, code) => assert.rejects(promise, (error) => { assert.equal(error.code, code); return true; });
+
+  before(async () => {
+    process.env.TENANCY_ENFORCED = 'true';
+    await db.createSchema(schema); await db.sync();
+    await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
+    await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261122110000-explicit-platform-authority').up(db.getQueryInterface(), Sequelize);
+    // Replace the synced AI tables with the migration's, so its constraints apply; it must be rerunnable.
+    for (const tableName of ['ai_usage', 'ai_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
+    await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
+    [operator, viewer, owner, admin, member] = await Promise.all(['operator', 'viewer', 'owner', 'admin', 'member'].map((name) => identity(`${name}@ai.example.test`)));
+    org = await m.Organization.create({ name: 'AI Alpha', slug: 'ai-alpha' }); other = await m.Organization.create({ name: 'AI Beta', slug: 'ai-beta' });
+    for (const [user, membership_role] of [[owner, 'owner'], [admin, 'admin'], [member, 'member']]) await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id, membership_role });
+    await m.OrganizationMembership.create({ organization_id: other.organization_id, user_id: owner.user_id, membership_role: 'owner' });
+    const app = require('express')(); app.use(require('express').json());
+    require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
+    app.use('/api/platform', require('../routes/platformRoutes'));
+    app.use('/api/organizations', require('../routes/organizationRoutes'));
+    server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
+    await execute(process.execPath, ['scripts/bootstrap-platform-super-admin.js', '--database-url', url, '--schema', schema, '--email', operator.email, '--reason', 'Disposable AI fixture', '--apply'], { cwd: root });
+    const viewerRole = await m.PlatformRole.findOne({ where: { role_key: 'platform_viewer' } });
+    await m.PlatformRoleGrant.create({ user_id: viewer.user_id, role_id: viewerRole.role_id });
+    const enrollment = await call('/platform/mfa/enroll', 'POST', {});
+    assert.equal((await call('/platform/mfa/confirm', 'POST', { code: require('./support/platformAuthenticator')(enrollment.data.secret) })).status, 200);
+  });
+  after(async () => {
+    if (server) { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+    delete process.env.AI_EMAILS_ENABLED; delete process.env.BILLING_ENFORCED;
+    await db.dropSchema(schema, { cascade: true }); await db.close();
+  });
+
+  test('platform AI settings: everyone with platform access views, only super admins change, with a reason', async () => {
+    const view = await call('/platform/ai');
+    assert.equal(view.status, 200, JSON.stringify(view));
+    settings = view.data.settings;
+    assert.equal(settings.spend_cap_usd, 50); assert.equal(settings.legacy_cap, 50); assert.equal(settings.default_cap, 50); assert.equal(settings.fallback_enabled, true);
+    assert.deepEqual(view.data.providers.map((entry) => [entry.key, entry.configured]), [['gemini', false], ['groq', false], ['anthropic', false], ['fake', true]]);
+    assert.equal((await call('/platform/ai', 'PUT', { settings, reason: 'Nope' }, owner)).status, 403);
+    assert.equal((await call('/platform/ai', 'PUT', { settings, reason: 'Nope' }, viewer)).status, 403);
+    assert.equal((await call('/platform/ai', 'PUT', { settings })).code, 'AUDIT_REASON_REQUIRED');
+    assert.equal((await call('/platform/ai', 'PUT', { settings: { ...settings, primary: 'openai' }, reason: 'Bad' })).code, 'AI_SETTINGS_INVALID');
+    await save((next) => { next.primary = 'fake'; next.providers.fake.fast.input_usd_per_mtok = 1; next.providers.fake.fast.output_usd_per_mtok = 2; });
+    assert.equal(settings.primary, 'fake');
+    const audit = await m.IdentityAuditLog.findOne({ where: { action: 'platform.ai.settings_updated' }, order: [['occurred_at', 'DESC']] });
+    assert.deepEqual(audit.changes, { changed: ['primary', 'providers'], reason: 'Test configuration' });
+  });
+
+  test('a successful action returns the answer and logs who, what and the cost, never the prompt or answer', async () => {
+    fake.script.push({ output: { ok: true }, input_tokens: 1000, output_tokens: 500 });
+    assert.deepEqual(await runFor(), { ok: true });
+    const row = await m.AiUsage.findOne({ where: { task_key: 'test.echo' }, order: [['created_at', 'DESC']] });
+    assert.equal(row.provider_key, 'fake'); assert.equal(row.organization_id, org.organization_id); assert.equal(row.user_id, member.user_id);
+    assert.equal(row.input_tokens, 1000); assert.equal(Number(row.cost_usd), 0.002); assert.equal(row.error_code, null); assert.equal(row.fell_back, false);
+    assert.deepEqual(Object.keys(m.AiUsage.rawAttributes).filter((name) => /prompt|answer|output$|content/.test(name)), []);
+    assert.equal(fake.calls.at(-1).prompt, 'Fake text only');
+  });
+
+  test('provider failures and unusable answers reach the user as clear errors and are logged', async () => {
+    fake.script.push({ fail: 'unavailable' });
+    await rejectsWith(runFor(), 'AI_UNAVAILABLE');
+    fake.script.push({ output: { nope: 1 } });
+    await rejectsWith(runFor(), 'AI_OUTPUT_INVALID');
+    const codes = (await m.AiUsage.findAll({ where: { error_code: { [require('sequelize').Op.ne]: null } } })).map((row) => row.error_code).sort();
+    assert.deepEqual(codes, ['AI_OUTPUT_INVALID', 'AI_PROVIDER_UNAVAILABLE']);
+  });
+
+  test('an organization admin can turn AI off for the organization; members cannot', async () => {
+    const path = `/organizations/${org.organization_id}/ai`;
+    const seen = await call(path, 'GET', undefined, member);
+    assert.equal(seen.status, 200); assert.equal(seen.data.enabled, true); assert.equal(seen.data.can_manage, false); assert.equal(seen.data.allowance, null);
+    assert.equal((await call(path, 'PATCH', { enabled: false }, member)).status, 403);
+    const off = await call(path, 'PATCH', { enabled: false }, admin);
+    assert.equal(off.status, 200, JSON.stringify(off)); assert.equal(off.data.enabled, false);
+    await rejectsWith(runFor(), 'AI_ORG_DISABLED');
+    assert.equal((await call(path, 'PATCH', { enabled: 'no' }, admin)).status, 400);
+    assert.equal((await call(path, 'PATCH', { enabled: true }, admin)).data.enabled, true);
+    assert.ok(await m.AuditLog.findOne({ where: { organization_id: org.organization_id, action: 'organization.ai_disabled' } }));
+  });
+
+  test('the platform master switch stops every AI action', async () => {
+    await save((next) => { next.enabled = false; });
+    await rejectsWith(runFor(), 'AI_DISABLED');
+    await save((next) => { next.enabled = true; });
+  });
+
+  test('super admins are told at 80% and 100% of the spend cap, once each, and AI pauses at 100%', async () => {
+    const spent = await ai.monthSpend();
+    mail.length = 0;
+    await save((next) => { next.spend_cap_usd = Number((spent / 0.85).toFixed(6)); });
+    fake.script.push({ output: { ok: true }, input_tokens: 0, output_tokens: 0 });
+    await runFor(); await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(mail.map((message) => [message.to, message.subject]), [[[operator.email], 'AI spend has reached 80% of the monthly cap']]);
+    fake.script.push({ output: { ok: true }, input_tokens: 0, output_tokens: 0 });
+    await runFor(); await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(mail.length, 1, 'the 80% alert is sent once a month');
+    await save((next) => { next.spend_cap_usd = spent; });
+    await rejectsWith(runFor(), 'AI_SPEND_CAP');
+    await ai.checkSpend(settings);
+    assert.equal(mail.at(-1).subject, 'AI is paused: the monthly spend cap is reached');
+    await save((next) => { next.spend_cap_usd = 50; });
+  });
+
+  test('allowances: Preserved legacy HR uses the legacy cap, and the free plan has no AI', async () => {
+    process.env.BILLING_ENFORCED = 'true';
+    try {
+      const { 'hr.ai': ignored, ...withoutAi } = d.defaultFeatures();
+      const now = new Date();
+      await m.BillingPlan.create({ plan_id: d.LEGACY_PLAN_ID, product_key: 'hr', plan_key: 'legacy', version: 1, name: 'Preserved legacy HR', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 0, features: withoutAi, visibility: 'internal' });
+      await m.BillingSubscription.create({ organization_id: org.organization_id, product_key: 'hr', activation_id: randomUUID(), plan_id: d.LEGACY_PLAN_ID, status: 'active', period_start: now, period_end: d.monthAfter(now) });
+      const free = await m.BillingPlan.create({ product_key: 'hr', plan_key: 'free', version: 1, name: 'HR Free', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, max_seats: 5, features: withoutAi });
+      await m.BillingSubscription.create({ organization_id: other.organization_id, product_key: 'hr', activation_id: randomUUID(), plan_id: free.plan_id, status: 'active', period_start: now, period_end: d.monthAfter(now) });
+      await save((next) => { next.legacy_cap = 2; });
+      await runFor(); await runFor();
+      assert.equal(await m.BillingUsageEvent.count({ where: { organization_id: org.organization_id, feature_key: 'hr.ai' } }), 2);
+      await assert.rejects(runFor(), (error) => error.code === 'AI_QUOTA_EXHAUSTED' && !/Upgrade/.test(error.message) && Boolean(error.retry_at));
+      const view = await call(`/organizations/${org.organization_id}/ai`, 'GET', undefined, member);
+      assert.deepEqual([view.data.included, view.data.allowance.used, view.data.allowance.limit], [true, 2, 2]);
+      await rejectsWith(runFor(other), 'FEATURE_NOT_ENTITLED');
+      assert.equal((await call(`/organizations/${other.organization_id}/ai`, 'GET', undefined, owner)).data.included, false);
+    } finally { delete process.env.BILLING_ENFORCED; }
+  });
+
+  test('usage rows older than 12 months are deleted', async () => {
+    const old = await m.AiUsage.create({ organization_id: org.organization_id, task_key: 'test.old' });
+    await db.query(`UPDATE "${schema}".ai_usage SET created_at = now() - interval '366 days' WHERE usage_id = :id`, { replacements: { id: old.usage_id } });
+    assert.equal((await ai.purgeUsage()).deleted, 1);
+    assert.ok(await m.AiUsage.count() > 0);
+  });
+}

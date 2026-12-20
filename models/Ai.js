@@ -1,0 +1,24 @@
+const { DataTypes } = require('sequelize');
+const sequelize = require('../config/database');
+// Platform AI configuration (one row) and the log of AI actions (see services/ai/).
+const AiSettings = sequelize.define('AiSettings', {
+  settings_key: { type: DataTypes.STRING(20), primaryKey: true },
+  config: { type: DataTypes.JSONB, allowNull: false },
+  alerts: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
+  updated_by_user_id: { type: DataTypes.UUID, allowNull: true },
+}, { tableName: 'ai_settings', createdAt: 'created_at', updatedAt: 'updated_at' });
+const AiUsage = sequelize.define('AiUsage', {
+  usage_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  user_id: { type: DataTypes.UUID, allowNull: true },
+  task_key: { type: DataTypes.STRING(60), allowNull: false },
+  provider_key: { type: DataTypes.STRING(30), allowNull: true },
+  model: { type: DataTypes.STRING(100), allowNull: true },
+  input_tokens: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  output_tokens: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  cost_usd: { type: DataTypes.DECIMAL(14, 6), allowNull: false, defaultValue: 0 },
+  attempts: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 1 },
+  fell_back: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  error_code: { type: DataTypes.STRING(40), allowNull: true },
+}, { tableName: 'ai_usage', createdAt: 'created_at', updatedAt: 'updated_at', indexes: [{ fields: ['created_at'] }, { fields: ['organization_id', 'created_at'] }] });
+module.exports = { AiSettings, AiUsage };

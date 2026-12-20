@@ -21,7 +21,8 @@ function monthAfter(value) {
   const last = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
   result.setUTCDate(Math.min(day, last)); return result;
 }
-function defaultFeatures() { return Object.fromEntries(FEATURES.map(key => [key, { enabled: true, included_units: null, hard_limit: null, unit_amount_minor: 0 }])); }
+// hr.ai is left out: the plans seeded from this predate it, so LATER_FEATURES decides (no AI on Free, AI on legacy).
+function defaultFeatures() { return Object.fromEntries(FEATURES.filter(key => key !== 'hr.ai').map(key => [key, { enabled: true, included_units: null, hard_limit: null, unit_amount_minor: 0 }])); }
 function planValues(input) {
   const allowed = ['plan_key', 'version', 'name', 'currency', 'base_amount_minor', 'included_seats', 'max_seats', 'seat_amount_minor', 'trial_days', 'grace_days', 'features'];
   if (!input || Object.keys(input).some(key => !allowed.includes(key))) throw fail(400, 'BILLING_PLAN_INVALID');
@@ -38,8 +39,11 @@ function planValues(input) {
     features[key] = { enabled: value.enabled, included_units: integer(included, 'included units', { nullable: true }), hard_limit: integer(hard, 'hard limit', { nullable: true }), unit_amount_minor: integer(value.unit_amount_minor ?? 0, 'unit price') };
     if (included !== null && hard !== null && hard < included) throw fail(400, 'BILLING_FEATURE_INVALID');
     if (features[key].unit_amount_minor && included === null) throw fail(400, 'BILLING_FEATURE_INVALID');
+    // AI requests are capped, never billed per request (no AI overage yet).
+    if (key === 'hr.ai' && features[key].unit_amount_minor) throw fail(400, 'BILLING_FEATURE_INVALID', 'AI requests cannot have an overage price');
   }
   if (!features['hr.core'].enabled) throw fail(400, 'BILLING_CORE_REQUIRED');
+  if (key === 'free' && features['hr.ai'].enabled) throw fail(400, 'BILLING_FEATURE_INVALID', 'The free plan cannot include AI');
   if (key === 'free' ? input.base_amount_minor !== 0 || input.seat_amount_minor !== 0 || Object.values(features).some(value => value.unit_amount_minor) : !(input.base_amount_minor > 0)) throw fail(400, 'BILLING_PLAN_PRICE_INVALID', 'Free plans cannot charge; paid plans require a positive base price');
   const included = integer(input.included_seats, 'included seats', { max: 1000000 });
   const max = integer(input.max_seats ?? null, 'maximum seats', { max: 1000000, nullable: true });
@@ -48,7 +52,7 @@ function planValues(input) {
 }
 // Plan versions are immutable, so a feature added after a version was published takes a default there.
 // Versions published since then say explicitly whether they include it.
-const LATER_FEATURES = Object.freeze({ 'hr.talent_page': (plan) => plan.plan_key !== 'free' });
+const LATER_FEATURES = Object.freeze({ 'hr.talent_page': (plan) => plan.plan_key !== 'free', 'hr.ai': (plan) => plan.plan_key !== 'free' });
 function featureEnabled(plan, key) {
   const value = plan?.features?.[key];
   if (value) return Boolean(value.enabled);

@@ -44,6 +44,14 @@ Rollout order for a database:
 
 Each CLI takes an explicit `--database-url` and `--schema`. The product-access migration fails if it runs before the tenancy CLI.
 
+## AI track
+
+AI features run beside the phases and never block them. The master list of all 44 features and their delivery chunks is the [AI features tracker](https://claude.ai/artifact/P3ApahxoZUkYgbbz8JAF2K); each chunk gets one issue per repository when it starts. How the AI layer works: [ai.md](ai.md).
+
+| Chunk | Status | Details |
+| --- | --- | --- |
+| 0. Foundation: AI gateway, platform AI settings, usage log, caps | In progress | backend #89, frontend #103 |
+
 ## Open follow-ups
 
 - **Flutterwave** uses API v3. v4 lacks hosted checkout and token charging. Revisit when v4 supports both.

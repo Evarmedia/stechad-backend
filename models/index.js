@@ -393,3 +393,4 @@ DataExport.belongsTo(Organization, { foreignKey: 'organization_id', as: 'organiz
 module.exports.DataExport = DataExport;
 module.exports.ConfirmationCode = require('./ConfirmationCode');
 Object.assign(module.exports, require('./TalentPage'));
+Object.assign(module.exports, require('./Ai'));
