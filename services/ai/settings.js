@@ -10,7 +10,8 @@ const DEFAULTS = Object.freeze({
   fallback_enabled: true,
   fallback_order: ['groq', 'anthropic'],
   providers: {
-    gemini: { enabled: true, fast: slot('gemini-2.5-flash', 0, 0), smart: slot('gemini-2.5-pro', 0, 0) },
+    // Google retired 2.5 Flash for new keys (404), and Pro has no free quota, so both slots use 3.5 Flash models.
+    gemini: { enabled: true, fast: slot('gemini-3.5-flash-lite', 0, 0), smart: slot('gemini-3.5-flash', 0, 0) },
     groq: { enabled: true, fast: slot('llama-3.1-8b-instant', 0, 0), smart: slot('llama-3.3-70b-versatile', 0, 0) },
     anthropic: { enabled: true, fast: slot('claude-haiku-5-5', 0.1, 0.5), smart: slot('claude-opus-5-5', 4, 20) },
   },

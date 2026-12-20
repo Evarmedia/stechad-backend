@@ -4,6 +4,7 @@ const { providerError } = require('./http');
 const fake = {
   key: 'fake', name: 'Test provider', capabilities: ['text'], script: [], calls: [],
   configured: () => true,
+  models: async () => ['fake-fast', 'fake-smart'],
   async generate(request) {
     fake.calls.push(request);
     const step = fake.script.shift() || { output: { ok: true } };

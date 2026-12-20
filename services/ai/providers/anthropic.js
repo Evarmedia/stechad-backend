@@ -7,14 +7,21 @@ const claude = () => (client ||= new Anthropic({ apiKey: process.env.ANTHROPIC_A
 module.exports = {
   key: 'anthropic', name: 'Anthropic Claude', capabilities: ['text'],
   configured: () => Boolean(process.env.ANTHROPIC_API_KEY),
+  async models() {
+    const ids = [];
+    for await (const entry of claude().models.list({ limit: 100 }, { timeout: 10000, maxRetries: 0 })) ids.push(entry.id);
+    return ids;
+  },
   async generate({ model, system, prompt, schema }) {
     let response;
     try {
       response = await claude().messages.parse({ model, max_tokens: 16000, system, messages: [{ role: 'user', content: prompt }], output_config: { format: jsonSchemaOutputFormat(schema) } });
     } catch (error) {
+      if (error instanceof Anthropic.APIError) console.warn(`AI provider anthropic answered ${error.status}: ${error.status === 400 ? error.error?.error?.type || '' : String(error.message).slice(0, 300)}`);
       if (error instanceof Anthropic.RateLimitError) throw providerError('unavailable', 'AI_PROVIDER_RATE_LIMITED');
       if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) throw providerError('unavailable', 'AI_PROVIDER_AUTH');
       if (error instanceof Anthropic.APIConnectionError) throw providerError('unavailable', 'AI_PROVIDER_TIMEOUT');
+      if (error instanceof Anthropic.NotFoundError) throw providerError('unavailable', 'AI_PROVIDER_MODEL_NOT_FOUND');
       if (error instanceof Anthropic.APIError && (error.status ?? 0) >= 500) throw providerError('unavailable');
       if (error instanceof Anthropic.APIError) throw providerError('request');
       throw providerError('invalid');

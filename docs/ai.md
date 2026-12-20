@@ -44,6 +44,10 @@ There is one `ai_settings` record, edited in `/platform-admin.html?view=ai`:
 - `platform.ai.read` lets every platform role view it.
 - `platform.ai.manage` lets only super admins change it. Changes need MFA assurance and a reason, and land in the identity audit log.
 - Until someone saves, the defaults in `services/ai/settings.js` apply.
+- Model fields are dropdowns of the models each provider lists for its configured key, fetched live and cached for 10 minutes. Without a key, or if the list can't be fetched, they're text fields. A listed model can still be refused for the key (Google lists `gemini-2.5-flash` but no longer serves it to new keys).
+- Once saved, the record keeps its model names when the defaults change. Pick new ones on the page.
+
+A provider's failure reason (status and message, never the prompt) goes to the server log as `AI provider <host> answered <status>: …`. An unknown or retired model (404) falls back to the next provider, like a rate limit.
 
 Organization owners and admins turn AI on or off for their organization with `PATCH /api/organizations/:id/ai`. Any member can read the state and this period's allowance with `GET`.
 

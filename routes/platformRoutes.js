@@ -61,6 +61,7 @@ const aiAdmin = require('../services/ai/admin');
 protectedRoute('get', '/ai', 'platform.ai.read', () => aiAdmin.platformView());
 protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);
 router.use(async (error, req, res, next) => {
+  if (!error.status) console.error(`Platform request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message, error.original?.message || '');
   if (error.status && req.identity && !req.platformDenialAudited) {
     try { await audit(req.identity, 'platform.access.denied', 'Platform', null, { code: error.code || 'PLATFORM_REQUEST_FAILED' }, undefined, 'denied'); } catch { /* Preserve the denial even if the audit store is unavailable. */ }
   }
