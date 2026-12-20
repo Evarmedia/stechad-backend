@@ -9,7 +9,8 @@ async function modelsFor(provider) {
   const hit = cache.get(provider.key);
   if (hit && hit.until > Date.now()) return hit.models;
   const models = await provider.models().catch((error) => { console.warn(`AI provider ${provider.key} model list failed: ${error.message}`); return null; });
-  if (models) cache.set(provider.key, { models, until: Date.now() + 10 * 60 * 1000 });
+  // A failed list is remembered for a minute, so a provider that's down doesn't slow every page load.
+  cache.set(provider.key, { models, until: Date.now() + (models ? 10 * 60 : 60) * 1000 });
   return models;
 }
-module.exports = { registry, modelsFor };
+module.exports = { registry, modelsFor, clearModelCache: () => cache.clear() };

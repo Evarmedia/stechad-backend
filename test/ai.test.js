@@ -155,3 +155,32 @@ test('a retired or unknown model falls back to the next provider, and its reason
 test('the Gemini default models are ones Google still serves to new keys', () => {
   assert.deepEqual([settingsStore.DEFAULTS.providers.gemini.fast.model, settingsStore.DEFAULTS.providers.gemini.smart.model], ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
 });
+
+test('model lists are cached; a failed list is remembered briefly and never throws', async () => {
+  const { modelsFor, clearModelCache } = require('../services/ai/providers');
+  clearModelCache();
+  let calls = 0, fails = true;
+  const provider = { key: 'listed', configured: () => true, models: async () => { calls += 1; if (fails) throw new Error('down'); return ['a']; } };
+  const realWarn = console.warn; console.warn = () => {};
+  try {
+    assert.equal(await modelsFor(provider), null);
+    fails = false;
+    assert.equal(await modelsFor(provider), null, 'the failure is cached for a minute');
+    assert.equal(calls, 1);
+    clearModelCache();
+    assert.deepEqual(await modelsFor(provider), ['a']);
+    assert.deepEqual(await modelsFor(provider), ['a']);
+    assert.equal(calls, 2);
+    assert.equal(await modelsFor({ ...provider, key: 'nokey', configured: () => false }), null);
+  } finally { console.warn = realWarn; clearModelCache(); }
+});
+
+test('a bad-request reason is not logged, since it can quote the request', async () => {
+  const { postJson } = require('../services/ai/providers/http');
+  const realFetch = global.fetch, realWarn = console.warn, warned = [];
+  global.fetch = async () => new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'Bad value near "secret employee note"' } }), { status: 400 });
+  console.warn = (line) => warned.push(line);
+  try { await assert.rejects(postJson('https://generativelanguage.googleapis.com/x', {}, {}), { kind: 'request' }); }
+  finally { global.fetch = realFetch; console.warn = realWarn; }
+  assert.equal(warned[0], 'AI provider generativelanguage.googleapis.com answered 400: INVALID_ARGUMENT');
+});

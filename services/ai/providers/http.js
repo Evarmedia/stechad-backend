@@ -9,8 +9,12 @@ async function postJson(url, headers, body) {
   try { response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs()), redirect: 'error' }); }
   catch { throw providerError('unavailable', 'AI_PROVIDER_TIMEOUT'); }
   const payload = await response.json().catch(() => null);
-  // The provider's own reason, for the server log only (never the prompt): it's how a retired model or a quota shows up.
-  if (!response.ok) console.warn(`AI provider ${new URL(url).hostname} answered ${response.status}: ${String(payload?.error?.message || '').slice(0, 300)}`);
+  // The provider's reason, for the server log only. Bad-request messages can quote the request, so for
+  // those only the provider's error code is logged; never the prompt.
+  if (!response.ok) {
+    const safe = [404, 429, 401, 403].includes(response.status) || response.status >= 500;
+    console.warn(`AI provider ${new URL(url).hostname} answered ${response.status}: ${safe ? String(payload?.error?.message || '').slice(0, 300) : String(payload?.error?.status || payload?.error?.code || payload?.error?.type || '')}`);
+  }
   if (response.status === 429) throw providerError('unavailable', 'AI_PROVIDER_RATE_LIMITED');
   // An unknown or retired model is our configuration, but another provider can still serve the request.
   if (response.status === 404) throw providerError('unavailable', 'AI_PROVIDER_MODEL_NOT_FOUND');
