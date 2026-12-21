@@ -212,7 +212,7 @@ router.delete('/ask/threads/:thread_id', askHandler(askData.deleteThread, 'Ask y
  *             required: [thread_id, entry]
  *             properties:
  *               thread_id: { type: string, format: uuid }
- *               entry: { type: integer, description: 'The answer\'s position in its thread, from 0' }
+ *               entry: { type: integer, description: 'Position of the answer in its thread, from 0' }
  *     responses:
  *       200:
  *         description: '{ pin_id, thread_id, entry }'
