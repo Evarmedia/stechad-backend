@@ -219,7 +219,11 @@ else {
     // By month: every month in the period, zero-filled.
     fake.script.push({ output: { ...plan, group_by: 'month', filters: [], chart: 'line' } }, { output: { answer: 'More in December.' } });
     const trend = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'Leave days by month' } });
-    assert.deepEqual(trend.result.rows, [['Nov 2026', 3], ['Dec 2026', 5]]);
+    assert.deepEqual(trend.result.rows, [['Nov 2026', 3], ['Dec 2026', 3]], 'without a status filter, rejected leave is left out');
+    assert.match(trend.explanation, / · Rejected and cancelled left out$/);
+    fake.script.push({ output: { ...plan, group_by: 'status', filters: [] } }, { output: { answer: 'Mostly approved.' } });
+    const byStatus = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'Leave days by status' } });
+    assert.deepEqual(byStatus.result.rows, [['Approved', 6], ['Rejected', 2]], 'asking about status keeps every status');
     assert.equal(trend.chart, 'line');
 
     // Not answerable: the AI's reason and suggestions come back, and no query runs.

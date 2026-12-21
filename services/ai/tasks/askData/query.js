@@ -38,22 +38,26 @@ function validatePlan(plan, areas, now = new Date()) {
     let to = MONTH.test(plan.period_to || '') ? plan.period_to : fallback.to;
     if (to > fallback.to) to = fallback.to;
     if (from > to || monthsBetween(from, to) >= MAX_MONTHS) return null;
-    period = { from, to };
+    period = { from, to, defaulted: !MONTH.test(plan.period_from || '') && !MONTH.test(plan.period_to || '') };
   }
   const chart = ['bar', 'line', 'pie', 'table'].includes(plan.chart) ? plan.chart : 'bar';
   const title = typeof plan.title === 'string' && plan.title.trim() ? plan.title.trim().slice(0, 120) : `${metric.label} by ${(TIME[group_by] || area.dimensions[group_by]?.label || 'total').toLowerCase()}`;
-  return { area: plan.area, metric: plan.metric, group_by, split_by, filters, period_from: period?.from || '', period_to: period?.to || '', chart, title };
+  return { area: plan.area, metric: plan.metric, group_by, split_by, filters, period_from: period?.from || '', period_to: period?.to || '', ...(period?.defaulted ? { period_default: true } : {}), chart, title };
 }
 
+// Rejected, cancelled and void records are left out unless the question is about status.
+const DROPPED = ['rejected', 'cancelled', 'canceled', 'declined', 'void'];
+const leavesOutDropped = (plan) => Boolean(AREAS[plan.area].settled) && plan.group_by !== 'status' && plan.split_by !== 'status' && !plan.filters.some((filter) => filter.dimension === 'status');
 const monthName = (key) => new Date(`${key}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 // "Leave · Leave days by department · Jan 2026 to Dec 2026 · Status: Approved"
 function describe(plan) {
   const area = AREAS[plan.area], metric = area.metrics[plan.metric];
   const by = plan.group_by ? ` by ${(TIME[plan.group_by] || area.dimensions[plan.group_by].label).toLowerCase()}` : '';
   const split = plan.split_by ? `, split by ${area.dimensions[plan.split_by].label.toLowerCase()}` : '';
-  const period = plan.period_from ? ` · ${monthName(plan.period_from)} to ${monthName(plan.period_to)}` : ' · as of today';
+  const period = plan.period_from ? ` · ${monthName(plan.period_from)} to ${monthName(plan.period_to)}${plan.period_default ? ' (no period asked: the last 12 months and this one)' : ''}` : ' · as of today';
   const filters = plan.filters.map((filter) => ` · ${area.dimensions[filter.dimension].label}: ${filter.values.join(', ')}`).join('');
-  return `${area.label} · ${metric.label}${by}${split}${period}${filters}`;
+  const dropped = leavesOutDropped(plan) ? ' · Rejected and cancelled left out' : '';
+  return `${area.label} · ${metric.label}${by}${split}${period}${filters}${dropped}`;
 }
 
 // A table name as the database knows it (schema included), for the {table} placeholders.
@@ -69,6 +73,7 @@ async function runPlan(db, organizationId, plan) {
   const replacements = { org: organizationId };
   const where = [`${area.table}.organization_id = :org`];
   if (metric.where) where.push(metric.where);
+  if (leavesOutDropped(plan)) { where.push(`LOWER(${area.settled}::text) NOT IN (:dropped)`); replacements.dropped = DROPPED; }
   if (plan.period_from) {
     where.push(`${metric.date} >= :from AND ${metric.date} < :to`);
     replacements.from = `${plan.period_from}-01`; replacements.to = `${addMonths(plan.period_to, 1)}-01`;
@@ -109,7 +114,7 @@ async function runPlan(db, organizationId, plan) {
 // The chart the result can honestly be: lines only over time, pies only for a few parts of a whole.
 function chartFor(plan, result) {
   const metric = AREAS[plan.area].metrics[plan.metric];
-  if (plan.chart === 'table' || result.rows.length < 2) return 'table';
+  if (result.rows.length < 2) return 'table'; // the table always shows; a chart joins it from two rows
   if (TIME[plan.group_by]) return plan.chart === 'bar' ? 'bar' : 'line';
   if (plan.chart === 'pie' && result.columns.length === 2 && result.rows.length <= 6 && !metric.average) return 'pie';
   return 'bar';

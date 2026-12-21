@@ -38,7 +38,7 @@ const AREAS = {
     suggestions: ['Which departments had the most late arrivals in the last 3 months?'],
   },
   leave: {
-    label: 'Leave', feature: 'hr.core', from: `{leave_requests} lea ${profile('lea')}`, table: 'lea',
+    label: 'Leave', feature: 'hr.core', from: `{leave_requests} lea ${profile('lea')}`, table: 'lea', settled: 'lea.status',
     metrics: {
       requests: { label: 'Leave requests', sql: 'COUNT(*)', date: 'lea.start_date' },
       days: { label: 'Leave days', sql: 'SUM(lea.end_date - lea.start_date + 1)', date: 'lea.start_date', unit: 'days' },
@@ -47,7 +47,7 @@ const AREAS = {
     suggestions: ['How many leave days were taken by department this year?'],
   },
   expenses: {
-    label: 'Expenses', feature: 'hr.core', from: `{expense_claims} exp ${profile('exp')}`, table: 'exp',
+    label: 'Expenses', feature: 'hr.core', from: `{expense_claims} exp ${profile('exp')}`, table: 'exp', settled: 'exp.status',
     metrics: {
       amount: { label: 'Amount claimed', sql: 'SUM(exp.amount)', date: 'exp.expense_date', currency: 'exp.currency' },
       claims: { label: 'Expense claims', sql: 'COUNT(*)', date: 'exp.expense_date' },
@@ -56,7 +56,7 @@ const AREAS = {
     suggestions: ['What did we spend on expenses by category this year?', 'How have expense claims changed month by month?'],
   },
   invoices: {
-    label: 'Invoices', feature: 'hr.core', from: '{invoices} inv', table: 'inv',
+    label: 'Invoices', feature: 'hr.core', from: '{invoices} inv', table: 'inv', settled: 'inv.status',
     metrics: {
       amount: { label: 'Invoiced amount', sql: 'SUM(inv.amount)', date: 'inv.created_at', currency: 'inv.currency' },
       invoices: { label: 'Invoices', sql: 'COUNT(*)', date: 'inv.created_at' },

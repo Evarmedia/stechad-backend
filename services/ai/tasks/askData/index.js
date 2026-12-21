@@ -79,6 +79,7 @@ async function access(organizationId) {
     throw error;
   }
   const { featureEnabled } = require('../../../billing/domain');
+  if (current && !featureEnabled(current.effectivePlan, 'hr.ai')) throw fail(403, 'FEATURE_NOT_ENTITLED', 'Ask your data needs a plan that includes analytics and AI.');
   const areas = availableAreas((feature) => !current || featureEnabled(current.effectivePlan, feature));
   const notInPlan = Object.entries(AREAS).filter(([key]) => !areas[key]).map(([, area]) => area.label);
   return { areas, notInPlan };

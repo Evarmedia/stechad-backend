@@ -241,7 +241,7 @@ test('ask your data: plans are checked against the catalog and the organization\
   const core = availableAreas((feature) => feature === 'hr.core');
   const now = new Date('2026-12-21T12:00:00Z');
   const base = { area: 'leave', metric: 'days', group_by: 'department', split_by: '', filters: [], period_from: '', period_to: '', chart: 'bar', title: '' };
-  assert.deepEqual(validatePlan(base, all, now), { ...base, period_from: '2025-12', period_to: '2026-12', title: 'Leave days by department' }, 'default period: the last 12 full months and this one');
+  assert.deepEqual(validatePlan(base, all, now), { ...base, period_from: '2025-12', period_to: '2026-12', period_default: true, title: 'Leave days by department' }, 'default period: the last 12 full months and this one');
   assert.equal(validatePlan({ ...base, area: 'applications', metric: 'applications', group_by: 'job' }, core, now), null, 'areas outside the plan');
   assert.equal(validatePlan({ ...base, metric: 'headcount' }, all, now), null, 'a metric from another area');
   assert.equal(validatePlan({ ...base, group_by: 'employee' }, all, now), null, 'no grouping by person');
@@ -265,6 +265,7 @@ test('ask your data: charts must fit the result', () => {
   assert.equal(chartFor(plan({ chart: 'line' }), rows(4)), 'bar', 'lines only over time');
   assert.equal(chartFor(plan({ group_by: 'month', chart: 'pie' }), rows(4)), 'line');
   assert.equal(chartFor(plan(), rows(1)), 'table');
+  assert.equal(chartFor(plan({ chart: 'table' }), rows(3)), 'bar', 'the table always shows, so a chart joins it from two rows');
 });
 
 test('ask your data: the plan schema offers only the organization\'s areas, and no person grouping exists', () => {
