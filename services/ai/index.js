@@ -6,6 +6,7 @@
 // A task is { key, slot: 'fast'|'smart', capability: 'text'|'document', system, prompt(input) -> string,
 // schema } where schema is the JSON Schema the answer must match. A 'document' task also passes
 // ctx.file = { mime_type, data (base64) }: one PDF or image, sent with the prompt and never stored.
+// A task may set timeout_ms when its answers take longer than AI_TIMEOUT_MS (30 seconds by default).
 const path = require('node:path');
 const { Op } = require('sequelize');
 const db = require('../../config/database');
@@ -76,12 +77,13 @@ function capFor(current, settings) {
   return { legacy, limit: legacy ? settings.legacy_cap : require('../billing/usage').planLimit(current, 'hr.ai') ?? settings.default_cap };
 }
 const day = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-async function guard(organizationId, settings) {
+async function guard(organizationId, settings, charge = true) {
   if (!settings.enabled) throw fail(503, 'AI_DISABLED', 'AI is turned off for now. Everything else works as usual.');
   const organization = await models().Organization.findByPk(organizationId, { attributes: ['organization_id', 'status', 'settings'] });
   if (!organization || organization.status !== 'active') throw fail(403, 'ORGANIZATION_UNAVAILABLE');
   if (organization.settings?.ai_enabled === false) throw fail(403, 'AI_ORG_DISABLED', 'Your organization has turned AI off. An organization admin can turn it back on in Organization settings.');
   if (await monthSpend() >= settings.spend_cap_usd) throw fail(503, 'AI_SPEND_CAP', 'AI is paused until next month. Everything else works as usual.');
+  if (!charge) return null;
   const current = await allowance(organizationId, settings);
   if (current && current.used >= current.limit) {
     const upgrade = current.legacy ? '' : ' Upgrade your plan for more.';
@@ -107,12 +109,14 @@ async function record(entry, current) {
   });
 }
 
-async function run(task, input, { organizationId, userId = null, file }) {
+// charge: false is for the second call of one user action (a summary after a plan): it is logged and
+// priced, but neither checked against nor counted towards the allowance.
+async function run(task, input, { organizationId, userId = null, file, charge = true }) {
   const settings = await settingsStore.load();
-  const current = await guard(organizationId, settings);
+  const current = await guard(organizationId, settings, charge);
   const providers = registry();
   const chain = chainFor(settings, task.capability || 'text', providers);
-  const request = { system: task.system, prompt: task.prompt(input), schema: task.schema, ...(file ? { file } : {}) };
+  const request = { system: task.system, prompt: task.prompt(input), schema: task.schema, ...(file ? { file } : {}), ...(task.timeout_ms ? { timeout: task.timeout_ms } : {}) };
   const spent = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
   let provider = null, model = null;
   const entry = (extra) => ({ organization_id: organizationId, user_id: userId, task_key: task.key, provider_key: provider, model, ...spent, ...extra });

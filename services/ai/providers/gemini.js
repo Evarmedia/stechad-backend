@@ -9,12 +9,12 @@ module.exports = {
     const payload = await getJson('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { 'x-goog-api-key': process.env.GEMINI_API_KEY });
     return (payload.models || []).filter((entry) => (entry.supportedGenerationMethods || []).includes('generateContent')).map((entry) => entry.name.replace(/^models\//, '')).filter((name) => name.startsWith('gemini-') && !NOT_TEXT.test(name));
   },
-  async generate({ model, system, prompt, schema, file }) {
+  async generate({ model, system, prompt, schema, file, timeout }) {
     const payload = await postJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': process.env.GEMINI_API_KEY }, {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [...(file ? [{ inlineData: { mimeType: file.mime_type, data: file.data } }] : []), { text: prompt }] }],
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
-    });
+    }, timeout);
     const candidate = payload.candidates?.[0];
     if (payload.promptFeedback?.blockReason || BLOCKED.has(candidate?.finishReason)) throw providerError('refused');
     if (candidate?.finishReason === 'MAX_TOKENS') throw providerError('invalid');

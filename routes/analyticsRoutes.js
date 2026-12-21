@@ -97,6 +97,62 @@ router.use(authenticate, (req,res,next) => (process.env.PRODUCT_ACCESS_ENFORCED 
  */
 router.get('/users', getUserAnalytics);
 
+// Ask your data (#27): questions about the organization's HR data, answered with a chart, a table and
+// a short summary. The query runs here; the AI only picks it from a fixed catalog.
+const askData = require('../services/ai/tasks/askData');
+const askHandler = (action, label) => async (req, res) => {
+  try { res.json({ success: true, data: await action({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error(`${label} failed:`, error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The question could not be answered. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+};
+/**
+ * @swagger
+ * /analytics/ask:
+ *   get:
+ *     summary: What Ask your data can answer for this organization (areas in the plan, suggested questions)
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: '{ areas[], not_in_plan[], suggestions[] }'
+ *       403:
+ *         description: No analytics permission, or the plan lacks analytics (FEATURE_NOT_ENTITLED)
+ *   post:
+ *     summary: Ask a question about the organization's HR data; returns a chart, table and summary. One AI request.
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [question]
+ *             properties:
+ *               question: { type: string, maxLength: 500 }
+ *               context: { type: array, maxItems: 9, description: 'Earlier questions in the thread: [{ question, plan }]', items: { type: object } }
+ *     responses:
+ *       200:
+ *         description: '{ supported: true, question, title, answer, chart, plan, explanation, result: { columns, rows, unit, truncated } } or { supported: false, question, message, suggestions[] }'
+ *       400:
+ *         description: Invalid question or thread too long (VALIDATION_ERROR)
+ *       403:
+ *         description: No analytics permission, plan without analytics or AI, or AI turned off by the organization
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.get('/ask', askHandler(askData.overview, 'Ask your data overview'));
+router.post('/ask', askHandler(askData.ask, 'Ask your data'));
+
+
 /**
  * @swagger
  * /analytics/jobs:
