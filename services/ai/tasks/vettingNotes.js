@@ -5,6 +5,7 @@
 const ai = require('../index');
 const { documentFrom } = require('../document');
 const { Talent } = require('../../../models');
+const { isUUID } = require('../../tenantContext');
 
 // Personal details (name, contacts, date of birth, referees, preferences, nationality) never go to the AI.
 const PROFILE = ['specialization', 'skill_level', 'years_of_experience', 'certifications', 'languages', 'language_proficiency', 'project_types',
@@ -36,8 +37,7 @@ const clean = (items) => [...new Set((items || []).map((item) => String(item).tr
 
 async function prepare({ organizationId, userId, talentId }) {
   if (!organizationId) throw Object.assign(new Error('Select an organization first.'), { status: 409, code: 'ORGANIZATION_REQUIRED' });
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(talentId));
-  const talent = uuid && await Talent.findOne({ where: { talent_id: talentId, organization_id: organizationId } });
+  const talent = isUUID(talentId) && await Talent.findOne({ where: { talent_id: talentId, organization_id: organizationId } });
   if (!talent) throw Object.assign(new Error('Talent not found.'), { status: 404, code: 'TALENT_NOT_FOUND' });
   let file;
   if (talent.cv_object_name) {
@@ -55,4 +55,4 @@ async function prepare({ organizationId, userId, talentId }) {
   };
 }
 
-module.exports = { PROFILE, task, prepare };
+module.exports = { task, prepare };
