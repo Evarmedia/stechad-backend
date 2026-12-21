@@ -32,7 +32,9 @@ const PLATFORM_TENANT_TABLES = Object.freeze(['organization_join_requests', 'sup
   // Emailed confirmation codes; organization deletion codes name their organization, account ones don't.
   'confirmation_codes',
   // One row per AI action: who, which provider and model, tokens and estimated cost. No prompts or outputs.
-  'ai_usage']);
+  'ai_usage',
+  // Ask your data history: questions, plans and summaries, private to the person who asked.
+  'ai_ask_threads']);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',
   'reporting_manager_mode', 'employment_type', 'hire_date', 'date_of_birth',

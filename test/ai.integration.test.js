@@ -46,8 +46,10 @@ else {
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261122110000-explicit-platform-authority').up(db.getQueryInterface(), Sequelize);
     // Replace the synced AI tables with the migration's, so its constraints apply; it must be rerunnable.
-    for (const tableName of ['ai_usage', 'ai_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    for (const tableName of ['ai_ask_threads', 'ai_usage', 'ai_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
     await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
+    await require('../migrations/20261221100000-ai-ask-threads').up(db.getQueryInterface());
+    await require('../migrations/20261221100000-ai-ask-threads').up(db.getQueryInterface());
     await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
     [operator, viewer, owner, admin, member] = await Promise.all(['operator', 'viewer', 'owner', 'admin', 'member'].map((name) => identity(`${name}@ai.example.test`)));
     org = await m.Organization.create({ name: 'AI Alpha', slug: 'ai-alpha' }); other = await m.Organization.create({ name: 'AI Beta', slug: 'ai-beta' });
@@ -222,9 +224,10 @@ else {
 
     // Money is split by currency; a follow-up carries the earlier plan, re-checked.
     fake.script.push({ output: { ...plan, area: 'expenses', metric: 'amount', group_by: 'category', filters: [], period_from: '2026-10', period_to: '2026-10', title: 'Expenses by category' } }, { output: { answer: 'Travel: 150 USD and 15,000 NGN.' } });
-    const money = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'And expenses by category?', context: [{ question: 'Leave by department', plan: answer.plan }, { question: 'forged', plan: { area: 'payroll' } }] } });
+    const money = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'And expenses by category?', thread_id: answer.thread_id } });
+    assert.equal(money.thread_id, answer.thread_id, 'a follow-up joins its thread');
     assert.deepEqual([money.result.columns, money.result.rows, money.result.unit], [['Category', 'NGN', 'USD'], [['Travel', null, 175]], 'money'], 'NGN comes from one person, so it is hidden');
-    assert.equal(JSON.parse(fake.calls.at(-2).prompt).earlier_questions.length, 1, 'only valid earlier plans are passed on');
+    assert.equal(JSON.parse(fake.calls.at(-2).prompt).earlier_questions.length, 1, 'the thread\'s earlier plan is passed on');
 
     // By month: every month in the period, zero-filled.
     fake.script.push({ output: { ...plan, group_by: 'month', filters: [], chart: 'line' } }, { output: { answer: 'More in December.' } });
@@ -241,13 +244,73 @@ else {
 
     // Not answerable: the AI's reason and suggestions come back, and no query runs.
     fake.script.push({ output: { ...plan, supported: false, reason: 'I can\'t show leave for a named person.', suggestions: ['Leave days by department', ''] } });
-    assert.deepEqual(await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'How much leave did Ada take?' } }), { supported: false, question: 'How much leave did Ada take?', message: 'I can\'t show leave for a named person.', suggestions: ['Leave days by department'] });
+    const { asked_at, thread_id, ...refused } = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'How much leave did Ada take?' } });
+    assert.ok(asked_at && thread_id);
+    assert.deepEqual(refused, { supported: false, question: 'How much leave did Ada take?', message: 'I can\'t show leave for a named person.', suggestions: ['Leave days by department'] });
     // A plan outside the catalog is treated as unanswerable, with the catalog's own suggestions.
     fake.script.push({ output: { ...plan, metric: 'headcount' } });
     const odd = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'Something odd' } });
     assert.equal(odd.supported, false); assert.equal(odd.suggestions.length, 3);
     await assert.rejects(ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'x' } }), { code: 'VALIDATION_ERROR' });
-    await assert.rejects(ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'Leave?', context: Array(10).fill({}) } }), { code: 'VALIDATION_ERROR' });
+    const full = await m.AiAskThread.create({ organization_id: org.organization_id, user_id: member.user_id, title: 'Full', entries: Array(10).fill({ question: 'q', supported: false, message: 'm', suggestions: [] }) });
+    await assert.rejects(ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'Leave?', thread_id: full.thread_id } }), { code: 'VALIDATION_ERROR' }, 'a thread holds 10 questions');
+    await assert.rejects(ask({ organizationId: org.organization_id, userId: admin.user_id, body: { question: 'Leave?', thread_id: full.thread_id } }), { code: 'ASK_THREAD_NOT_FOUND' }, 'someone else\'s thread');
+  });
+
+  test('ask your data history: private per person, reopened with no AI, capped at 100, deleted with the member, exported as questions only', async () => {
+    const askData = require('../services/ai/tasks/askData');
+    const history = require('../services/ai/tasks/askData/history');
+    const { availableAreas } = require('../services/ai/tasks/askData/query');
+    const exporter = require('../services/dataExport');
+    const asker = { organizationId: org.organization_id, userId: admin.user_id };
+    const plan = { supported: true, reason: '', suggestions: [], area: 'leave', metric: 'requests', group_by: '', split_by: '', filters: [], period_from: '2026-11', period_to: '2026-12', chart: 'bar', title: 'Leave requests' };
+    fake.script.push({ output: plan }, { output: { answer: 'Seven requests.' } });
+    const first = await askData.ask({ ...asker, body: { question: 'How many leave requests?' } });
+    fake.script.push({ output: { ...plan, supported: false, reason: 'Not that.', suggestions: ['Leave by type'] } });
+    await askData.ask({ ...asker, body: { question: 'Who asked most?', thread_id: first.thread_id } });
+
+    const { threads } = await askData.threads(asker);
+    assert.deepEqual(threads.map((row) => [row.title, row.questions]), [['How many leave requests?', 2]]);
+    assert.deepEqual((await askData.threads({ organizationId: org.organization_id, userId: member.user_id })).threads.filter((row) => row.thread_id === first.thread_id), [], 'private to its asker');
+    await assert.rejects(askData.openThread({ organizationId: org.organization_id, userId: member.user_id, params: { thread_id: first.thread_id } }), { code: 'ASK_THREAD_NOT_FOUND' });
+    const stored = await m.AiAskThread.findByPk(first.thread_id);
+    assert.doesNotMatch(JSON.stringify(stored.entries), /"rows"/, 'no numbers are stored');
+
+    const calls = fake.calls.length, usage = await m.AiUsage.count();
+    const opened = await askData.openThread({ ...asker, params: { thread_id: first.thread_id } });
+    assert.equal(fake.calls.length, calls, 'reopening calls no AI'); assert.equal(await m.AiUsage.count(), usage, 'and counts nothing');
+    assert.deepEqual([opened.entries[0].available, opened.entries[0].summary, opened.entries[0].result.rows], [true, 'Seven requests.', first.result.rows]);
+    assert.deepEqual([opened.entries[1].supported, opened.entries[1].message], [false, 'Not that.']);
+    const gone = await history.open({ ...asker, threadId: first.thread_id, areas: availableAreas((feature) => feature !== 'hr.core') });
+    assert.deepEqual(gone.entries[0], { question: 'How many leave requests?', asked_at: gone.entries[0].asked_at, supported: true, available: false, title: 'Leave requests', summary: 'Seven requests.' }, 'a plan that can no longer run');
+
+    // Exports: the organization gets the questions alone; the person gets their own threads.
+    const organizationExport = await exporter.collectOrganization(exporter.database(db), org.organization_id);
+    const questions = organizationExport.areas.find((area) => area.name === 'ai/ask_your_data_questions').rows;
+    assert.ok(questions.some((row) => row.question === 'How many leave requests?'));
+    assert.ok(questions.every((row) => Object.keys(row).join() === 'question'), 'question text only');
+    const personal = await exporter.collectPersonal(exporter.database(db), admin.user_id);
+    assert.equal(personal.areas.find((area) => area.name === 'ai/ask_your_data_history').rows[0].entries[0].summary, 'Seven requests.');
+
+    // The newest 100 threads are kept.
+    const old = new Date('2026-01-01T00:00:00Z');
+    await m.AiAskThread.bulkCreate(Array.from({ length: 100 }, (_, index) => ({ organization_id: asker.organizationId, user_id: asker.userId, title: `old ${index}`, entries: [], created_at: new Date(old.getTime() + index * 1000), updated_at: new Date(old.getTime() + index * 1000) })), { silent: true });
+    const newest = await history.save(org.organization_id, admin.user_id, null, { question: 'Newest', supported: false, message: 'm', suggestions: [] });
+    const kept = (await askData.threads(asker)).threads;
+    assert.equal(kept.length, 100); assert.equal(kept[0].thread_id, newest);
+    assert.ok(!kept.some((row) => row.title === 'old 0' || row.title === 'old 1'), 'the oldest go');
+    assert.deepEqual(await askData.deleteThread({ ...asker, params: { thread_id: newest } }), { deleted: 1 });
+    // An answer whose thread was deleted meanwhile starts a new thread rather than being lost.
+    const restarted = await history.save(org.organization_id, admin.user_id, newest, { question: 'After delete', supported: false, message: 'm', suggestions: [] });
+    assert.notEqual(restarted, newest);
+    assert.deepEqual(await askData.deleteThreads(asker), { deleted: 100 });
+
+    // Leaving or being removed deletes the person's history in that organization.
+    const leaver = await identity('leaver@ai.example.test');
+    const membership = await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: leaver.user_id, membership_role: 'member' });
+    await m.AiAskThread.create({ organization_id: org.organization_id, user_id: leaver.user_id, title: 'Mine', entries: [] });
+    await require('../services/organizationMembership').changeMembership({ actor: { user_id: owner.user_id }, organizationId: org.organization_id, membershipId: membership.membership_id, updates: { status: 'removed' } });
+    assert.equal(await m.AiAskThread.count({ where: { user_id: leaver.user_id } }), 0);
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {

@@ -38,6 +38,7 @@ const PERSONAL_AREAS = Object.freeze([
   ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis', 'assigned_to_user_id = $1'], ['work/appraisals', 'kpi_appraisals', mine('kpis', 'kpi_id')],
   ['talent/talent_pools', 'talents'], ['talent/applications', 'applications', mine('talents', 'talent_id')], ['talent/interviews', 'interviews', mine('talents', 'candidate_id')],
   ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications', 'user_id = $1 AND chat_message_id IS NULL'],
+  ['ai/ask_your_data_history', 'ai_ask_threads'],
 ]);
 // Credentials and secrets never leave the database, whatever table or JSON value they sit in.
 const SECRET_COLUMN = /password|token|secret|hash|otp|session_version|mfa|recovery|authorization|join_code|api_?key|credential|signature|cvv|card_number/i;
@@ -175,6 +176,9 @@ async function collectOrganization(db, organizationId) {
   const members = await db.query(`SELECT m.membership_id, m.membership_role, m.status, m.created_at AS joined_at, u.user_id, u.email, u.first_name, u.last_name
     FROM ${db.table('organization_memberships')} m JOIN ${db.table('users')} u ON u.user_id = m.user_id WHERE m.organization_id = $1 ORDER BY m.created_at`, [organizationId]);
   const areas = [{ name: 'company/organization', rows: [cleanRow(organization)] }, { name: 'people/members', rows: members }, ...await collectAreas(db, ORGANIZATION_AREAS, null, organizationId, 'organization')];
+  // Ask your data history is private to each member: the organization gets the question text alone (no name, no date).
+  const threads = await db.query(`SELECT entries FROM ${db.table('ai_ask_threads')} WHERE organization_id = $1 ORDER BY created_at`, [organizationId]).catch(() => []);
+  areas.push({ name: 'ai/ask_your_data_questions', rows: threads.flatMap((row) => (row.entries || []).map((entry) => ({ question: entry.question }))) });
   // Registered files (not chats or profile photos), plus older CVs and receipts recorded only on their rows.
   const stored = await db.query(`SELECT object_name, purpose FROM ${db.table('stored_files')} WHERE organization_id = $1 AND purpose NOT LIKE 'chat%' AND purpose <> 'avatars' ORDER BY created_at`, [organizationId]);
   const cvs = await db.query(`SELECT cv_object_name AS object_name FROM ${db.table('talents')} WHERE organization_id = $1 AND cv_object_name IS NOT NULL`, [organizationId]).catch(() => []);
@@ -345,4 +349,4 @@ function startScheduler() {
   const timer = setInterval(tick, 60000); timer.unref(); void tick(); return timer;
 }
 
-module.exports = { ORGANIZATION_AREAS, PERSONAL_AREAS, SECRET_COLUMN, LINK_DAYS, cleanRow, toCell, writeArchive, collectOrganization, collectPersonal, request, list, downloadUrl, build, expire, kick, startScheduler };
+module.exports = { database, ORGANIZATION_AREAS, PERSONAL_AREAS, SECRET_COLUMN, LINK_DAYS, cleanRow, toCell, writeArchive, collectOrganization, collectPersonal, request, list, downloadUrl, build, expire, kick, startScheduler };
