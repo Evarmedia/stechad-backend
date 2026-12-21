@@ -4,3 +4,4 @@ node_modules
 .json
 config/googleServiceKey.json
 .env.staging
+ai-privacy-email.sent.txt
