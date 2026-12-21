@@ -35,7 +35,8 @@ const { formatUserResponse } = require("../modules/hr/identity");
 const crypto = require("crypto");
 const sequelize = require("../config/database");
 const zohoService = require("../utils/zohoService");
-const { notifyPermissionHolders } = require("../utils/workforceNotification");
+const { reviewApproval } = require("../services/workforceActions");
+const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
@@ -583,64 +584,7 @@ const updateWorkforceUser = async (req, res) => {
   }
 };
 
-const reviewWorkforceApproval = async (req, res) => {
-  try {
-    const { type, request_id } = req.params;
-    const { action, notes = "" } = req.body;
-    const models = { leave: LeaveRequest, expense: ExpenseClaim, invoice: Invoice };
-    const idFields = { leave: "leave_request_id", expense: "expense_claim_id", invoice: "invoice_id" };
-    const allowedActions = {
-      leave: ["approved", "rejected"],
-      expense: ["approved", "rejected", "receipt_verified", "paid"],
-      invoice: ["approved", "disputed", "accounts_approved", "paid"],
-    };
-    if (!models[type] || !allowedActions[type].includes(action)) return res.status(400).json({ success: false, message: "Invalid approval type or action" });
-    const record = await models[type].findOne({ where: { [idFields[type]]: request_id } });
-    if (!record) return res.status(404).json({ success: false, message: "Approval request not found" });
-    if ((type === "invoice" ? record.submitted_by : record.user_id) === req.user.user_id) return res.status(403).json({ success: false, message: "Someone else must review your own request" });
-    if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) {
-      return res.status(409).json({ success: false, message: "This invoice has already completed accounts approval" });
-    }
-    if (type === "invoice" && action === "accounts_approved" && record.status !== "approved") {
-      return res.status(409).json({ success: false, message: "An invoice must be approved before accounts approval" });
-    }
-    const updates = { status: action };
-    if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project") {
-      try {
-        const zohoInvoice = await zohoService.syncProjectInvoice(record);
-        updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
-        updates.zoho_synced_at = new Date();
-      } catch (zohoError) {
-        const status = zohoError.code === "ZOHO_NOT_CONFIGURED" ? 409 : 502;
-        return res.status(status).json({ success: false, message: "Zoho invoice sync failed; the accounts approval was not finalized", error: zohoError.message });
-      }
-    }
-    if (["approved", "rejected", "disputed"].includes(action)) Object.assign(updates, { reviewed_by: req.user.user_id, reviewed_at: new Date(), review_notes: notes || null });
-    if (type === "expense" && action === "receipt_verified") Object.assign(updates, { accounts_verified_by: req.user.user_id, accounts_verified_at: new Date() });
-    await record.update(updates);
-    if (type === "expense" && action === "approved") {
-      await notifyPermissionHolders({
-        permissionKey: "verify_receipts",
-        title: "Expense approved for receipt verification",
-        message: `Expense claim ${record.expense_claim_id} is ready for accounts verification.`,
-        actionUrl: "/approvals",
-        metadata: { type, id: request_id, action },
-      });
-    }
-    const ownerId = type === "invoice" ? record.submitted_by : record.user_id;
-    await Notification.create({
-      user_id: ownerId,
-      title: `${type?.charAt(0).toUpperCase() + type?.slice(1)} update`,
-      message: `Your ${type} request is now ${action.replace("_", " ")}.${notes ? ` ${notes}` : ""}`,
-      type: ["approved", "receipt_verified", "accounts_approved", "paid"].includes(action) ? "success" : "warning",
-      action_url: type === "leave" ? "/dashboard/staff/leave" : type === "expense" ? "/dashboard/staff/expenses" : "/dashboard/staff/invoices",
-      metadata: { type, id: request_id, action },
-    });
-    return res.json({ success: true, message: "Approval updated successfully", data: record });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: "Failed to update approval", error: error.message });
-  }
-};
+const reviewWorkforceApproval = respond((req) => reviewApproval(req.user, req.params.type, req.params.request_id, req.body), { message: "Approval updated successfully", failure: "Failed to update approval" });
 
 const createHoliday = async (req, res) => {
   try {

@@ -1,0 +1,406 @@
+// Workforce actions a person takes for themselves, and approvals (Chunk 8a).
+// Plain functions of (actor, input) so the HR routes and the Stechad Assistant run the same code.
+// Callers check permissions first (route middleware, or the assistant's action list).
+// Errors carry `status` (and `detail` when the route also sends `error`); anything else is unexpected.
+const moment = require("moment");
+const { Op } = require("sequelize");
+const sequelize = require("../config/database");
+const { User, Attendance, LeaveRequest, ExpenseClaim, Holiday, Kpi, KpiAppraisal, Invoice, Notification } = require("./hrModels");
+const { getV4ReadSignedUrl } = require("../config/gcpStorage");
+const { hasPermission } = require("../middleware/auth");
+const { notOwnedBy } = require("../utils/approvalQueue");
+const { notifyPermissionHolders } = require("../utils/workforceNotification");
+const { getWorkforceMoment, isAttendanceDayClosed, reconcileUnclosedAttendance, isAfterAutoClockOut, autoClockOutDeadline } = require("../utils/attendanceScheduler");
+const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
+const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
+const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
+const zohoService = require("../utils/zohoService");
+
+const fail = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
+
+const titleCase = (value = "") =>
+  value
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+
+const formatTime = (value) =>
+  value ? getWorkforceMoment(value).format("hh:mm A") : null;
+
+const normalizeBrowserLocation = ({ latitude, longitude, accuracy }) => {
+  if (latitude === undefined && longitude === undefined) return { value: null };
+  if (latitude === undefined || longitude === undefined)
+    return { error: "Latitude and longitude must be provided together" };
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+  const parsedAccuracy =
+    accuracy === undefined || accuracy === null ? null : Number(accuracy);
+  if (
+    !Number.isFinite(parsedLatitude) ||
+    parsedLatitude < -90 ||
+    parsedLatitude > 90
+  )
+    return { error: "Latitude must be between -90 and 90" };
+  if (
+    !Number.isFinite(parsedLongitude) ||
+    parsedLongitude < -180 ||
+    parsedLongitude > 180
+  )
+    return { error: "Longitude must be between -180 and 180" };
+  if (
+    parsedAccuracy !== null &&
+    (!Number.isFinite(parsedAccuracy) || parsedAccuracy < 0)
+  )
+    return { error: "Location accuracy must be a positive number" };
+  return {
+    value: {
+      browser_latitude: parsedLatitude,
+      browser_longitude: parsedLongitude,
+      browser_location_accuracy: parsedAccuracy,
+      browser_location_updated_at: new Date(),
+    },
+  };
+};
+
+const enrichBrowserLocation = async (user, normalizedLocation) => {
+  if (!normalizedLocation) return null;
+  const movedKilometers = distanceInKilometers(
+    user.browser_latitude,
+    user.browser_longitude,
+    normalizedLocation.browser_latitude,
+    normalizedLocation.browser_longitude,
+  );
+  const needsAddress = !user.browser_location_country || movedKilometers >= 1;
+  if (!needsAddress) return normalizedLocation;
+
+  Object.assign(normalizedLocation, {
+    browser_location_address: null,
+    browser_location_city: null,
+    browser_location_state: null,
+    browser_location_country: null,
+    browser_location_country_code: null,
+  });
+  try {
+    const address = await reverseGeocode(
+      normalizedLocation.browser_latitude,
+      normalizedLocation.browser_longitude,
+    );
+    if (address) Object.assign(normalizedLocation, address);
+  } catch (error) {
+    console.warn("Geoapify reverse geocoding failed:", error.message);
+  }
+  return normalizedLocation;
+};
+
+const formatWorkedDuration = (clockIn, clockOut) => {
+  if (!clockIn || !clockOut)
+    return { workedMinutes: null, workedDuration: null };
+  const workedMinutes = Math.max(
+    0,
+    Math.floor(
+      (new Date(clockOut).getTime() - new Date(clockIn).getTime()) / 60_000,
+    ),
+  );
+  const hours = Math.floor(workedMinutes / 60);
+  const minutes = workedMinutes % 60;
+  return {
+    workedMinutes,
+    workedDuration: hours
+      ? `${hours}h ${minutes}m`
+      : workedMinutes
+        ? `${workedMinutes}m`
+        : "Less than 1m",
+  };
+};
+
+const formatAttendance = (entry) => ({
+  clockOutSource: entry.clock_out_source,
+  autoClockOutAt: entry.auto_clock_out_at,
+  id: entry.attendance_id,
+  date: entry.work_date,
+  clockIn: formatTime(entry.clock_in),
+  clockInAt: entry.clock_in ? new Date(entry.clock_in).toISOString() : null,
+  clockOut: formatTime(entry.clock_out),
+  workLog: entry.work_log || "",
+  status: titleCase(entry.status),
+  isOpen: !entry.clock_out && !["absent", "cancelled"].includes(entry.status),
+  location:
+    entry.latitude && entry.longitude
+      ? {
+          latitude: Number(entry.latitude),
+          longitude: Number(entry.longitude),
+          accuracy: Number(entry.location_accuracy || 0),
+        }
+      : null,
+  ...formatWorkedDuration(entry.clock_in, entry.clock_out),
+});
+
+const formatLeave = (request) => ({
+  id: request.leave_request_id,
+  type: request.leave_type,
+  startDate: request.start_date,
+  endDate: request.end_date,
+  dates:
+    request.start_date === request.end_date
+      ? request.start_date
+      : `${request.start_date} – ${request.end_date}`,
+  reason: request.reason || "",
+  status: titleCase(request.status),
+  feedback: request.review_notes || "",
+  createdAt: request.created_at,
+});
+
+const formatKpi = (kpi) => {
+  const appraisals = (kpi.appraisals || []).map(formatKpiAppraisal);
+  const currentPeriod = getKpiPeriod(kpi.review_cycle);
+  return {
+    id: kpi.kpi_id,
+    title: kpi.title,
+    description: kpi.description,
+    review: kpi.review_cycle,
+    criteria: getKpiCriteria(kpi),
+    currentPeriod,
+    currentAppraisal:
+      appraisals.find(
+        (appraisal) => appraisal.periodKey === currentPeriod.key,
+      ) || null,
+    appraisals,
+    latestScore: appraisals[0]?.overallScore ?? null,
+    status: titleCase(kpi.status),
+  };
+};
+
+const notifyAdmins = async ({ title, message, action_url, metadata }) => {
+  const permissionKey =
+    metadata?.type === "leave"
+      ? "approve_leave"
+      : metadata?.type === "expense"
+        ? "approve_expenses"
+        : "approve_invoices";
+  await notifyPermissionHolders({
+    permissionKey,
+    title,
+    message,
+    actionUrl: action_url,
+    metadata,
+  });
+};
+
+const getAttendanceData = async (userId) => {
+  await reconcileUnclosedAttendance();
+  const now = getWorkforceMoment();
+  const monthStart = now.clone().startOf("month").format("YYYY-MM-DD");
+  const monthEnd = now.clone().endOf("month").format("YYYY-MM-DD");
+  const entries = await Attendance.findAll({
+    where: { user_id: userId },
+    order: [["work_date", "DESC"]],
+    limit: 60,
+  });
+  const monthEntries = entries.filter(
+    (entry) => entry.work_date >= monthStart && entry.work_date <= monthEnd,
+  );
+  const attendedEntries = monthEntries.filter(
+    (entry) => !["absent", "cancelled"].includes(entry.status),
+  );
+  const completed = monthEntries.filter((entry) => entry.clock_out).length;
+  const expectedDaysToDate = Array.from({ length: now.date() }, (_, index) =>
+    now.clone().startOf("month").add(index, "days"),
+  ).filter((day) => day.isoWeekday() <= 5).length;
+  const today =
+    entries.find((entry) => entry.work_date === now.format("YYYY-MM-DD")) ||
+    null;
+
+  return {
+    entries: entries.map(formatAttendance),
+    summary: {
+      currentStatus: today
+        ? today.status === "cancelled" ? "Tracking cancelled" : today.status === "absent"
+          ? "Absent"
+          : today.clock_out
+            ? "Clocked out"
+            : "Clocked in"
+        : "Not clocked in",
+      attendanceRate: expectedDaysToDate
+        ? Math.min(
+            100,
+            Math.round((attendedEntries.length / expectedDaysToDate) * 100),
+          )
+        : 0,
+      daysLogged: attendedEntries.length,
+      completedDays: completed,
+      absentDays: monthEntries.filter((entry) => entry.status === "absent")
+        .length,
+      expectedDays: expectedDaysToDate,
+      today: today ? formatAttendance(today) : null,
+    },
+  };
+};
+
+const getLeaveBalance = async (user) => {
+  const yearStart = moment().startOf("year").format("YYYY-MM-DD");
+  const yearEnd = moment().endOf("year").format("YYYY-MM-DD");
+  const approved = await LeaveRequest.findAll({
+    where: {
+      user_id: user.user_id,
+      status: "approved",
+      start_date: { [Op.between]: [yearStart, yearEnd] },
+    },
+  });
+  const used = approved.reduce(
+    (total, request) =>
+      total +
+      moment(request.end_date).diff(moment(request.start_date), "days") +
+      1,
+    0,
+  );
+  const allowance = Number(user.leave_allowance_days || 20);
+  return { allowance, used, remaining: Math.max(0, allowance - used) };
+};
+
+const attendance = (actor) => getAttendanceData(actor.user_id);
+
+// Browser location is used only when the person shares it (same rules as before); `input` may carry latitude, longitude, accuracy.
+const locationFor = async (actor, input) => {
+  const snapshot = await User.findByPk(actor.user_id);
+  const normalized = snapshot.location_sharing_enabled && snapshot.location_permission_status === "granted" ? normalizeBrowserLocation(input) : { value: null };
+  if (normalized.error) throw fail(400, normalized.error);
+  return { snapshot, normalized, enriched: normalized.value ? await enrichBrowserLocation(snapshot, normalized.value) : null };
+};
+const lockedUser = (actor, transaction) => User.findByPk(actor.user_id, { transaction, lock: { level: transaction.LOCK.UPDATE, of: User } });
+const consents = (user, snapshot) => user.location_sharing_enabled && user.location_permission_status === "granted" && user.location_consent_version === snapshot.location_consent_version;
+
+async function clockIn(actor, input = {}) {
+  await reconcileUnclosedAttendance();
+  const { snapshot, normalized, enriched } = await locationFor(actor, input);
+  try {
+    const entry = await sequelize.transaction(async (transaction) => {
+      const user = await lockedUser(actor, transaction);
+      requirePersonalWorkforce(user);
+      const now = getWorkforceMoment();
+      if (isAttendanceDayClosed(now)) throw fail(409, "The attendance day has closed");
+      if (user.auto_clock_out_enabled && isAfterAutoClockOut(now)) throw fail(409, "Disable automatic clock-out in Settings before clocking in after 5 PM");
+      if (await Attendance.findOne({ where: { user_id: user.user_id, work_date: now.format("YYYY-MM-DD") }, transaction })) throw fail(409, "Attendance has already been started for today");
+      const consent = consents(user, snapshot);
+      const row = await Attendance.create({ user_id: user.user_id, work_date: now.format("YYYY-MM-DD"), clock_in: now.toDate(), status: now.hour() >= 9 ? "late" : "present", auto_clock_out_at: user.auto_clock_out_enabled ? autoClockOutDeadline(now) : null,
+        latitude: consent ? normalized.value?.browser_latitude ?? null : null, longitude: consent ? normalized.value?.browser_longitude ?? null : null, location_accuracy: consent ? normalized.value?.browser_location_accuracy ?? null : null }, { transaction });
+      if (consent && enriched) await user.update(enriched, { transaction });
+      return row;
+    });
+    return formatAttendance(entry);
+  } catch (error) {
+    if (error.name === "SequelizeUniqueConstraintError") throw fail(409, error.message);
+    throw error;
+  }
+}
+
+async function clockOut(actor, input = {}) {
+  await reconcileUnclosedAttendance();
+  if (typeof input.work_log !== "string" || !input.work_log.trim()) throw fail(400, "A daily work summary is required before clocking out");
+  const { snapshot, normalized, enriched } = await locationFor(actor, input);
+  const entry = await sequelize.transaction(async (transaction) => {
+    const user = await lockedUser(actor, transaction);
+    requirePersonalWorkforce(user);
+    const row = await Attendance.findOne({ where: { user_id: user.user_id, work_date: getWorkforceMoment().format("YYYY-MM-DD") }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!row) throw fail(404, "Clock in before attempting to clock out");
+    if (row.clock_out || ["absent", "cancelled"].includes(row.status)) throw fail(409, "This attendance session has already closed");
+    const consent = consents(user, snapshot);
+    const deadlinePassed = row.auto_clock_out_at && new Date(row.auto_clock_out_at) <= new Date();
+    await row.update({ clock_out: deadlinePassed ? row.auto_clock_out_at : new Date(), clock_out_source: deadlinePassed ? "automatic" : "manual", status: "completed", work_log: input.work_log.trim(),
+      latitude: consent ? normalized.value?.browser_latitude ?? row.latitude : null, longitude: consent ? normalized.value?.browser_longitude ?? row.longitude : null, location_accuracy: consent ? normalized.value?.browser_location_accuracy ?? row.location_accuracy : null }, { transaction });
+    if (consent && enriched) await user.update(enriched, { transaction });
+    return row;
+  });
+  return formatAttendance(entry);
+}
+
+async function leave(actor) {
+  const requests = await LeaveRequest.findAll({ where: { user_id: actor.user_id }, order: [["created_at", "DESC"]] });
+  return { requests: requests.map(formatLeave), balance: await getLeaveBalance(actor) };
+}
+
+async function requestLeave(actor, input = {}) {
+  const { type, leave_type, start_date, end_date, dates, reason } = input;
+  const startDate = start_date || dates;
+  const endDate = end_date || startDate;
+  const leaveType = leave_type || type;
+  if (!leaveType || !startDate || !endDate) throw fail(400, "Leave type, start date, and end date are required");
+  if (!moment(startDate, "YYYY-MM-DD", true).isValid() || !moment(endDate, "YYYY-MM-DD", true).isValid()) throw fail(400, "Leave dates must use YYYY-MM-DD format");
+  if (moment(endDate).isBefore(moment(startDate))) throw fail(400, "End date cannot be before start date");
+  const request = await LeaveRequest.create({ user_id: actor.user_id, leave_type: leaveType, start_date: startDate, end_date: endDate, reason: reason || null });
+  const requesterName = `${actor.first_name || ""} ${actor.last_name || ""}`.trim() || actor.email;
+  await notifyAdmins({ title: "New leave request", message: `${requesterName} submitted a ${leaveType} request.`, action_url: "/approvals", metadata: { type: "leave", id: request.leave_request_id } });
+  return formatLeave(request);
+}
+
+async function kpis(actor) {
+  const rows = await Kpi.findAll({ where: { assigned_to_user_id: actor.user_id }, include: [{ model: KpiAppraisal, as: "appraisals", separate: true, order: [["created_at", "DESC"]] }], order: [["created_at", "DESC"]] });
+  return rows.map(formatKpi);
+}
+
+const holidays = ({ all = false } = {}) => Holiday.findAll({ where: all ? {} : { date: { [Op.gte]: moment().format("YYYY-MM-DD") } }, order: [["date", "ASC"]] });
+
+const ownerName = (person) => `${person?.first_name || ""} ${person?.last_name || ""}`.trim() || person?.email;
+
+// Requests waiting for this person's decision, by the approval permissions they hold; never their own.
+async function approvalQueue(actor) {
+  const [canLeave, canExpenses, canVerifyReceipts, canInvoices] = await Promise.all(["approve_leave", "approve_expenses", "verify_receipts", "approve_invoices"].map((key) => hasPermission(actor, key)));
+  const person = { model: User, paranoid: false, attributes: ["first_name", "last_name", "email"] };
+  const queries = [];
+  if (canLeave) queries.push(LeaveRequest.findAll({ where: { status: "pending", ...notOwnedBy("user_id", actor.user_id) }, include: [{ ...person, as: "requester" }], order: [["created_at", "ASC"]] })
+    .then((rows) => rows.map((row) => ({ id: row.leave_request_id, type: "leave", owner: ownerName(row.requester), item: `${row.leave_type}: ${row.start_date} – ${row.end_date}`, status: titleCase(row.status), actions: ["approved", "rejected"], description: row.reason || null }))));
+  if (canExpenses || canVerifyReceipts) queries.push(ExpenseClaim.findAll({ where: { status: { [Op.in]: canExpenses && canVerifyReceipts ? ["pending", "approved"] : canExpenses ? ["pending"] : ["approved"] }, ...notOwnedBy("user_id", actor.user_id) }, include: [{ ...person, as: "claimant" }], order: [["created_at", "ASC"]] })
+    .then((rows) => Promise.all(rows.map(async (row) => {
+      let receiptUrl = null;
+      if (row.receipt_object_name) {
+        try { receiptUrl = await getV4ReadSignedUrl(row.receipt_object_name, 3600); } catch (error) { console.error("Failed to sign expense receipt URL:", error.message); }
+      }
+      return { id: row.expense_claim_id, type: "expense", owner: ownerName(row.claimant), item: `${row.category}: ${row.currency} ${Number(row.amount).toFixed(2)}`, status: titleCase(row.status), actions: row.status === "approved" ? ["receipt_verified"] : ["approved", "rejected"], receipt_url: receiptUrl, description: row.description || null, receipt_name: row.receipt_original_name || null };
+    }))));
+  if (canInvoices) queries.push(Invoice.findAll({ where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("submitted_by", actor.user_id) }, include: [{ ...person, as: "submitter" }], order: [["created_at", "ASC"]] })
+    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, status: titleCase(row.status), actions: row.status === "approved" ? ["accounts_approved"] : ["approved", "disputed"], description: row.notes || null }))));
+  return (await Promise.all(queries)).flat();
+}
+
+async function reviewApproval(actor, type, requestId, { action, notes = "" } = {}) {
+  const models = { leave: LeaveRequest, expense: ExpenseClaim, invoice: Invoice };
+  const idFields = { leave: "leave_request_id", expense: "expense_claim_id", invoice: "invoice_id" };
+  const allowedActions = { leave: ["approved", "rejected"], expense: ["approved", "rejected", "receipt_verified", "paid"], invoice: ["approved", "disputed", "accounts_approved", "paid"] };
+  if (!models[type] || !allowedActions[type].includes(action)) throw fail(400, "Invalid approval type or action");
+  const record = await models[type].findOne({ where: { [idFields[type]]: requestId } });
+  if (!record) throw fail(404, "Approval request not found");
+  if ((type === "invoice" ? record.submitted_by : record.user_id) === actor.user_id) throw fail(403, "Someone else must review your own request");
+  if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) throw fail(409, "This invoice has already completed accounts approval");
+  if (type === "invoice" && action === "accounts_approved" && record.status !== "approved") throw fail(409, "An invoice must be approved before accounts approval");
+  const updates = { status: action };
+  if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project") {
+    try {
+      const zohoInvoice = await zohoService.syncProjectInvoice(record);
+      updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
+      updates.zoho_synced_at = new Date();
+    } catch (zohoError) {
+      throw fail(zohoError.code === "ZOHO_NOT_CONFIGURED" ? 409 : 502, "Zoho invoice sync failed; the accounts approval was not finalized", { detail: zohoError.message });
+    }
+  }
+  if (["approved", "rejected", "disputed"].includes(action)) Object.assign(updates, { reviewed_by: actor.user_id, reviewed_at: new Date(), review_notes: notes || null });
+  if (type === "expense" && action === "receipt_verified") Object.assign(updates, { accounts_verified_by: actor.user_id, accounts_verified_at: new Date() });
+  await record.update(updates);
+  if (type === "expense" && action === "approved") {
+    await notifyPermissionHolders({ permissionKey: "verify_receipts", title: "Expense approved for receipt verification", message: `Expense claim ${record.expense_claim_id} is ready for accounts verification.`, actionUrl: "/approvals", metadata: { type, id: requestId, action } });
+  }
+  await Notification.create({
+    user_id: type === "invoice" ? record.submitted_by : record.user_id,
+    title: `${type.charAt(0).toUpperCase() + type.slice(1)} update`,
+    message: `Your ${type} request is now ${action.replace("_", " ")}.${notes ? ` ${notes}` : ""}`,
+    type: ["approved", "receipt_verified", "accounts_approved", "paid"].includes(action) ? "success" : "warning",
+    action_url: type === "leave" ? "/dashboard/staff/leave" : type === "expense" ? "/dashboard/staff/expenses" : "/dashboard/staff/invoices",
+    metadata: { type, id: requestId, action },
+  });
+  return record;
+}
+
+module.exports = {
+  attendance, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, reviewApproval,
+  // helpers the staff controller still uses
+  titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
+};
