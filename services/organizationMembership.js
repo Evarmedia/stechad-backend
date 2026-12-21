@@ -129,7 +129,10 @@ async function changeMembership({ actor, organizationId, membershipId, updates, 
     if (target.status !== 'active' && values.status === 'active') await require('./billing/subscriptions').assertMembershipRestore(organizationId, target.membership_id, tx);
     await target.update(values, { transaction: tx });
     // Ask your data history is private to the member: it goes when they leave or are removed.
-    if (values.status === 'removed') await require('../models').AiAskThread.destroy({ where: { organization_id: organizationId, user_id: target.user_id }, transaction: tx });
+    if (values.status === 'removed') {
+      const { AiAskThread, AiAskPin } = require('../models');
+      for (const saved of [AiAskThread, AiAskPin]) await saved.destroy({ where: { organization_id: organizationId, user_id: target.user_id }, transaction: tx });
+    }
     await audit(actor, organizationId, leave ? 'membership.left' : 'membership.updated', target.membership_id, values, tx);
     if (values.status && values.status !== 'active') tx.afterCommit(() => require('../utils/events').disconnectMembership?.(target.user_id, organizationId));
     return target;

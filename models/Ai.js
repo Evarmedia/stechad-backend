@@ -29,4 +29,15 @@ const AiAskThread = sequelize.define('AiAskThread', {
   title: { type: DataTypes.STRING(500), allowNull: false },
   entries: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
 }, { tableName: 'ai_ask_threads', createdAt: 'created_at', updatedAt: 'updated_at' });
-module.exports = { AiSettings, AiUsage, AiAskThread };
+// Ask your data pins on a person's admin dashboard (services/ai/tasks/askData/pins.js).
+const AiAskPin = sequelize.define('AiAskPin', {
+  pin_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  user_id: { type: DataTypes.UUID, allowNull: false },
+  thread_id: { type: DataTypes.UUID, allowNull: true },
+  entry_index: { type: DataTypes.SMALLINT, allowNull: true },
+  plan: { type: DataTypes.JSONB, allowNull: false },
+  rolling: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  position: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 0 },
+}, { tableName: 'ai_ask_pins', createdAt: 'created_at', updatedAt: 'updated_at' });
+module.exports = { AiSettings, AiUsage, AiAskThread, AiAskPin };

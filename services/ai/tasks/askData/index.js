@@ -13,6 +13,7 @@ const db = () => require('../../../../config/database');
 const invalid = (message) => Object.assign(new Error(message), { status: 400, code: 'VALIDATION_ERROR' });
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const history = require('./history');
+const pins = require('./pins');
 const stringList = { type: 'array', items: { type: 'string' } };
 
 // The plan schema lists only what this organization can ask about, so providers keep to it.
@@ -89,9 +90,10 @@ async function access(organizationId) {
 const suggestionsFor = (areas, count = 4) => Object.values(areas).map((area) => area.suggestions[0]).slice(0, count);
 
 // What the page shows before the first question.
-async function overview({ organizationId }) {
+// pins: which saved answers are on the person's dashboard, so the page can show them as pinned.
+async function overview({ organizationId, userId }) {
   const { areas, notInPlan } = await access(organizationId);
-  return { areas: Object.values(areas).map((area) => area.label), not_in_plan: notInPlan, suggestions: suggestionsFor(areas) };
+  return { areas: Object.values(areas).map((area) => area.label), not_in_plan: notInPlan, suggestions: suggestionsFor(areas), pins: await pins.sources({ organizationId, userId }), pin_limit: pins.MAX_PINS };
 }
 
 function questionFrom(body = {}) {
@@ -124,13 +126,14 @@ async function ask({ organizationId, userId, body }) {
       message: (!answer.supported && answer.reason.trim()) || 'I couldn\'t work out how to answer that yet.',
       suggestions: suggestions.length ? suggestions : suggestionsFor(areas, 3),
     };
-    return { ...entry, thread_id: await history.save(organizationId, userId, threadId, entry) };
+    const stored = await history.save(organizationId, userId, threadId, entry);
+    return { ...entry, thread_id: stored.threadId, entry: stored.position };
   }
   const result = await runPlan(db(), organizationId, plan);
   const explanation = describe(plan);
   const summary = await summarise({ organizationId, userId, question, plan, explanation, result });
-  const savedThreadId = await history.save(organizationId, userId, threadId, { question, asked_at: now.toISOString(), supported: true, plan, title: plan.title, summary });
-  return { supported: true, thread_id: savedThreadId, question, title: plan.title, answer: summary, chart: chartFor(plan, result), plan, explanation, result };
+  const stored = await history.save(organizationId, userId, threadId, { question, asked_at: now.toISOString(), supported: true, plan, title: plan.title, summary });
+  return { supported: true, thread_id: stored.threadId, entry: stored.position, question, title: plan.title, answer: summary, chart: chartFor(plan, result), plan, explanation, result };
 }
 
 // The short answer. Without rows there is nothing to summarise; if the summary fails, the chart and
@@ -151,4 +154,10 @@ const openThread = async ({ organizationId, userId, params }) => history.open({ 
 const deleteThread = async ({ organizationId, userId, params }) => { await access(organizationId); return history.remove({ organizationId, userId, threadId: params.thread_id }); };
 const deleteThreads = async ({ organizationId, userId }) => { await access(organizationId); return history.removeAll({ organizationId, userId }); };
 
-module.exports = { ask, overview, threads, openThread, deleteThread, deleteThreads, planTask, summaryTask, access };
+// Pins: the dashboard runs them with no AI; pinning, ordering and removing need the same access.
+const pinned = async ({ organizationId, userId }) => pins.list({ organizationId, userId, areas: (await access(organizationId)).areas });
+const pinAnswer = async ({ organizationId, userId, body = {} }) => { await access(organizationId); return pins.pin({ organizationId, userId, threadId: body.thread_id, entry: body.entry }); };
+const orderPins = async ({ organizationId, userId, body = {} }) => { await access(organizationId); return pins.order({ organizationId, userId, pinIds: body.pin_ids }); };
+const deletePin = async ({ organizationId, userId, params }) => { await access(organizationId); return pins.remove({ organizationId, userId, pinId: params.pin_id }); };
+
+module.exports = { ask, overview, threads, openThread, deleteThread, deleteThreads, pinned, pinAnswer, orderPins, deletePin, planTask, summaryTask, access };
