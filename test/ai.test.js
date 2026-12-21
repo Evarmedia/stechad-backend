@@ -279,3 +279,28 @@ test('ask your data: the plan schema offers only the organization\'s areas, and 
   const groupings = Object.values(AREAS).flatMap((area) => Object.keys(area.dimensions));
   assert.deepEqual(groupings.filter((key) => /user|person|employee|name|email|talent_id/.test(key)), []);
 });
+
+test('talent search: filters are checked against the catalog and the pool\'s own values', () => {
+  const { checkFilters, task } = require('../services/ai/tasks/talentSearch');
+  const known = { specialization: ['Electrician', 'Plumber'], certifications: [], languages: ['German', 'English'], project_types: [], country: ['Germany'] };
+  const { filters, notes } = checkFilters([
+    { field: 'specialization', values: ['electrician', 'Welder'] },
+    { field: 'specialization', values: ['Plumber'] },
+    { field: 'skill_level', values: ['expert', 'advanced'] },
+    { field: 'years_min', values: ['5'] },
+    { field: 'years_max', values: ['ninety'] },
+    { field: 'has_car', values: ['yes'] },
+    { field: 'is_vetted', values: ['maybe'] },
+    { field: 'availability', values: ['Available'] },
+    { field: 'date_of_birth', values: ['1990'] },
+  ], known);
+  assert.deepEqual(filters, [
+    { field: 'specialization', kind: 'list', values: ['Electrician'], label: 'Specialisation: Electrician' },
+    { field: 'skill_level', kind: 'level', values: ['advanced', 'expert'], label: 'Skill level: advanced or above' },
+    { field: 'years_min', kind: 'number', values: ['5'], label: 'At least 5 years of experience' },
+    { field: 'has_car', kind: 'yesno', values: ['yes'], label: 'Has a car' },
+    { field: 'availability', kind: 'choice', values: ['available'], label: 'Availability: available' },
+  ], 'known values are matched case-insensitively; a level passes it and every level above; a field given twice keeps the first; nothing outside the catalog passes');
+  assert.deepEqual(notes, ['No talent in your pool has specialisation Welder.', 'Couldn\'t use "ninety" for years of experience.', 'Couldn\'t use "maybe" for vetted.']);
+  assert.ok(!task.schema.properties.filters.items.properties.field.enum.some((field) => /birth|gender|^age|national/.test(field)), 'no protected attribute can be filtered on');
+});

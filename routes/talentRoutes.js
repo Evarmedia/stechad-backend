@@ -63,6 +63,44 @@ router.use(authenticate);
  *               $ref: '#/components/schemas/Success'
  */
 router.get('/all', authorize('project_manager', 'admin'), getTalents);
+/**
+ * @swagger
+ * /talents/ai/search:
+ *   post:
+ *     summary: Turn a description of the people you need into talent filters with AI. Returns filters, never talents. One AI request.
+ *     tags: [Talents]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [query]
+ *             properties:
+ *               query: { type: string, minLength: 3, maxLength: 300 }
+ *     responses:
+ *       200:
+ *         description: "{ supported: true, query, filters: [{ field, values, label }], notes } or { supported: false, query, message, notes, suggestions }"
+ *       400:
+ *         description: Invalid description (VALIDATION_ERROR)
+ *       403:
+ *         description: Plan without AI, or AI turned off by the organization
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.post('/ai/search', authorize('project_manager', 'admin'), async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/talentSearch').search({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error('Talent search failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The search could not be run. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
 
 /**
  * @swagger
