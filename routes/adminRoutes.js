@@ -262,6 +262,41 @@ router.put(
 
 /**
  * @swagger
+ * /admin/talents/{talent_id}/ai/vetting-notes:
+ *   post:
+ *     summary: Prepare vetting notes with AI from the talent's professional profile and CV. Nothing is stored. One AI request.
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: talent_id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: "{ has_cv, summary, strengths, missing, disagreements, questions }"
+ *       403:
+ *         description: Plan without AI, or AI turned off by the organization
+ *       404:
+ *         description: No such talent in this organization (TALENT_NOT_FOUND)
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.post('/talents/:talent_id/ai/vetting-notes', async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/vettingNotes').prepare({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, talentId: req.params.talent_id }) }); }
+  catch (error) {
+    if (!error.status) console.error('Vetting notes failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The notes could not be prepared. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
+
+/**
+ * @swagger
  * /admin/talents/{talent_id}:
  *   delete:
  *     summary: Delete talent account
