@@ -10,6 +10,8 @@ const db = () => require('../../../../config/database');
 const model = () => require('../../../../models').AiAskThread;
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const owner = (organizationId, userId) => ({ organization_id: organizationId, user_id: userId });
+const NEWEST = [['updated_at', 'DESC'], ['created_at', 'DESC']];
+const full = () => fail(400, 'VALIDATION_ERROR', `Start a new thread: a thread holds up to ${MAX_QUESTIONS} questions.`);
 
 async function find(organizationId, userId, threadId, transaction) {
   const thread = isUUID(threadId) ? await model().findOne({ where: { thread_id: threadId, ...owner(organizationId, userId) }, transaction, lock: transaction?.LOCK.UPDATE }) : null;
@@ -20,28 +22,29 @@ async function find(organizationId, userId, threadId, transaction) {
 // Earlier questions of a thread, for a follow-up. Throws when the thread is full.
 async function earlierIn(organizationId, userId, threadId) {
   const thread = await find(organizationId, userId, threadId);
-  if (thread.entries.length >= MAX_QUESTIONS) throw fail(400, 'VALIDATION_ERROR', 'Start a new thread: a thread holds up to 10 questions.');
+  if (thread.entries.length >= MAX_QUESTIONS) throw full();
   return thread.entries;
 }
 
 // Adds an answered question to its thread, or starts a thread with it. Keeps the newest 100 threads.
+// The answer has already been paid for, so if its thread was deleted meanwhile it starts a new one.
 async function save(organizationId, userId, threadId, entry) {
   return db().transaction(async (transaction) => {
-    if (threadId) {
-      const thread = await find(organizationId, userId, threadId, transaction);
-      if (thread.entries.length >= MAX_QUESTIONS) throw fail(400, 'VALIDATION_ERROR', 'Start a new thread: a thread holds up to 10 questions.');
+    const thread = isUUID(threadId) ? await model().findOne({ where: { thread_id: threadId, ...owner(organizationId, userId) }, transaction, lock: transaction.LOCK.UPDATE }) : null;
+    if (thread) {
+      if (thread.entries.length >= MAX_QUESTIONS) throw full();
       await thread.update({ entries: [...thread.entries, entry] }, { transaction });
       return thread.thread_id;
     }
-    const thread = await model().create({ ...owner(organizationId, userId), title: entry.question.slice(0, 500), entries: [entry] }, { transaction });
-    const old = await model().findAll({ where: owner(organizationId, userId), attributes: ['thread_id'], order: [['updated_at', 'DESC'], ['created_at', 'DESC']], offset: MAX_THREADS, transaction });
+    const created = await model().create({ ...owner(organizationId, userId), title: entry.question.slice(0, 500), entries: [entry] }, { transaction });
+    const old = await model().findAll({ where: owner(organizationId, userId), attributes: ['thread_id'], order: NEWEST, offset: MAX_THREADS, transaction });
     if (old.length) await model().destroy({ where: { thread_id: old.map((row) => row.thread_id), ...owner(organizationId, userId) }, transaction });
-    return thread.thread_id;
+    return created.thread_id;
   });
 }
 
 async function list({ organizationId, userId }) {
-  const rows = await model().findAll({ where: owner(organizationId, userId), attributes: ['thread_id', 'title', 'entries', 'created_at', 'updated_at'], order: [['updated_at', 'DESC'], ['created_at', 'DESC']] });
+  const rows = await model().findAll({ where: owner(organizationId, userId), attributes: ['thread_id', 'title', 'entries', 'created_at', 'updated_at'], order: NEWEST });
   return { threads: rows.map((row) => ({ thread_id: row.thread_id, title: row.title, questions: row.entries.length, updated_at: row.updated_at })), limit: MAX_THREADS };
 }
 

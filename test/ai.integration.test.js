@@ -288,7 +288,7 @@ else {
     const organizationExport = await exporter.collectOrganization(exporter.database(db), org.organization_id);
     const questions = organizationExport.areas.find((area) => area.name === 'ai/ask_your_data_questions').rows;
     assert.ok(questions.some((row) => row.question === 'How many leave requests?'));
-    assert.ok(questions.every((row) => Object.keys(row).join() === 'question,asked_at'));
+    assert.ok(questions.every((row) => Object.keys(row).join() === 'question'), 'question text only');
     const personal = await exporter.collectPersonal(exporter.database(db), admin.user_id);
     assert.equal(personal.areas.find((area) => area.name === 'ai/ask_your_data_history').rows[0].entries[0].summary, 'Seven requests.');
 
@@ -300,7 +300,10 @@ else {
     assert.equal(kept.length, 100); assert.equal(kept[0].thread_id, newest);
     assert.ok(!kept.some((row) => row.title === 'old 0' || row.title === 'old 1'), 'the oldest go');
     assert.deepEqual(await askData.deleteThread({ ...asker, params: { thread_id: newest } }), { deleted: 1 });
-    assert.deepEqual(await askData.deleteThreads(asker), { deleted: 99 });
+    // An answer whose thread was deleted meanwhile starts a new thread rather than being lost.
+    const restarted = await history.save(org.organization_id, admin.user_id, newest, { question: 'After delete', supported: false, message: 'm', suggestions: [] });
+    assert.notEqual(restarted, newest);
+    assert.deepEqual(await askData.deleteThreads(asker), { deleted: 100 });
 
     // Leaving or being removed deletes the person's history in that organization.
     const leaver = await identity('leaver@ai.example.test');
