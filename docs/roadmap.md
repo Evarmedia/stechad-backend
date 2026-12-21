@@ -53,7 +53,7 @@ AI features run beside the phases and never block them. The master list of all 4
 | 0. Foundation: AI gateway, platform AI settings, usage log, caps | Done | backend #89, frontend #103 |
 | 1. Job description writer | Done | backend #91, frontend #105 |
 | 2. CV parsing and receipt OCR | Done | backend #94, frontend #108 |
-| 3. Ask your HR data | In progress | 3a merged 2026-12-21 (backend #97, frontend #111): ask, chart, table, follow-ups, small groups hidden; next 3b history, 3c export and pins |
+| 3. Ask your HR data | In progress | 3a merged (backend #97, frontend #111): ask, chart, table, follow-ups, small groups hidden; 3b merged 2026-12-21 (backend #99, frontend #113): private saved history, reopen with no AI; next 3c export and pins |
 
 ## Open follow-ups
 
