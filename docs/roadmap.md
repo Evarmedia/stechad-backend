@@ -54,7 +54,7 @@ AI features run beside the phases and never block them. The master list of all 4
 | 1. Job description writer | Done | backend #91, frontend #105 |
 | 2. CV parsing and receipt OCR | Done | backend #94, frontend #108 |
 | 3. Ask your HR data | Done | 3a merged (backend #97, frontend #111): ask, chart, table; 3b merged (backend #99, frontend #113): private saved history, reopen with no AI; 3c merged 2026-12-21 (backend #101, frontend #115): CSV/Excel downloads, up to 8 pinned answers on the admin dashboard (rolling periods, no AI) |
-| 6. Talent search, vetting assistant, duplicate checks | In progress | 6a merged 2026-12-21 (backend #104, frontend #117): describe who you need, AI filters as chips on the Talents page; 6b merged 2026-12-21 (backend #107, frontend #119): vetting notes from profile and CV in the Vet dialog, Copy to remark, nothing stored; 6c duplicate checks not started |
+| 6. Talent search, vetting assistant, duplicate checks | Done | 6a merged 2026-12-21 (backend #104, frontend #117): describe who you need, AI filters as chips on the Talents page; 6b merged 2026-12-21 (backend #107, frontend #119): vetting notes from profile and CV in the Vet dialog, Copy to remark, nothing stored; 6c merged 2026-12-21 (backend #109, frontend #122): possible duplicate flag on waiting sign-ups (same phone, or same name and birthday), Show and Not the same person; needs migration 20261221120000-talent-duplicate-dismissals |
 
 ## Open follow-ups
 
