@@ -101,7 +101,7 @@ router.get('/users', getUserAnalytics);
 // a short summary. The query runs here; the AI only picks it from a fixed catalog.
 const askData = require('../services/ai/tasks/askData');
 const askHandler = (action, label) => async (req, res) => {
-  try { res.json({ success: true, data: await action({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  try { res.json({ success: true, data: await action({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body, params: req.params }) }); }
   catch (error) {
     if (!error.status) console.error(`${label} failed:`, error.name, error.message);
     res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The question could not be answered. Try again.', code: error.code, retry_at: error.retry_at });
@@ -134,7 +134,7 @@ const askHandler = (action, label) => async (req, res) => {
  *             required: [question]
  *             properties:
  *               question: { type: string, maxLength: 500 }
- *               context: { type: array, maxItems: 9, description: 'Earlier questions in the thread: [{ question, plan }]', items: { type: object } }
+ *               thread_id: { type: string, format: uuid, description: 'Ask a follow-up in this saved thread (up to 10 questions). Without it, a new thread starts.' }
  *     responses:
  *       200:
  *         description: '{ supported: true, question, title, answer, chart, plan, explanation, result: { columns, rows, unit, truncated } } or { supported: false, question, message, suggestions[] }'
@@ -151,6 +151,42 @@ const askHandler = (action, label) => async (req, res) => {
  */
 router.get('/ask', askHandler(askData.overview, 'Ask your data overview'));
 router.post('/ask', askHandler(askData.ask, 'Ask your data'));
+/**
+ * @swagger
+ * /analytics/ask/threads:
+ *   get:
+ *     summary: Your Ask your data history in this organization (newest first, up to 100 threads)
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *   delete:
+ *     summary: Delete all of your Ask your data history in this organization
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ * /analytics/ask/threads/{thread_id}:
+ *   get:
+ *     summary: Open a saved thread; its plans run again on today's data, with no AI and nothing counted
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: thread_id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *   delete:
+ *     summary: Delete one saved thread
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get('/ask/threads', askHandler(askData.threads, 'Ask your data history'));
+router.delete('/ask/threads', askHandler(askData.deleteThreads, 'Ask your data history delete'));
+router.get('/ask/threads/:thread_id', askHandler(askData.openThread, 'Ask your data thread'));
+router.delete('/ask/threads/:thread_id', askHandler(askData.deleteThread, 'Ask your data thread delete'));
 
 
 /**

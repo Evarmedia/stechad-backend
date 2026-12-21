@@ -21,4 +21,12 @@ const AiUsage = sequelize.define('AiUsage', {
   fell_back: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   error_code: { type: DataTypes.STRING(40), allowNull: true },
 }, { tableName: 'ai_usage', createdAt: 'created_at', updatedAt: 'updated_at', indexes: [{ fields: ['created_at'] }, { fields: ['organization_id', 'created_at'] }] });
-module.exports = { AiSettings, AiUsage };
+// Ask your data history, private to its user (services/ai/tasks/askData/history.js).
+const AiAskThread = sequelize.define('AiAskThread', {
+  thread_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  user_id: { type: DataTypes.UUID, allowNull: false },
+  title: { type: DataTypes.STRING(500), allowNull: false },
+  entries: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
+}, { tableName: 'ai_ask_threads', createdAt: 'created_at', updatedAt: 'updated_at' });
+module.exports = { AiSettings, AiUsage, AiAskThread };

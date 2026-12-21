@@ -1,9 +1,10 @@
 // "Ask your data" (#27): a question about the organization's HR data becomes a chart, a table and a
 // short answer. One question is one AI request, made of two provider calls:
-// 1. plan (smart slot): the AI picks a measure, grouping, filters and period from the catalog. It never
+// 1. plan (fast slot): the AI picks a measure, grouping, filters and period from the catalog. It never
 //    writes SQL and sees no records, only the catalog and the names of departments, jobs and similar.
 // 2. summary (fast slot, not counted): the AI writes 1 to 3 sentences from the totals only.
-// The query itself runs here, filtered to the caller's organization.
+// The query itself runs here, filtered to the caller's organization. Each answered question is saved
+// in the asker's private history (history.js); follow-ups read the earlier plans from there.
 const ai = require('../../index');
 const { AREAS, TIME } = require('./catalog');
 const { availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, defaultPeriod } = require('./query');
@@ -11,7 +12,7 @@ const { availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, 
 const db = () => require('../../../../config/database');
 const invalid = (message) => Object.assign(new Error(message), { status: 400, code: 'VALIDATION_ERROR' });
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
-const MAX_CONTEXT = 9; // a thread holds 10 questions
+const history = require('./history');
 const stringList = { type: 'array', items: { type: 'string' } };
 
 // The plan schema lists only what this organization can ask about, so providers keep to it.
@@ -96,9 +97,8 @@ async function overview({ organizationId }) {
 function questionFrom(body = {}) {
   if (typeof body.question !== 'string' || body.question.trim().length < 3) throw invalid('Type a question first.');
   if (body.question.length > 500) throw invalid('Keep the question under 500 characters.');
-  const context = body.context ?? [];
-  if (!Array.isArray(context) || context.length > MAX_CONTEXT) throw invalid('Start a new thread: a thread holds up to 10 questions.');
-  return { question: body.question.trim(), context };
+  if (body.thread_id != null && typeof body.thread_id !== 'string') throw invalid('Choose a thread from your history.');
+  return { question: body.question.trim(), threadId: body.thread_id || null };
 }
 const catalogFor = (areas, values) => Object.entries(areas).map(([key, area]) => ({
   area: key, label: area.label,
@@ -107,26 +107,30 @@ const catalogFor = (areas, values) => Object.entries(areas).map(([key, area]) =>
 }));
 
 async function ask({ organizationId, userId, body }) {
-  const { question, context } = questionFrom(body);
+  const { question, threadId } = questionFrom(body);
   const { areas, notInPlan } = await access(organizationId);
   const now = new Date();
-  // Earlier questions in the thread, with their plans re-checked (they come from the browser).
-  const earlier = context.map((entry) => ({ question: String(entry?.question || '').slice(0, 500), plan: validatePlan(entry?.plan, areas, now) })).filter((entry) => entry.question && entry.plan);
+  // Earlier answered questions of the thread, with their plans re-checked against today's areas.
+  const saved = threadId ? await history.earlierIn(organizationId, userId, threadId) : [];
+  const earlier = saved.filter((entry) => entry.supported).map((entry) => ({ question: entry.question, plan: validatePlan(entry.plan, areas, now) })).filter((entry) => entry.plan);
   const values = await knownValues(db(), organizationId, areas);
   const input = { question, today: now.toISOString().slice(0, 10), default_period: defaultPeriod(now), catalog: catalogFor(areas, values), not_in_plan: notInPlan, ...(earlier.length ? { earlier_questions: earlier } : {}) };
   const answer = await ai.run(planTask(areas), input, { organizationId, userId });
   const plan = answer.supported ? validatePlan(answer, areas, now) : null;
   if (!plan) {
     const suggestions = [...new Set(answer.suggestions.map((item) => item.trim()).filter(Boolean))].slice(0, 3);
-    return {
-      supported: false, question,
+    const entry = {
+      question, asked_at: now.toISOString(), supported: false,
       message: (!answer.supported && answer.reason.trim()) || 'I couldn\'t work out how to answer that yet.',
       suggestions: suggestions.length ? suggestions : suggestionsFor(areas, 3),
     };
+    return { ...entry, thread_id: await history.save(organizationId, userId, threadId, entry) };
   }
   const result = await runPlan(db(), organizationId, plan);
   const explanation = describe(plan);
-  return { supported: true, question, title: plan.title, answer: await summarise({ organizationId, userId, question, plan, explanation, result }), chart: chartFor(plan, result), plan, explanation, result };
+  const summary = await summarise({ organizationId, userId, question, plan, explanation, result });
+  const threadIdSaved = await history.save(organizationId, userId, threadId, { question, asked_at: now.toISOString(), supported: true, plan, title: plan.title, summary });
+  return { supported: true, thread_id: threadIdSaved, question, title: plan.title, answer: summary, chart: chartFor(plan, result), plan, explanation, result };
 }
 
 // The short answer. Without rows there is nothing to summarise; if the summary fails, the chart and
@@ -141,4 +145,10 @@ async function summarise({ organizationId, userId, question, plan, explanation, 
   }
 }
 
-module.exports = { ask, overview, planTask, summaryTask, access };
+// History: listing, reopening and deleting need the same access as asking; reopening runs no AI.
+const threads = async ({ organizationId, userId }) => { await access(organizationId); return history.list({ organizationId, userId }); };
+const openThread = async ({ organizationId, userId, params }) => history.open({ organizationId, userId, threadId: params.thread_id, areas: (await access(organizationId)).areas });
+const deleteThread = async ({ organizationId, userId, params }) => { await access(organizationId); return history.remove({ organizationId, userId, threadId: params.thread_id }); };
+const deleteThreads = async ({ organizationId, userId }) => { await access(organizationId); return history.removeAll({ organizationId, userId }); };
+
+module.exports = { ask, overview, threads, openThread, deleteThread, deleteThreads, planTask, summaryTask, access };
