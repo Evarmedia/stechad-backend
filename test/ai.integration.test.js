@@ -442,7 +442,10 @@ else {
     const noCv = await prepare({ organizationId: org.organization_id, userId: owner.user_id, talentId: plain.talent_id });
     assert.equal(noCv.has_cv, false, 'a CV missing from storage falls back to the profile');
     assert.equal(fake.calls.at(-1).file, undefined);
-    assert.equal(await m.AiUsage.count({ where: { task_key: 'vetting_notes', error_code: null } }), 2);
+    stored.set('cv/gone.pdf', Buffer.from('not a PDF'));
+    fake.script.push({ output: { summary: 'A painter.', strengths: [], missing: [], disagreements: [], questions: ['Which projects?'] } });
+    assert.equal((await prepare({ organizationId: org.organization_id, userId: owner.user_id, talentId: plain.talent_id })).has_cv, false, 'a stored file that is not a PDF falls back too');
+    assert.equal(await m.AiUsage.count({ where: { task_key: 'vetting_notes', error_code: null } }), 3);
     await assert.rejects(prepare({ organizationId: other.organization_id, userId: owner.user_id, talentId: vera.talent_id }), { code: 'TALENT_NOT_FOUND' });
     await assert.rejects(prepare({ organizationId: org.organization_id, userId: owner.user_id, talentId: 'not-an-id' }), { code: 'TALENT_NOT_FOUND' });
   });

@@ -41,10 +41,10 @@ async function prepare({ organizationId, userId, talentId }) {
   if (!talent) throw Object.assign(new Error('Talent not found.'), { status: 404, code: 'TALENT_NOT_FOUND' });
   let file;
   if (talent.cv_object_name) {
-    // A CV recorded but gone from storage: prepare the notes from the profile alone.
+    // A CV recorded but gone from storage, or not really a PDF: prepare the notes from the profile alone.
     const [buffer] = await require('../../../config/gcpStorage').bucket.file(talent.cv_object_name).download()
       .catch((error) => { if (error.code === 404) return [null]; throw error; });
-    if (buffer) file = documentFrom({ buffer, mimetype: 'application/pdf' }, ['application/pdf']);
+    try { if (buffer) file = documentFrom({ buffer, mimetype: 'application/pdf' }, ['application/pdf']); } catch { file = undefined; }
   }
   const profile = Object.fromEntries(PROFILE.map((key) => [key, talent[key] ?? null]));
   // Without a CV any text provider will do.
