@@ -38,11 +38,11 @@ function dateFrom(text, now = new Date()) {
   return +date <= +now + 86400000 ? text : null;
 }
 
-// The caller's claims that look like this receipt; rejected claims don't count.
-async function duplicatesOf(userId, { amount, currency, expense_date }) {
+// The caller's claims in this organization that look like this receipt; rejected claims don't count.
+async function duplicatesOf(organizationId, userId, { amount, currency, expense_date }) {
   if (!amount || !currency || !expense_date) return [];
   const claims = await require('../../../models').ExpenseClaim.findAll({
-    where: { user_id: userId, amount, currency, expense_date, status: { [Op.ne]: 'rejected' } },
+    where: { organization_id: organizationId, user_id: userId, amount, currency, expense_date, status: { [Op.ne]: 'rejected' } },
     attributes: ['expense_claim_id', 'amount', 'currency', 'expense_date', 'category', 'status'],
     order: [['created_at', 'DESC']], limit: 5,
   });
@@ -63,6 +63,6 @@ async function read({ organizationId, userId, file, body = {} }) {
     category: pick([answer.category], categories)[0] || null,
     description: String(answer.description || '').trim().slice(0, 500) || null,
   };
-  return { ...result, duplicates: await duplicatesOf(userId, result) };
+  return { ...result, duplicates: await duplicatesOf(organizationId, userId, result) };
 }
 module.exports = { task, read, dateFrom, TYPES };
