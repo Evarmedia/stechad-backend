@@ -402,5 +402,5 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
 module.exports = {
   attendance, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, reviewApproval,
   // helpers the staff controller still uses
-  titleCase, formatTime, normalizeBrowserLocation, enrichBrowserLocation, formatAttendance, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
+  titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
 };

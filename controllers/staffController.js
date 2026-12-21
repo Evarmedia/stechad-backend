@@ -25,18 +25,8 @@ const {
 } = require("../utils/geoapify");
 const { ROLE_INCLUDE, getRoleKey } = require("../utils/roleUtils");
 const workforce = require("../services/workforceActions");
+const respond = require("../utils/actionResponse");
 const { titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance } = workforce;
-
-// Runs a workforce action and answers in the route's existing shape: errors with a status keep their message, others answer `failure` (or the raw message).
-const respond = (run, { status = 200, message, failure } = {}) => async (req, res) => {
-  try {
-    const data = await run(req);
-    return res.status(status).json({ success: true, ...(message && { message }), data });
-  } catch (error) {
-    if (error.status) return res.status(error.status).json({ success: false, message: error.message, ...(error.detail && { error: error.detail }) });
-    return res.status(500).json({ success: false, message: failure || error.message, ...(failure && { error: error.message }) });
-  }
-};
 
 const formatBrowserLocation = (user) => {
   if (

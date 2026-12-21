@@ -299,7 +299,7 @@ The API emits JSON responses. Common response shapes include an `success` flag, 
 | `/api/notifications` | Personal notifications and broadcast notifications |
 | `/api/upload` | Managed file uploads and removal |
 
-Route implementations are in `routes/`; use-case logic is in `controllers/`; database entities are in `models/`.
+Route implementations are in `routes/`; use-case logic is in `controllers/`, with logic shared by routes and the AI assistant in `services/` (for example `services/workforceActions.js`); database entities are in `models/`.
 
 ## Authentication and Authorization
 

@@ -35,6 +35,8 @@ const { formatUserResponse } = require("../modules/hr/identity");
 const crypto = require("crypto");
 const sequelize = require("../config/database");
 const zohoService = require("../utils/zohoService");
+const { reviewApproval } = require("../services/workforceActions");
+const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
@@ -582,15 +584,7 @@ const updateWorkforceUser = async (req, res) => {
   }
 };
 
-const reviewWorkforceApproval = async (req, res) => {
-  try {
-    const data = await require("../services/workforceActions").reviewApproval(req.user, req.params.type, req.params.request_id, req.body);
-    return res.json({ success: true, message: "Approval updated successfully", data });
-  } catch (error) {
-    if (error.status) return res.status(error.status).json({ success: false, message: error.message, ...(error.detail && { error: error.detail }) });
-    return res.status(500).json({ success: false, message: "Failed to update approval", error: error.message });
-  }
-};
+const reviewWorkforceApproval = respond((req) => reviewApproval(req.user, req.params.type, req.params.request_id, req.body), { message: "Approval updated successfully", failure: "Failed to update approval" });
 
 const createHoliday = async (req, res) => {
   try {
