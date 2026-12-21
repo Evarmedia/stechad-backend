@@ -137,7 +137,7 @@ const askHandler = (action, label) => async (req, res) => {
  *               thread_id: { type: string, format: uuid, description: 'Ask a follow-up in this saved thread (up to 10 questions). Without it, a new thread starts.' }
  *     responses:
  *       200:
- *         description: '{ supported: true, question, title, answer, chart, plan, explanation, result: { columns, rows, unit, truncated } } or { supported: false, question, message, suggestions[] }'
+ *         description: '{ supported: true, thread_id, entry, question, title, answer, chart, plan, explanation, result: { columns, rows, unit, truncated } } or { supported: false, question, message, suggestions[] }'
  *       400:
  *         description: Invalid question or thread too long (VALIDATION_ERROR)
  *       403:
@@ -187,6 +187,72 @@ router.get('/ask/threads', askHandler(askData.threads, 'Ask your data history'))
 router.delete('/ask/threads', askHandler(askData.deleteThreads, 'Ask your data history delete'));
 router.get('/ask/threads/:thread_id', askHandler(askData.openThread, 'Ask your data thread'));
 router.delete('/ask/threads/:thread_id', askHandler(askData.deleteThread, 'Ask your data thread delete'));
+/**
+ * @swagger
+ * /analytics/ask/pins:
+ *   get:
+ *     summary: Your pinned answers in this organization, run again on today's data with no AI and nothing counted
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: '{ pins: [{ pin_id, title, thread_id (null once the thread is deleted), entry, available, chart, plan, explanation, result }], limit }'
+ *   post:
+ *     summary: Pin an answered question from your history to your admin dashboard (up to 8). Pinning it again returns the same pin.
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [thread_id, entry]
+ *             properties:
+ *               thread_id: { type: string, format: uuid }
+ *               entry: { type: integer, description: 'The answer\'s position in its thread, from 0' }
+ *     responses:
+ *       200:
+ *         description: '{ pin_id, thread_id, entry }'
+ *       404:
+ *         description: The answer is no longer in your history (ASK_THREAD_NOT_FOUND)
+ *       409:
+ *         description: 8 pins already (ASK_PIN_LIMIT)
+ * /analytics/ask/pins/order:
+ *   put:
+ *     summary: Reorder your pins; pin_ids must list each of them once
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [pin_ids]
+ *             properties:
+ *               pin_ids: { type: array, items: { type: string, format: uuid } }
+ * /analytics/ask/pins/{pin_id}:
+ *   delete:
+ *     summary: Remove a pin from your dashboard
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: pin_id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ */
+router.get('/ask/pins', askHandler(askData.pinned, 'Ask your data pins'));
+router.post('/ask/pins', askHandler(askData.pinAnswer, 'Ask your data pin'));
+router.put('/ask/pins/order', askHandler(askData.orderPins, 'Ask your data pin order'));
+router.delete('/ask/pins/:pin_id', askHandler(askData.deletePin, 'Ask your data pin delete'));
 
 
 /**

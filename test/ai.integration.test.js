@@ -46,10 +46,11 @@ else {
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     await require('../migrations/20261122110000-explicit-platform-authority').up(db.getQueryInterface(), Sequelize);
     // Replace the synced AI tables with the migration's, so its constraints apply; it must be rerunnable.
-    for (const tableName of ['ai_ask_threads', 'ai_usage', 'ai_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    for (const tableName of ['ai_ask_pins', 'ai_ask_threads', 'ai_usage', 'ai_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
     await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
     await require('../migrations/20261221100000-ai-ask-threads').up(db.getQueryInterface());
     await require('../migrations/20261221100000-ai-ask-threads').up(db.getQueryInterface());
+    for (let run = 0; run < 2; run += 1) await require('../migrations/20261221110000-ai-ask-pins').up(db.getQueryInterface());
     await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
     [operator, viewer, owner, admin, member] = await Promise.all(['operator', 'viewer', 'owner', 'admin', 'member'].map((name) => identity(`${name}@ai.example.test`)));
     org = await m.Organization.create({ name: 'AI Alpha', slug: 'ai-alpha' }); other = await m.Organization.create({ name: 'AI Beta', slug: 'ai-beta' });
@@ -200,7 +201,7 @@ else {
     const expense = (amount, currency, user = member) => m.ExpenseClaim.create({ organization_id: org.organization_id, user_id: user.user_id, category: 'Travel', amount, currency, expense_date: '2026-10-03' });
     await runWithTenant(tenant, async () => { await expense(100, 'USD'); await expense(50, 'USD', eng2); await expense(25, 'USD', eng3); await expense(15000, 'NGN'); });
 
-    const overviewData = await overview({ organizationId: org.organization_id });
+    const overviewData = await overview({ organizationId: org.organization_id, userId: member.user_id });
     assert.ok(overviewData.areas.includes('Leave') && overviewData.suggestions.length > 0);
 
     const plan = { supported: true, reason: '', suggestions: [], area: 'leave', metric: 'days', group_by: 'department', split_by: '', filters: [{ dimension: 'status', values: ['Approved'] }], period_from: '2026-11', period_to: '2026-12', chart: 'pie', title: 'Approved leave days by department' };
@@ -244,8 +245,8 @@ else {
 
     // Not answerable: the AI's reason and suggestions come back, and no query runs.
     fake.script.push({ output: { ...plan, supported: false, reason: 'I can\'t show leave for a named person.', suggestions: ['Leave days by department', ''] } });
-    const { asked_at, thread_id, ...refused } = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'How much leave did Ada take?' } });
-    assert.ok(asked_at && thread_id);
+    const { asked_at, thread_id, entry, ...refused } = await ask({ organizationId: org.organization_id, userId: member.user_id, body: { question: 'How much leave did Ada take?' } });
+    assert.ok(asked_at && thread_id && entry === 0);
     assert.deepEqual(refused, { supported: false, question: 'How much leave did Ada take?', message: 'I can\'t show leave for a named person.', suggestions: ['Leave days by department'] });
     // A plan outside the catalog is treated as unanswerable, with the catalog's own suggestions.
     fake.script.push({ output: { ...plan, metric: 'headcount' } });
@@ -295,14 +296,14 @@ else {
     // The newest 100 threads are kept.
     const old = new Date('2026-01-01T00:00:00Z');
     await m.AiAskThread.bulkCreate(Array.from({ length: 100 }, (_, index) => ({ organization_id: asker.organizationId, user_id: asker.userId, title: `old ${index}`, entries: [], created_at: new Date(old.getTime() + index * 1000), updated_at: new Date(old.getTime() + index * 1000) })), { silent: true });
-    const newest = await history.save(org.organization_id, admin.user_id, null, { question: 'Newest', supported: false, message: 'm', suggestions: [] });
+    const { threadId: newest } = await history.save(org.organization_id, admin.user_id, null, { question: 'Newest', supported: false, message: 'm', suggestions: [] });
     const kept = (await askData.threads(asker)).threads;
     assert.equal(kept.length, 100); assert.equal(kept[0].thread_id, newest);
     assert.ok(!kept.some((row) => row.title === 'old 0' || row.title === 'old 1'), 'the oldest go');
     assert.deepEqual(await askData.deleteThread({ ...asker, params: { thread_id: newest } }), { deleted: 1 });
     // An answer whose thread was deleted meanwhile starts a new thread rather than being lost.
     const restarted = await history.save(org.organization_id, admin.user_id, newest, { question: 'After delete', supported: false, message: 'm', suggestions: [] });
-    assert.notEqual(restarted, newest);
+    assert.notEqual(restarted.threadId, newest); assert.equal(restarted.entry, 0);
     assert.deepEqual(await askData.deleteThreads(asker), { deleted: 100 });
 
     // Leaving or being removed deletes the person's history in that organization.
@@ -311,6 +312,72 @@ else {
     await m.AiAskThread.create({ organization_id: org.organization_id, user_id: leaver.user_id, title: 'Mine', entries: [] });
     await require('../services/organizationMembership').changeMembership({ actor: { user_id: owner.user_id }, organizationId: org.organization_id, membershipId: membership.membership_id, updates: { status: 'removed' } });
     assert.equal(await m.AiAskThread.count({ where: { user_id: leaver.user_id } }), 0);
+  });
+
+  test('ask your data pins: from history, up to 8, rolling periods, rerun with no AI, ordered, deleted with the member', async () => {
+    const askData = require('../services/ai/tasks/askData');
+    const pins = require('../services/ai/tasks/askData/pins');
+    const { availableAreas } = require('../services/ai/tasks/askData/query');
+    const exporter = require('../services/dataExport');
+    const asker = { organizationId: org.organization_id, userId: admin.user_id };
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const plan = { supported: true, reason: '', suggestions: [], area: 'leave', metric: 'requests', group_by: '', split_by: '', filters: [], period_from: '2026-11', period_to: thisMonth, chart: 'bar', title: 'Leave requests' };
+    fake.script.push({ output: plan }, { output: { answer: 'Some requests.' } });
+    const first = await askData.ask({ ...asker, body: { question: 'Leave requests lately?' } });
+    fake.script.push({ output: { ...plan, period_from: '2026-01', period_to: '2026-03', title: 'Leave requests in Q1' } });
+    const second = await askData.ask({ ...asker, body: { question: 'And in Q1?', thread_id: first.thread_id } });
+    fake.script.push({ output: { ...plan, supported: false, reason: 'No.', suggestions: [] } });
+    const refused = await askData.ask({ ...asker, body: { question: 'Who?', thread_id: first.thread_id } });
+    assert.deepEqual([first.entry, second.entry, refused.entry], [0, 1, 2], 'each answer says where it sits in its thread');
+
+    const one = await askData.pinAnswer({ ...asker, body: { thread_id: first.thread_id, entry: 0 } });
+    assert.deepEqual(await askData.pinAnswer({ ...asker, body: { thread_id: first.thread_id, entry: 0 } }), one, 'pinning again returns the same pin');
+    const two = await askData.pinAnswer({ ...asker, body: { thread_id: first.thread_id, entry: 1 } });
+    await assert.rejects(askData.pinAnswer({ ...asker, body: { thread_id: first.thread_id, entry: 2 } }), { code: 'VALIDATION_ERROR' }, 'an unanswered question');
+    await assert.rejects(askData.pinAnswer({ ...asker, body: { thread_id: first.thread_id, entry: 9 } }), { code: 'ASK_THREAD_NOT_FOUND' });
+    await assert.rejects(askData.pinAnswer({ organizationId: org.organization_id, userId: member.user_id, body: { thread_id: first.thread_id, entry: 0 } }), { code: 'ASK_THREAD_NOT_FOUND' }, 'someone else\'s history');
+    assert.deepEqual((await askData.overview(asker)).pins, [one, two]);
+    assert.equal((await askData.overview(asker)).pin_limit, 8);
+    assert.deepEqual((await m.AiAskPin.findAll({ where: { user_id: admin.user_id }, order: [['position', 'ASC']] })).map((row) => row.rolling), [true, false], 'only a period ending in the month asked rolls');
+
+    // Months later, the rolling pin covers the same number of months up to that month; the other stays put.
+    const later = new Date(Date.UTC(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5)) + 2, 15));
+    const laterMonth = later.toISOString().slice(0, 7);
+    const span = (Number(thisMonth.slice(0, 4)) - 2026) * 12 + Number(thisMonth.slice(5)) - 11;
+    const { addMonths } = require('../services/ai/tasks/askData/query');
+    const calls = fake.calls.length, usage = await m.AiUsage.count();
+    const listed = await pins.list({ ...asker, areas: availableAreas(() => true), now: later });
+    assert.equal(fake.calls.length, calls, 'no AI'); assert.equal(await m.AiUsage.count(), usage, 'nothing counted');
+    assert.deepEqual(listed.pins.map((row) => [row.plan.period_from, row.plan.period_to]), [[addMonths(laterMonth, -span), laterMonth], ['2026-01', '2026-03']]);
+    assert.deepEqual([listed.limit, listed.pins[0].available, listed.pins[0].thread_id, listed.pins[0].entry], [8, true, first.thread_id, 0]);
+    const gone = await pins.list({ ...asker, areas: availableAreas((feature) => feature !== 'hr.core') });
+    assert.deepEqual(gone.pins[0], { pin_id: one.pin_id, title: 'Leave requests', thread_id: first.thread_id, entry: 0, available: false }, 'a plan that can no longer run');
+
+    // Order, remove, and the limit of 8.
+    assert.deepEqual((await askData.orderPins({ ...asker, body: { pin_ids: [two.pin_id, one.pin_id] } })).pins, [two.pin_id, one.pin_id]);
+    assert.deepEqual((await askData.pinned(asker)).pins.map((row) => row.pin_id), [two.pin_id, one.pin_id]);
+    await assert.rejects(askData.orderPins({ ...asker, body: { pin_ids: [two.pin_id] } }), { code: 'VALIDATION_ERROR' });
+    await m.AiAskPin.bulkCreate(Array.from({ length: 6 }, (_, index) => ({ organization_id: org.organization_id, user_id: admin.user_id, plan, position: 10 + index })));
+    fake.script.push({ output: plan }, { output: { answer: 'More.' } });
+    const ninth = await askData.ask({ ...asker, body: { question: 'One more?' } });
+    await assert.rejects(askData.pinAnswer({ ...asker, body: { thread_id: ninth.thread_id, entry: 0 } }), { code: 'ASK_PIN_LIMIT' });
+    assert.deepEqual(await askData.deletePin({ ...asker, params: { pin_id: two.pin_id } }), { deleted: 1 });
+    await assert.rejects(askData.deletePin({ organizationId: org.organization_id, userId: member.user_id, params: { pin_id: one.pin_id } }), { code: 'ASK_PIN_NOT_FOUND' }, 'someone else\'s pin');
+
+    // A pin outlives its thread; exports carry pins for the person only.
+    await askData.deleteThreads(asker);
+    assert.equal((await askData.pinned(asker)).pins.find((row) => row.pin_id === one.pin_id).thread_id, null);
+    const personal = await exporter.collectPersonal(exporter.database(db), admin.user_id);
+    assert.equal(personal.areas.find((area) => area.name === 'ai/ask_your_data_pins').rows.length, 7);
+    const organizationExport = await exporter.collectOrganization(exporter.database(db), org.organization_id);
+    assert.ok(!organizationExport.areas.some((area) => /pins/.test(area.name)));
+
+    const leaver = await identity('pin-leaver@ai.example.test');
+    const membership = await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: leaver.user_id, membership_role: 'member' });
+    await m.AiAskPin.create({ organization_id: org.organization_id, user_id: leaver.user_id, plan });
+    await require('../services/organizationMembership').changeMembership({ actor: { user_id: owner.user_id }, organizationId: org.organization_id, membershipId: membership.membership_id, updates: { status: 'removed' } });
+    assert.equal(await m.AiAskPin.count({ where: { user_id: leaver.user_id } }), 0);
+    await m.AiAskPin.destroy({ where: { user_id: admin.user_id } });
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {

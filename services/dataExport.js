@@ -38,7 +38,7 @@ const PERSONAL_AREAS = Object.freeze([
   ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis', 'assigned_to_user_id = $1'], ['work/appraisals', 'kpi_appraisals', mine('kpis', 'kpi_id')],
   ['talent/talent_pools', 'talents'], ['talent/applications', 'applications', mine('talents', 'talent_id')], ['talent/interviews', 'interviews', mine('talents', 'candidate_id')],
   ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications', 'user_id = $1 AND chat_message_id IS NULL'],
-  ['ai/ask_your_data_history', 'ai_ask_threads'],
+  ['ai/ask_your_data_history', 'ai_ask_threads'], ['ai/ask_your_data_pins', 'ai_ask_pins'],
 ]);
 // Credentials and secrets never leave the database, whatever table or JSON value they sit in.
 const SECRET_COLUMN = /password|token|secret|hash|otp|session_version|mfa|recovery|authorization|join_code|api_?key|credential|signature|cvv|card_number/i;

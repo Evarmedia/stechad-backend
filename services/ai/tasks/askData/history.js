@@ -26,7 +26,8 @@ async function earlierIn(organizationId, userId, threadId) {
   return thread.entries;
 }
 
-// Adds an answered question to its thread, or starts a thread with it. Keeps the newest 100 threads.
+// Adds an answered question to its thread, or starts a thread with it, and says where it went
+// ({ threadId, entry }: its position in the thread, for pinning). Keeps the newest 100 threads.
 // The answer has already been paid for, so if its thread was deleted meanwhile it starts a new one.
 async function save(organizationId, userId, threadId, entry) {
   return db().transaction(async (transaction) => {
@@ -34,12 +35,12 @@ async function save(organizationId, userId, threadId, entry) {
     if (thread) {
       if (thread.entries.length >= MAX_QUESTIONS) throw full();
       await thread.update({ entries: [...thread.entries, entry] }, { transaction });
-      return thread.thread_id;
+      return { threadId: thread.thread_id, entry: thread.entries.length - 1 };
     }
     const created = await model().create({ ...owner(organizationId, userId), title: entry.question.slice(0, 500), entries: [entry] }, { transaction });
     const old = await model().findAll({ where: owner(organizationId, userId), attributes: ['thread_id'], order: NEWEST, offset: MAX_THREADS, transaction });
     if (old.length) await model().destroy({ where: { thread_id: old.map((row) => row.thread_id), ...owner(organizationId, userId) }, transaction });
-    return created.thread_id;
+    return { threadId: created.thread_id, entry: 0 };
   });
 }
 

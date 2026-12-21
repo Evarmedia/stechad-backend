@@ -139,4 +139,4 @@ async function knownValues(db, organizationId, areas) {
   return out;
 }
 
-module.exports = { MIN_PEOPLE, availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, defaultPeriod, monthName };
+module.exports = { MIN_PEOPLE, monthKey, addMonths, monthsBetween, availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, defaultPeriod, monthName };
