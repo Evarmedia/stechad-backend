@@ -3,8 +3,9 @@
 // asks the primary provider, falling back to the next ones when allowed; validates the answer;
 // logs the action (never its prompt or answer); and counts one request against the allowance.
 //
-// A task is { key, slot: 'fast'|'smart', capability: 'text', system, prompt(input) -> string,
-// schema } where schema is the JSON Schema the answer must match.
+// A task is { key, slot: 'fast'|'smart', capability: 'text'|'document', system, prompt(input) -> string,
+// schema } where schema is the JSON Schema the answer must match. A 'document' task also passes
+// ctx.file = { mime_type, data (base64) }: one PDF or image, sent with the prompt and never stored.
 const path = require('node:path');
 const { Op } = require('sequelize');
 const db = require('../../config/database');
@@ -106,12 +107,12 @@ async function record(entry, current) {
   });
 }
 
-async function run(task, input, { organizationId, userId = null }) {
+async function run(task, input, { organizationId, userId = null, file }) {
   const settings = await settingsStore.load();
   const current = await guard(organizationId, settings);
   const providers = registry();
   const chain = chainFor(settings, task.capability || 'text', providers);
-  const request = { system: task.system, prompt: task.prompt(input), schema: task.schema };
+  const request = { system: task.system, prompt: task.prompt(input), schema: task.schema, ...(file ? { file } : {}) };
   const spent = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
   let provider = null, model = null;
   const entry = (extra) => ({ organization_id: organizationId, user_id: userId, task_key: task.key, provider_key: provider, model, ...spent, ...extra });

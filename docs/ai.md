@@ -17,13 +17,17 @@ Every AI feature goes through one gateway, `services/ai`. No feature calls an AI
 4. **Logging:** one `ai_usage` row per action, successful or not. It holds organization, user, task, provider, model, tokens, estimated USD cost, attempts, whether it fell back, and the error code. Prompts and answers are never stored. Rows are deleted after 12 months.
 5. **Metering:** a successful action counts as one `hr.ai` request in `billing_usage_events`, inside the same transaction as its log row.
 
-A task is `{ key, slot: 'fast' | 'smart', capability: 'text', system, prompt(input), schema }`. Tasks live in `services/ai/tasks/`, one file per feature.
+A task is `{ key, slot: 'fast' | 'smart', capability: 'text' | 'document', system, prompt(input), schema }`. Tasks live in `services/ai/tasks/`, one file per feature.
+
+A `document` task reads one uploaded file: `run(task, input, { organizationId, userId, file })` with `file = { mime_type, data }` (base64). `services/ai/document.js` checks the file is the PDF or image it claims to be (its first bytes, not just its type) and parses the form's option lists. The file goes to the provider with the prompt and is never stored by the AI endpoints.
 
 ## Tasks
 
 | Task | Endpoint | Slot | Sends | Returns |
 | --- | --- | --- | --- | --- |
 | `job_description` (Chunk 1) | `POST /api/jobs/ai/draft`, recruitment access | fast | Job title (required), company, location, job type, experience level, chosen skills, the recruiter's notes, the allowed skill list, the organization's name. Never people data. | A draft description, responsibilities, requirements and skills (only from the allowed list). Nothing is saved: the recruiter reviews it in a preview. |
+| `cv_profile` (Chunk 2) | `POST /api/talents/ai/cv`, talent, multipart `cv_file` (PDF, 2 MB) | fast | The talent's own CV and the form's allowed specialisations, certifications, languages and project types. | Specialisation, certifications, languages, project types (only allowed options), skill level, years of experience. Never personal details. Values not in the CV come back empty. |
+| `receipt` (Chunk 2) | `POST /api/staff/expenses/ai/receipt`, `submit_expenses`, multipart `receipt` (JPG, PNG, WebP or PDF, 2 MB) | fast | The receipt and the allowed categories. | Amount, currency, date, category, description (merchant and items), plus `duplicates`: the caller's claims that aren't rejected with the same amount, currency and date (found in code, not by AI). |
 
 ## Caps
 
@@ -55,9 +59,9 @@ Organization owners and admins turn AI on or off for their organization with `PA
 
 | Key | Env var | How it is called |
 | --- | --- | --- |
-| `gemini` | `GEMINI_API_KEY` | REST, JSON schema output |
-| `groq` | `GROQ_API_KEY` | REST, JSON mode, with the schema sent in the prompt |
-| `anthropic` | `ANTHROPIC_API_KEY` | Official SDK `@anthropic-ai/sdk`, structured outputs |
+| `gemini` | `GEMINI_API_KEY` | REST, JSON schema output; reads documents (PDF, images) |
+| `groq` | `GROQ_API_KEY` | REST, JSON mode, with the schema sent in the prompt; text only, so document tasks skip it |
+| `anthropic` | `ANTHROPIC_API_KEY` | Official SDK `@anthropic-ai/sdk`, structured outputs; reads documents (PDF, images) |
 | `fake` | none | Only under `NODE_ENV=test`; answers from a script |
 
 Free tiers are for development with fake data only; some may use what they receive to train their models. Real organization data goes only to paid providers under a data processing agreement. The Privacy Policy promises this: production `GEMINI_API_KEY`, `GROQ_API_KEY` and `ANTHROPIC_API_KEY` must come from paid accounts, never free tiers.

@@ -3,16 +3,16 @@ const { providerError, postJson, getJson, parseJson } = require('./http');
 const NOT_TEXT = /tts|image|banana|lyria|transcribe|robotics|computer-use|customtools|embedding|aqa|deep-research|antigravity/;
 const BLOCKED = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION']);
 module.exports = {
-  key: 'gemini', name: 'Google Gemini', capabilities: ['text'],
+  key: 'gemini', name: 'Google Gemini', capabilities: ['text', 'document'],
   configured: () => Boolean(process.env.GEMINI_API_KEY),
   async models() {
     const payload = await getJson('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { 'x-goog-api-key': process.env.GEMINI_API_KEY });
     return (payload.models || []).filter((entry) => (entry.supportedGenerationMethods || []).includes('generateContent')).map((entry) => entry.name.replace(/^models\//, '')).filter((name) => name.startsWith('gemini-') && !NOT_TEXT.test(name));
   },
-  async generate({ model, system, prompt, schema }) {
+  async generate({ model, system, prompt, schema, file }) {
     const payload = await postJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': process.env.GEMINI_API_KEY }, {
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts: [...(file ? [{ inlineData: { mimeType: file.mime_type, data: file.data } }] : []), { text: prompt }] }],
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
     });
     const candidate = payload.candidates?.[0];

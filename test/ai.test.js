@@ -184,3 +184,53 @@ test('a bad-request reason is not logged, since it can quote the request', async
   finally { global.fetch = realFetch; console.warn = realWarn; }
   assert.equal(warned[0], 'AI provider generativelanguage.googleapis.com answered 400: INVALID_ARGUMENT');
 });
+
+const pdfFile = (text = 'fake CV') => ({ mimetype: 'application/pdf', buffer: Buffer.from(`%PDF-1.4 ${text}`) });
+test('document input: only real PDF or image files, as base64; renamed files are refused', () => {
+  const { documentFrom } = require('../services/ai/document');
+  assert.deepEqual(documentFrom(pdfFile(), ['application/pdf']), { mime_type: 'application/pdf', data: Buffer.from('%PDF-1.4 fake CV').toString('base64') });
+  const png = { mimetype: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]) };
+  assert.equal(documentFrom(png, ['image/png', 'application/pdf']).mime_type, 'image/png');
+  assert.throws(() => documentFrom(undefined, ['application/pdf']), { code: 'VALIDATION_ERROR', message: 'Choose a file first.' });
+  assert.throws(() => documentFrom(png, ['application/pdf']), { code: 'VALIDATION_ERROR', message: /PDF file/ });
+  assert.throws(() => documentFrom({ mimetype: 'application/pdf', buffer: png.buffer }, ['application/pdf']), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => documentFrom({ mimetype: 'image/heic', buffer: Buffer.from('xx') }, ['image/jpeg', 'image/png', 'application/pdf']), { message: 'AI can read a JPG, PNG or PDF file. Choose one of those.' });
+});
+
+test('document options: a JSON object of bounded, trimmed string lists; answers keep only allowed options', () => {
+  const { optionsFrom, pick } = require('../services/ai/document');
+  assert.deepEqual(optionsFrom(JSON.stringify({ languages: [' English ', 'English', ''], other: ['x'] }), ['languages', 'certifications']), { languages: ['English'], certifications: [] });
+  assert.deepEqual(optionsFrom(undefined, ['languages']), { languages: [] });
+  assert.throws(() => optionsFrom('{nope', ['languages']), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => optionsFrom('[]', ['languages']), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => optionsFrom(JSON.stringify({ languages: [1] }), ['languages']), { code: 'VALIDATION_ERROR' });
+  assert.deepEqual(pick(['english', 'Klingon', 'ENGLISH', 'French'], ['English', 'French']), ['English', 'French']);
+});
+
+test('document tasks are served by Gemini and Claude only; Groq is skipped', () => {
+  const { registry } = require('../services/ai/providers');
+  const real = registry();
+  assert.deepEqual(['gemini', 'groq', 'anthropic'].filter((key) => real[key].capabilities.includes('document')), ['gemini', 'anthropic']);
+  const chain = ai.chainFor(settings(), 'document', providers({ gemini: provider('gemini', { capabilities: ['text', 'document'] }), anthropic: provider('anthropic', { capabilities: ['text', 'document'] }) }));
+  assert.deepEqual(chain, ['gemini', 'anthropic']);
+});
+
+test('Gemini sends the file inline before the prompt', async () => {
+  const gemini = require('../services/ai/providers/gemini');
+  const realFetch = global.fetch; let sent;
+  global.fetch = async (url, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }), { status: 200 }); };
+  try { await gemini.generate({ model: 'm', system: 's', prompt: 'p', schema: {}, file: { mime_type: 'application/pdf', data: 'QUJD' } }); }
+  finally { global.fetch = realFetch; }
+  assert.deepEqual(sent.contents[0].parts, [{ inlineData: { mimeType: 'application/pdf', data: 'QUJD' } }, { text: 'p' }]);
+});
+
+test('receipt dates must be real and not in the future', () => {
+  const { dateFrom } = require('../services/ai/tasks/receipt');
+  const now = new Date('2026-12-21T12:00:00Z');
+  assert.equal(dateFrom('2026-12-12', now), '2026-12-12');
+  assert.equal(dateFrom('2026-12-22', now), '2026-12-22', 'tomorrow is allowed for time zones');
+  assert.equal(dateFrom('2026-12-25', now), null);
+  assert.equal(dateFrom('2026-02-30', now), null);
+  assert.equal(dateFrom('12/12/2026', now), null);
+  assert.equal(dateFrom('', now), null);
+});
