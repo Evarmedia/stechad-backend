@@ -56,6 +56,7 @@ else {
     await require('../migrations/20261213160000-talent-pool-leave').up(db.getQueryInterface(), Sequelize);
     await db.getQueryInterface().dropTable({ tableName: 'talent_pool_invites', schema });
     await require('../migrations/20261213190000-talent-pool-invites').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261221120000-talent-duplicate-dismissals').up(db.getQueryInterface(), Sequelize);
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });

@@ -33,6 +33,7 @@ router.get('/sign-ups', wrap((req) => signups.list(req.user, org(req), req.query
 router.get('/sign-ups/summary', wrap((req) => signups.summary(req.user, org(req))));
 router.get('/sign-ups/:talentId/cv', wrap((req) => signups.cvUrl(req.user, org(req), req.params.talentId)));
 router.post('/sign-ups/:talentId/decision', wrap((req) => signups.decide(req.user, org(req), req.params.talentId, req.body || {})));
+router.post('/sign-ups/:talentId/duplicates/:otherTalentId/dismiss', wrap((req) => signups.dismissDuplicate(req.user, org(req), req.params.talentId, req.params.otherTalentId)));
 // Email invites to the talent pool.
 const invites = require('../services/talentInvites');
 router.get('/invites', wrap((req) => invites.list(req.user, org(req), req.query || {})));

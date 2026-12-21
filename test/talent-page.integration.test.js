@@ -56,6 +56,7 @@ else {
     await require('../migrations/20261213160000-talent-pool-leave').up(db.getQueryInterface(), Sequelize);
     await db.getQueryInterface().dropTable({ tableName: 'talent_pool_invites', schema });
     await require('../migrations/20261213190000-talent-pool-invites').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261221120000-talent-duplicate-dismissals').up(db.getQueryInterface(), Sequelize);
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await execute(process.execPath, ['scripts/migrate-tenancy.js', '--apply', '--database-url', url, '--schema', schema], { cwd: root });
@@ -391,6 +392,31 @@ else {
     assert.match((await request(`${signups()}/${talent.talent_id}/cv`, { actor: lumenOwner })).data.url, /^https:/);
     assert.equal((await request(`${signups()}?status=everyone`, { actor: lumenOwner })).code, 'TALENT_SIGNUPS_STATUS_INVALID');
     assert.equal((await request(`${signups()}/summary`, { actor: lumenOwner })).data.counts.pending, listed.data.counts.pending);
+  });
+
+  test('possible duplicates: same phone or same name and birthday, flagged on pending sign-ups only, dismissed per pair', async () => {
+    const ada = await pendingPerson('dup-ada'), adaAgain = await pendingPerson('dup-ada-again'), twin = await pendingPerson('dup-twin'), stranger = await pendingPerson('dup-stranger'), gone = await pendingPerson('dup-gone'), run = await pendingPerson('dup-run');
+    await m.User.update({ phone_number: '+234 803 555 0101' }, { where: { user_id: ada.person.user_id } });
+    await m.User.update({ phone_number: '0803-555-0101' }, { where: { user_id: adaAgain.person.user_id } });
+    for (const [row, first, last, birthday] of [[ada, 'Ada', 'Obi', '05-03'], [twin, 'ADA', ' obi', '05-03'], [stranger, 'Ada', 'Obi', '06-03'], [gone, 'Ada', 'Obi', '05-03'], [run, 'Ad', 'aObi', '05-03']]) {
+      await m.User.update({ first_name: first, last_name: last }, { where: { user_id: row.person.user_id } });
+      await m.Talent.update({ date_of_birth: birthday }, { where: { talent_id: row.talent.talent_id }, individualHooks: true });
+    }
+    await m.Talent.update({ pool_status: 'declined' }, { where: { talent_id: twin.talent.talent_id } }); // a declined person still counts
+    await m.Talent.update({ pool_status: 'left' }, { where: { talent_id: gone.talent.talent_id } }); // someone who left is never shown
+    const flags = async (talent) => (await request(signups(), { actor: lumenOwner })).data.signups.find((row) => row.talent_id === talent.talent_id)?.duplicates;
+    assert.deepEqual((await flags(ada.talent)).map((row) => [row.talent_id, row.reasons, row.status]).sort(), [
+      [adaAgain.talent.talent_id, ['phone'], 'pending'], [twin.talent.talent_id, ['name_birthday'], 'declined'],
+    ].sort(), 'phone matched across formats; name ignores case and spaces; a different birthday, a run-together name and people who left are not matches');
+    assert.deepEqual(await flags(stranger.talent), []);
+    assert.equal((await request(`${signups()}?status=declined`, { actor: lumenOwner })).data.signups.find((row) => row.talent_id === twin.talent.talent_id).duplicates, undefined, 'flags show on pending sign-ups only');
+    const dismiss = (talent, other, actor = lumenOwner) => request(`${signups()}/${talent.talent_id}/duplicates/${other.talent_id}/dismiss`, { body: {}, actor });
+    assert.equal((await dismiss(adaAgain.talent, ada.talent)).status, 200);
+    assert.equal((await dismiss(ada.talent, adaAgain.talent)).status, 200, 'dismissing again is harmless');
+    assert.deepEqual((await flags(ada.talent)).map((row) => row.talent_id), [twin.talent.talent_id], 'the dismissed pair is gone, from either side');
+    assert.deepEqual(await flags(adaAgain.talent), []);
+    assert.equal((await dismiss(ada.talent, { talent_id: 'nope' })).code, 'TALENT_SIGNUP_NOT_FOUND');
+    assert.equal((await dismiss(ada.talent, twin.talent, member)).status, 403, 'only people who decide on sign-ups can dismiss');
   });
 
   test('only people who manage the page decide, and only for their own organization', async () => {
