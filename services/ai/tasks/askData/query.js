@@ -67,7 +67,8 @@ function tables(sql, db) {
   return sql.replace(/\{(\w+)\}/g, (_, name) => generator.quoteTable(schema ? { tableName: name, schema } : name));
 }
 
-// Runs a validated plan for one organization: { columns, rows, unit, truncated }.
+// Runs a validated plan for one organization: { columns, rows, unit, truncated, hidden }. Hidden values are null.
+const MIN_PEOPLE = 3;
 async function runPlan(db, organizationId, plan) {
   const area = AREAS[plan.area], metric = area.metrics[plan.metric];
   const replacements = { org: organizationId };
@@ -84,15 +85,20 @@ async function runPlan(db, organizationId, plan) {
   // Money is never added across currencies: without a single currency chosen, each currency is its own series.
   const oneCurrency = plan.group_by === 'currency' || plan.filters.some((filter) => filter.dimension === 'currency' && filter.values.length === 1);
   const splitSql = metric.currency && !oneCurrency ? metric.currency : plan.split_by ? area.dimensions[plan.split_by].sql : null;
-  const sql = tables(`SELECT ${groupSql} AS label, ${splitSql || 'NULL'} AS series, ${metric.sql} AS value
+  // Below the whole-organization total, a value built from fewer than MIN_PEOPLE people could be one person's.
+  const guard = Boolean(area.person) && Boolean(plan.group_by || splitSql || plan.filters.length);
+  const sql = tables(`SELECT ${groupSql} AS label, ${splitSql || 'NULL'} AS series, ${metric.sql} AS value${guard ? `, COUNT(DISTINCT ${area.person}) AS people` : ''}
     FROM ${area.from} WHERE ${where.join(' AND ')} GROUP BY 1, 2`, db);
   const raw = await db.query(sql, { replacements, type: QueryTypes.SELECT });
 
   const series = [...new Set(raw.map((row) => row.series ?? ''))].sort();
   const byLabel = new Map();
+  let hidden = false;
   for (const row of raw) {
     const values = byLabel.get(row.label) || Object.fromEntries(series.map((name) => [name, 0]));
-    values[row.series ?? ''] = Number(row.value) || 0;
+    const few = guard && Number(row.people) < MIN_PEOPLE;
+    if (few) hidden = true;
+    values[row.series ?? ''] = few ? null : Number(row.value) || 0;
     byLabel.set(row.label, values);
   }
   let labels = [...byLabel.keys()];
@@ -101,14 +107,14 @@ async function runPlan(db, organizationId, plan) {
     labels = Array.from({ length: monthsBetween(plan.period_from, plan.period_to) + 1 }, (_, index) => addMonths(plan.period_from, index));
   } else if (TIME[plan.group_by]) labels.sort();
   else {
-    const total = (label) => Object.values(byLabel.get(label)).reduce((sum, value) => sum + value, 0);
+    const total = (label) => Object.values(byLabel.get(label)).reduce((sum, value) => sum + (value ?? 0), 0);
     labels.sort((a, b) => total(b) - total(a) || String(a).localeCompare(String(b)));
   }
   const truncated = labels.length > MAX_ROWS;
-  const rows = labels.slice(0, MAX_ROWS).map((rowLabel) => [plan.group_by === 'month' ? monthName(rowLabel) : rowLabel, ...series.map((name) => byLabel.get(rowLabel)?.[name] ?? 0)]);
+  const rows = labels.slice(0, MAX_ROWS).map((rowLabel) => [plan.group_by === 'month' ? monthName(rowLabel) : rowLabel, ...series.map((name) => byLabel.has(rowLabel) ? byLabel.get(rowLabel)[name] : 0)]);
   const groupLabel = TIME[plan.group_by] || area.dimensions[plan.group_by]?.label || '';
   const columns = [groupLabel, ...(series.length === 1 && series[0] === '' ? [metric.label] : series.map((name) => name || 'None'))];
-  return { columns, rows, unit: metric.currency ? 'money' : metric.unit || (metric.average ? 'average' : 'count'), truncated };
+  return { columns, rows, unit: metric.currency ? 'money' : metric.unit || (metric.average ? 'average' : 'count'), truncated, hidden };
 }
 
 // The chart the result can honestly be: lines only over time, pies only for a few parts of a whole.
@@ -133,4 +139,4 @@ async function knownValues(db, organizationId, areas) {
   return out;
 }
 
-module.exports = { availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, defaultPeriod, monthName };
+module.exports = { MIN_PEOPLE, availableAreas, validatePlan, describe, runPlan, chartFor, knownValues, defaultPeriod, monthName };

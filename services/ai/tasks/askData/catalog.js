@@ -3,6 +3,9 @@
 // only picks keys from this catalog. Groupings never name a person, so no person's data reaches a
 // provider: department, role, category, status, type, job, project and time only.
 //
+// `person` marks areas built from staff members' own records: there, a value from fewer than
+// MIN_PEOPLE people is hidden once the question is grouped, split or filtered.
+//
 // SQL fragments use the alias of their area's main table. `:org` is always bound, and every joined
 // table is matched on organization_id too.
 
@@ -18,7 +21,7 @@ const AREAS = {
     from: `{hr_profiles} hp JOIN {organization_memberships} mem ON mem.organization_id = hp.organization_id AND mem.user_id = hp.user_id
       LEFT JOIN {departments} dep ON dep.organization_id = hp.organization_id AND dep.department_id = hp.department_id
       LEFT JOIN {roles} rol ON rol.organization_id = hp.organization_id AND rol.role_id = hp.role_id`,
-    table: 'hp',
+    table: 'hp', person: 'hp.user_id',
     metrics: {
       headcount: { label: 'Headcount', sql: 'COUNT(*)', where: "hp.archived_at IS NULL AND hp.deleted_at IS NULL AND mem.status = 'active'", snapshot: true },
       joiners: { label: 'Joiners', sql: 'COUNT(*)', date: 'hp.hire_date' },
@@ -28,7 +31,7 @@ const AREAS = {
     suggestions: ['How many people are in each department?', 'How many people joined each month this year?'],
   },
   attendance: {
-    label: 'Attendance', feature: 'hr.core', from: `{attendance_entries} att ${profile('att')}`, table: 'att',
+    label: 'Attendance', feature: 'hr.core', from: `{attendance_entries} att ${profile('att')}`, table: 'att', person: 'att.user_id',
     metrics: {
       days_present: { label: 'Days present', sql: 'COUNT(*)', where: "att.status IN ('present', 'late', 'completed')", date: 'att.work_date' },
       late_arrivals: { label: 'Late arrivals', sql: 'COUNT(*)', where: "att.status = 'late'", date: 'att.work_date' },
@@ -38,7 +41,7 @@ const AREAS = {
     suggestions: ['Which departments had the most late arrivals in the last 3 months?'],
   },
   leave: {
-    label: 'Leave', feature: 'hr.core', from: `{leave_requests} lea ${profile('lea')}`, table: 'lea', settled: 'lea.status',
+    label: 'Leave', feature: 'hr.core', from: `{leave_requests} lea ${profile('lea')}`, table: 'lea', person: 'lea.user_id', settled: 'lea.status',
     metrics: {
       requests: { label: 'Leave requests', sql: 'COUNT(*)', date: 'lea.start_date' },
       days: { label: 'Leave days', sql: 'SUM(lea.end_date - lea.start_date + 1)', date: 'lea.start_date', unit: 'days' },
@@ -47,7 +50,7 @@ const AREAS = {
     suggestions: ['How many leave days were taken by department this year?'],
   },
   expenses: {
-    label: 'Expenses', feature: 'hr.core', from: `{expense_claims} exp ${profile('exp')}`, table: 'exp', settled: 'exp.status',
+    label: 'Expenses', feature: 'hr.core', from: `{expense_claims} exp ${profile('exp')}`, table: 'exp', person: 'exp.user_id', settled: 'exp.status',
     metrics: {
       amount: { label: 'Amount claimed', sql: 'SUM(exp.amount)', date: 'exp.expense_date', currency: 'exp.currency' },
       claims: { label: 'Expense claims', sql: 'COUNT(*)', date: 'exp.expense_date' },
@@ -113,7 +116,7 @@ const AREAS = {
     label: 'Performance', feature: 'hr.performance',
     from: `{kpi_appraisals} apr JOIN {kpis} kpi ON kpi.organization_id = apr.organization_id AND kpi.kpi_id = apr.kpi_id
       LEFT JOIN {hr_profiles} hp ON hp.organization_id = kpi.organization_id AND hp.user_id = kpi.assigned_to_user_id
-      LEFT JOIN {departments} dep ON dep.organization_id = kpi.organization_id AND dep.department_id = hp.department_id`, table: 'apr',
+      LEFT JOIN {departments} dep ON dep.organization_id = kpi.organization_id AND dep.department_id = hp.department_id`, table: 'apr', person: 'kpi.assigned_to_user_id',
     metrics: {
       appraisals: { label: 'Appraisals', sql: 'COUNT(*)', date: 'apr.created_at' },
       average_score: { label: 'Average score', sql: 'ROUND(AVG(apr.overall_score)::numeric, 2)', date: 'apr.created_at', average: true },

@@ -273,7 +273,7 @@ test('ask your data: the plan schema offers only the organization\'s areas, and 
   const { availableAreas } = require('../services/ai/tasks/askData/query');
   const { AREAS } = require('../services/ai/tasks/askData/catalog');
   const task = planTask(availableAreas((feature) => feature === 'hr.core'));
-  assert.equal(task.slot, 'smart');
+  assert.equal(task.slot, 'fast');
   assert.ok(!task.schema.properties.area.enum.includes('applications'));
   assert.ok(task.schema.properties.area.enum.includes('leave'));
   const groupings = Object.values(AREAS).flatMap((area) => Object.keys(area.dimensions));
