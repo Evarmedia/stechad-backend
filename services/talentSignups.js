@@ -4,6 +4,7 @@ const { Op } = require('sequelize');
 const db = require('../config/database');
 const m = require('../models');
 const talentPage = require('./talentPage');
+const duplicates = require('./talentDuplicates');
 const membership = require('./organizationMembership');
 const { runWithoutTenant, isUUID } = require('./tenantContext');
 
@@ -70,8 +71,12 @@ function list(actor, organizationId, query = {}) {
   if (!Number.isInteger(offset) || offset < 0) throw fail(400, 'TALENT_SIGNUPS_OFFSET_INVALID', 'Offset must be a whole number');
   return runWithoutTenant(() => db.transaction(async (transaction) => {
     await talentPage.requireManager(actor, organizationId, transaction);
-    const rows = await m.Talent.findAll({ where: { organization_id: organizationId, pool_status: status }, order: [[db.fn('COALESCE', db.col('consented_at'), db.col('created_at')), status === 'pending' ? 'ASC' : 'DESC']], limit: PAGE_SIZE + 1, offset, transaction });
-    return { status, counts: await counts(organizationId, transaction), signups: await views(rows.slice(0, PAGE_SIZE), transaction), next_offset: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null };
+    const rows = (await m.Talent.findAll({ where: { organization_id: organizationId, pool_status: status }, order: [[db.fn('COALESCE', db.col('consented_at'), db.col('created_at')), status === 'pending' ? 'ASC' : 'DESC']], limit: PAGE_SIZE + 1, offset, transaction }));
+    const page = rows.slice(0, PAGE_SIZE);
+    // Possible duplicates are flagged on pending sign-ups, where the decision is made.
+    const flagged = status === 'pending' ? await duplicates.find(db, organizationId, page.map((row) => row.talent_id), transaction) : new Map();
+    const signups = (await views(page, transaction)).map((row) => (status === 'pending' ? { ...row, duplicates: flagged.get(row.talent_id) || [] } : row));
+    return { status, counts: await counts(organizationId, transaction), signups, next_offset: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null };
   }));
 }
 function summary(actor, organizationId) {
@@ -94,6 +99,18 @@ function cvUrl(actor, organizationId, talentId) {
     if (!talent.cv_object_name) throw fail(404, 'TALENT_SIGNUP_CV_NOT_FOUND', 'This person has no CV');
     const [url] = await bucket().file(talent.cv_object_name).getSignedUrl({ version: 'v4', action: 'read', expires: Date.now() + 5 * 60 * 1000 });
     return { url };
+  }));
+}
+
+// "Not the same person": the pair is never flagged again. The other talent may have any pool status.
+function dismissDuplicate(actor, organizationId, talentId, otherTalentId) {
+  return runWithoutTenant(() => db.transaction(async (transaction) => {
+    await talentPage.requireManager(actor, organizationId, transaction);
+    const talent = await signupFor(organizationId, talentId, transaction);
+    const other = isUUID(otherTalentId) && await m.Talent.findOne({ where: { organization_id: organizationId, talent_id: otherTalentId }, attributes: ['talent_id'], transaction });
+    if (!other || other.talent_id === talent.talent_id) throw fail(404, 'TALENT_SIGNUP_NOT_FOUND', 'Sign-up not found');
+    await duplicates.dismiss(db, organizationId, talent.talent_id, other.talent_id, actor.user_id, transaction);
+    return { dismissed: true };
   }));
 }
 
@@ -159,4 +176,4 @@ function leave(actor, organizationId) {
   }));
 }
 
-module.exports = { list, summary, cvUrl, decide, leave, notifyPending, approvers, SIGNUPS_PATH };
+module.exports = { list, summary, cvUrl, decide, dismissDuplicate, leave, notifyPending, approvers, SIGNUPS_PATH };

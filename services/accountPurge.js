@@ -49,6 +49,7 @@ async function purge(userId, { sequelize = require('../config/database'), storag
     await run(`UPDATE ${table('messages')} SET content = '', attachments = '[]'::jsonb, is_deleted = true, deleted_at = COALESCE(deleted_at, now()), updated_at = now() WHERE sender_id = $1`, transaction);
     for (const name of ['notifications', 'ai_ask_threads', 'ai_ask_pins', 'chat_user_states', 'ChatParticipants', 'auth_sessions', 'auth_legacy_exchanges', 'auth_oauth_attempts', 'confirmation_codes']) await run(`DELETE FROM ${table(name)} WHERE user_id = $1`, transaction);
     await run(`DELETE FROM ${table('data_exports')} WHERE requested_by_user_id = $1 AND kind = 'personal'`, transaction);
+    await run(`UPDATE ${table('talent_duplicate_dismissals')} SET dismissed_by_user_id = NULL WHERE dismissed_by_user_id = $1`, transaction);
     await run(`UPDATE ${table('users')} SET email = 'deleted-' || user_id || '@deleted.invalid', first_name = 'Deleted', last_name = 'user', password = NULL, phone_number = NULL, avatar_object_name = NULL,
       city = NULL, country = NULL, linkedin_url = NULL, website_url = NULL, pending_organization_name = NULL, reset_password_token = NULL, reset_password_expires = NULL,
       is_active = false, session_version = session_version + 1, purged_at = now(), updated_at = now() WHERE user_id = $1`, transaction);

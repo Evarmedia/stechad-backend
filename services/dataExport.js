@@ -25,7 +25,7 @@ const ORGANIZATION_AREAS = Object.freeze([
   ['workforce/attendance', 'attendance_entries'], ['workforce/leave_requests', 'leave_requests'], ['workforce/holidays', 'holidays'], ['workforce/expense_claims', 'expense_claims'],
   ['performance/kpis', 'kpis'], ['performance/appraisals', 'kpi_appraisals'],
   ['recruitment/jobs', 'jobs'], ['recruitment/applications', 'applications'], ['recruitment/interviews', 'interviews'],
-  ['recruitment/talent_pool', 'talents'], ['recruitment/talent_pool_invites', 'talent_pool_invites'], ['recruitment/talent_page', 'talent_pages'],
+  ['recruitment/talent_pool', 'talents'], ['recruitment/talent_pool_invites', 'talent_pool_invites'], ['recruitment/duplicate_dismissals', 'talent_duplicate_dismissals'], ['recruitment/talent_page', 'talent_pages'],
   ['projects/projects', 'projects'], ['projects/assignments', 'talent_project'], ['projects/project_managers', 'project_managers'],
   ['company/settings', 'settings'], ['company/announcements', 'notification_broadcasts'], ['company/invoices', 'invoices'], ['company/audit_log', 'audit_logs', "action NOT LIKE 'chat%'"],
   ['billing/subscriptions', 'billing_subscriptions'], ['billing/invoices', 'billing_invoices'], ['billing/payments', 'billing_payments'], ['billing/usage', 'billing_usage_events'],
