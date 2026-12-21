@@ -23,7 +23,7 @@ else {
   require.cache[emailPath] = { id: emailPath, filename: emailPath, loaded: true, exports: async (message) => mail.push(message) };
   const stored = new Map(); // file storage stand-in: object name -> bytes
   const gcpPath = require.resolve('../config/gcpStorage');
-  require.cache[gcpPath] = { id: gcpPath, filename: gcpPath, loaded: true, exports: { bucket: { file: (name) => ({ download: async () => [stored.get(name)] }) } } };
+  require.cache[gcpPath] = { id: gcpPath, filename: gcpPath, loaded: true, exports: { bucket: { file: (name) => ({ download: async () => { if (!stored.has(name)) throw Object.assign(new Error('No such object'), { code: 404 }); return [stored.get(name)]; } }) } } };
   const m = require('../models');
   const ai = require('../services/ai');
   const fake = require('../services/ai/providers/fake');
@@ -426,7 +426,7 @@ else {
     stored.set('cv/vera.pdf', Buffer.from('%PDF-1.4 fake CV: 9 years as an electrician'));
     const [vera, plain] = await runWithTenant(tenant, () => Promise.all([
       m.Talent.create({ organization_id: org.organization_id, user_id: withCv.user_id, specialization: ['Electrician'], years_of_experience: 5, cv_object_name: 'cv/vera.pdf', referee_info: 'Call Hans on 0170 1234', special_preferences: 'Back injury' }),
-      m.Talent.create({ organization_id: org.organization_id, user_id: withoutCv.user_id, specialization: ['Painter'] }),
+      m.Talent.create({ organization_id: org.organization_id, user_id: withoutCv.user_id, specialization: ['Painter'], cv_object_name: 'cv/gone.pdf' }),
     ]));
     const before = await m.Talent.findByPk(vera.talent_id, { raw: true });
     fake.calls.length = 0;
@@ -440,7 +440,7 @@ else {
     assert.deepEqual(await m.Talent.findByPk(vera.talent_id, { raw: true }), before, 'nothing about the talent is stored');
     fake.script.push({ output: { summary: 'A painter.', strengths: [], missing: ['No CV'], disagreements: [], questions: ['Which projects?'] } });
     const noCv = await prepare({ organizationId: org.organization_id, userId: owner.user_id, talentId: plain.talent_id });
-    assert.equal(noCv.has_cv, false);
+    assert.equal(noCv.has_cv, false, 'a CV missing from storage falls back to the profile');
     assert.equal(fake.calls.at(-1).file, undefined);
     assert.equal(await m.AiUsage.count({ where: { task_key: 'vetting_notes', error_code: null } }), 2);
     await assert.rejects(prepare({ organizationId: other.organization_id, userId: owner.user_id, talentId: vera.talent_id }), { code: 'TALENT_NOT_FOUND' });
