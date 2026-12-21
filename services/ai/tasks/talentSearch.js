@@ -12,11 +12,11 @@ const AVAILABILITY = ['available', 'busy', 'unavailable'];
 // kind: list = the talent has any of the values; level = at least this one; number = a bound in years;
 // choice = one of the values; yes/no = the answer given.
 const FIELDS = {
-  specialization: { kind: 'list', label: 'Specialisation', known: true },
-  certifications: { kind: 'list', label: 'Certification', known: true },
-  languages: { kind: 'list', label: 'Language', known: true },
-  project_types: { kind: 'list', label: 'Project type', known: true },
-  country: { kind: 'list', label: 'Country', known: true },
+  specialization: { kind: 'list', label: 'Specialisation' },
+  certifications: { kind: 'list', label: 'Certification' },
+  languages: { kind: 'list', label: 'Language' },
+  project_types: { kind: 'list', label: 'Project type' },
+  country: { kind: 'list', label: 'Country' },
   skill_level: { kind: 'level', label: 'Skill level', options: SKILL_LEVELS },
   language_proficiency: { kind: 'level', label: 'Language level', options: PROFICIENCY },
   years_min: { kind: 'number', label: 'At least', unit: 'years of experience' },
@@ -63,25 +63,30 @@ function queryFrom(body = {}) {
   return body.query.trim();
 }
 
-// The values found in this organization's pool, up to 200 a field, for the AI to match words to.
+const LIST_FIELDS = Object.keys(FIELDS).filter((field) => FIELDS[field].kind === 'list');
+const AI_VALUES = 200;
+
+// Every value found in this organization's pool, most common first. Filters are checked against all
+// of them; the AI is shown the first 200 a field.
 async function knownValues(db, organizationId) {
   const table = (name) => db.getQueryInterface().queryGenerator.quoteTable(db.options.schema ? { tableName: name, schema: db.options.schema } : name);
-  const lists = ['specialization', 'certifications', 'languages', 'project_types'];
-  const sql = `${lists.map((field) => `SELECT '${field}' AS field, value FROM (SELECT DISTINCT TRIM(UNNEST(tal.${field})) AS value FROM ${table('talents')} tal WHERE tal.organization_id = :org) ${field}_values`).join(' UNION ALL ')}
-    UNION ALL SELECT 'country', value FROM (SELECT DISTINCT TRIM(COALESCE(NULLIF(u.country, ''), u.browser_location_country)) AS value FROM ${table('talents')} tal JOIN ${table('users')} u ON u.user_id = tal.user_id WHERE tal.organization_id = :org) country_values`;
+  const sources = LIST_FIELDS.map((field) => field === 'country'
+    ? `SELECT 'country' AS field, TRIM(COALESCE(NULLIF(u.country, ''), u.browser_location_country)) AS value FROM ${table('talents')} tal JOIN ${table('users')} u ON u.user_id = tal.user_id WHERE tal.organization_id = :org`
+    : `SELECT '${field}' AS field, TRIM(UNNEST(tal.${field})) AS value FROM ${table('talents')} tal WHERE tal.organization_id = :org`);
+  const sql = `SELECT field, value FROM (${sources.join(' UNION ALL ')}) found WHERE value <> '' GROUP BY field, value ORDER BY field, COUNT(*) DESC, value`;
   const rows = await db.query(sql, { replacements: { org: organizationId }, type: QueryTypes.SELECT });
-  const known = Object.fromEntries([...lists, 'country'].map((field) => [field, []]));
-  for (const { field, value } of rows) if (value && known[field].length < 200) known[field].push(value);
-  for (const values of Object.values(known)) values.sort((a, b) => a.localeCompare(b));
+  const known = Object.fromEntries(LIST_FIELDS.map((field) => [field, []]));
+  for (const { field, value } of rows) known[field].push(value);
   return known;
 }
 
 const catalogFor = (known) => Object.entries(FIELDS).map(([field, spec]) => ({
   field, kind: spec.kind, label: spec.label || spec.yes,
-  ...(spec.known ? { known_values: known[field] } : {}), ...(spec.options ? { options: spec.options } : {}),
+  ...(spec.kind === 'list' ? { known_values: known[field].slice(0, AI_VALUES) } : {}), ...(spec.options ? { options: spec.options } : {}),
 }));
 
-// Filters the catalog can apply, each with its chip text; and notes for what couldn't be matched.
+// Filters the catalog can apply, each with its kind (how the page matches it) and chip text; and notes
+// for what couldn't be used. A level filter lists every level from the lowest asked for up.
 // A field given twice keeps its first filter.
 function checkFilters(filters, known) {
   const checked = [], notes = [];
@@ -95,18 +100,23 @@ function checkFilters(filters, known) {
       const values = [...new Set(asked.map((value) => byLower.get(value.toLowerCase())).filter(Boolean))];
       const missing = asked.filter((value) => !byLower.has(value.toLowerCase()));
       if (missing.length) notes.push(`No talent in your pool has ${spec.label.toLowerCase()} ${missing.join(', ')}.`);
-      if (values.length) checked.push({ field: filter.field, values, label: `${spec.label}: ${values.join(', ')}` });
-    } else if (spec.kind === 'level' || spec.kind === 'choice') {
+      if (values.length) checked.push({ field: filter.field, kind: spec.kind, values, label: `${spec.label}: ${values.join(', ')}` });
+      continue;
+    }
+    const before = checked.length;
+    if (spec.kind === 'level' || spec.kind === 'choice') {
       const values = [...new Set(asked.map((value) => value.toLowerCase()).filter((value) => spec.options.includes(value)))];
-      if (spec.kind === 'level' && values.length) values.splice(0, values.length, values.sort((a, b) => spec.options.indexOf(a) - spec.options.indexOf(b))[0]);
-      if (values.length) checked.push({ field: filter.field, values, label: spec.kind === 'level' ? `${spec.label}: ${values[0]} or above` : `${spec.label}: ${values.join(', ')}` });
+      const lowest = Math.min(...values.map((value) => spec.options.indexOf(value)));
+      if (spec.kind === 'level' && values.length) checked.push({ field: filter.field, kind: spec.kind, values: spec.options.slice(lowest), label: `${spec.label}: ${spec.options[lowest]} or above` });
+      if (spec.kind === 'choice' && values.length) checked.push({ field: filter.field, kind: spec.kind, values, label: `${spec.label}: ${values.join(', ')}` });
     } else if (spec.kind === 'number') {
       const years = Number(asked[0]);
-      if (Number.isFinite(years) && years >= 0 && years <= 60) checked.push({ field: filter.field, values: [String(years)], label: `${spec.label} ${years} ${spec.unit}` });
+      if (Number.isFinite(years) && years >= 0 && years <= 60) checked.push({ field: filter.field, kind: spec.kind, values: [String(years)], label: `${spec.label} ${years} ${spec.unit}` });
     } else {
       const answer = asked[0].toLowerCase();
-      if (answer === 'yes' || answer === 'no') checked.push({ field: filter.field, values: [answer], label: answer === 'yes' ? spec.yes : spec.no });
+      if (answer === 'yes' || answer === 'no') checked.push({ field: filter.field, kind: spec.kind, values: [answer], label: answer === 'yes' ? spec.yes : spec.no });
     }
+    if (checked.length === before) notes.push(`Couldn't use "${asked.join(', ')}" for ${spec.kind === 'number' ? spec.unit : (spec.label || spec.yes).toLowerCase()}.`);
   }
   return { filters: checked.map((filter) => ({ ...filter, label: capitalise(filter.label) })), notes };
 }

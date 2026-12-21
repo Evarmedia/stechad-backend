@@ -295,12 +295,12 @@ test('talent search: filters are checked against the catalog and the pool\'s own
     { field: 'date_of_birth', values: ['1990'] },
   ], known);
   assert.deepEqual(filters, [
-    { field: 'specialization', values: ['Electrician'], label: 'Specialisation: Electrician' },
-    { field: 'skill_level', values: ['advanced'], label: 'Skill level: advanced or above' },
-    { field: 'years_min', values: ['5'], label: 'At least 5 years of experience' },
-    { field: 'has_car', values: ['yes'], label: 'Has a car' },
-    { field: 'availability', values: ['available'], label: 'Availability: available' },
-  ], 'known values are matched case-insensitively; a field given twice keeps the first; nothing outside the catalog passes');
-  assert.deepEqual(notes, ['No talent in your pool has specialisation Welder.']);
+    { field: 'specialization', kind: 'list', values: ['Electrician'], label: 'Specialisation: Electrician' },
+    { field: 'skill_level', kind: 'level', values: ['advanced', 'expert'], label: 'Skill level: advanced or above' },
+    { field: 'years_min', kind: 'number', values: ['5'], label: 'At least 5 years of experience' },
+    { field: 'has_car', kind: 'yesno', values: ['yes'], label: 'Has a car' },
+    { field: 'availability', kind: 'choice', values: ['available'], label: 'Availability: available' },
+  ], 'known values are matched case-insensitively; a level passes it and every level above; a field given twice keeps the first; nothing outside the catalog passes');
+  assert.deepEqual(notes, ['No talent in your pool has specialisation Welder.', 'Couldn\'t use "ninety" for years of experience.', 'Couldn\'t use "maybe" for vetted.']);
   assert.ok(!task.schema.properties.filters.items.properties.field.enum.some((field) => /birth|gender|^age|national/.test(field)), 'no protected attribute can be filtered on');
 });

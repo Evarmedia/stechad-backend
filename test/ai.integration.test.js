@@ -388,7 +388,7 @@ else {
     for (const [person, organization] of [[people[0], org], [people[1], org], [people[2], other]]) await m.OrganizationMembership.create({ organization_id: organization.organization_id, user_id: person.user_id, membership_role: 'member' });
     const tenant = async (organization, user) => ({ organizationId: organization.organization_id, userId: user.user_id, membershipId: (await m.OrganizationMembership.findOne({ where: { organization_id: organization.organization_id, user_id: user.user_id } })).membership_id, membershipRole: 'owner' });
     await runWithTenant(await tenant(org, owner), async () => {
-      await m.Talent.create({ organization_id: org.organization_id, user_id: people[0].user_id, specialization: ['Electrician'], languages: ['German'], years_of_experience: 6, has_car: true });
+      await m.Talent.create({ organization_id: org.organization_id, user_id: people[0].user_id, specialization: ['Electrician', 'Plumber'], languages: ['German'], years_of_experience: 6, has_car: true });
       await m.Talent.create({ organization_id: org.organization_id, user_id: people[1].user_id, specialization: ['Plumber'], languages: ['English'] });
     });
     await runWithTenant(await tenant(other, owner), () => m.Talent.create({ organization_id: other.organization_id, user_id: people[2].user_id, specialization: ['Secret welder'] }));
@@ -398,7 +398,7 @@ else {
     assert.deepEqual(found.filters.map((filter) => filter.label), ['Specialisation: Electrician', 'At least 5 years of experience', 'Has a car']);
     const prompt = fake.calls.at(-1).prompt;
     const catalog = JSON.parse(prompt).catalog;
-    assert.deepEqual(catalog.find((field) => field.field === 'specialization').known_values, ['Electrician', 'Plumber'], 'only this organization\'s values');
+    assert.deepEqual(catalog.find((field) => field.field === 'specialization').known_values, ['Plumber', 'Electrician'], 'only this organization\'s values, most common first');
     assert.deepEqual(catalog.find((field) => field.field === 'country').known_values, ['Germany']);
     for (const secret of [people[0].email, '+49 30 1234567', 'Secret welder']) assert.ok(!prompt.includes(secret), `the provider never sees ${secret}`);
     assert.equal(await m.AiUsage.count({ where: { task_key: 'talent_search' } }), 1, 'one AI request');
