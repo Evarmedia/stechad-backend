@@ -53,6 +53,7 @@ AI features run beside the phases and never block them. The master list of all 4
 | 0. Foundation: AI gateway, platform AI settings, usage log, caps | Done | backend #89, frontend #103 |
 | 1. Job description writer | Done | backend #91, frontend #105 |
 | 2. CV parsing and receipt OCR | Done | backend #94, frontend #108 |
+| 3. Ask your HR data | In progress | slice 3a: ask, chart, table, follow-ups |
 
 ## Open follow-ups
 

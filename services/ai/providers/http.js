@@ -4,9 +4,9 @@
 // request (our own bad request) and invalid (unusable output) do not.
 const providerError = (kind, code = `AI_PROVIDER_${kind.toUpperCase()}`) => Object.assign(new Error(code), { kind, code });
 const timeoutMs = () => Number(process.env.AI_TIMEOUT_MS || 30000);
-async function postJson(url, headers, body) {
+async function postJson(url, headers, body, timeout = timeoutMs()) {
   let response;
-  try { response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs()), redirect: 'error' }); }
+  try { response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout), redirect: 'error' }); }
   catch { throw providerError('unavailable', 'AI_PROVIDER_TIMEOUT'); }
   const payload = await response.json().catch(() => null);
   // The provider's reason, for the server log only. Bad-request messages can quote the request, so for

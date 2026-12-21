@@ -234,3 +234,48 @@ test('receipt dates must be real and not in the future', () => {
   assert.equal(dateFrom('12/12/2026', now), null);
   assert.equal(dateFrom('', now), null);
 });
+
+test('ask your data: plans are checked against the catalog and the organization\'s areas', () => {
+  const { validatePlan, availableAreas } = require('../services/ai/tasks/askData/query');
+  const all = availableAreas(() => true);
+  const core = availableAreas((feature) => feature === 'hr.core');
+  const now = new Date('2026-12-21T12:00:00Z');
+  const base = { area: 'leave', metric: 'days', group_by: 'department', split_by: '', filters: [], period_from: '', period_to: '', chart: 'bar', title: '' };
+  assert.deepEqual(validatePlan(base, all, now), { ...base, period_from: '2025-12', period_to: '2026-12', period_default: true, title: 'Leave days by department' }, 'default period: the last 12 full months and this one');
+  assert.equal(validatePlan({ ...base, area: 'applications', metric: 'applications', group_by: 'job' }, core, now), null, 'areas outside the plan');
+  assert.equal(validatePlan({ ...base, metric: 'headcount' }, all, now), null, 'a metric from another area');
+  assert.equal(validatePlan({ ...base, group_by: 'employee' }, all, now), null, 'no grouping by person');
+  assert.equal(validatePlan({ ...base, area: 'people', metric: 'headcount', group_by: 'month' }, all, now), null, 'snapshots have no trend');
+  assert.equal(validatePlan({ ...base, area: 'people', metric: 'headcount' }, all, now).period_from, '', 'snapshots have no period');
+  assert.equal(validatePlan({ ...base, period_from: '2020-01', period_to: '2026-12' }, all, now), null, 'at most five years');
+  assert.equal(validatePlan({ ...base, period_from: '2026-01', period_to: '2027-06' }, all, now).period_to, '2026-12', 'never past this month');
+  assert.deepEqual(validatePlan({ ...base, filters: [{ dimension: 'status', values: [' Approved ', 'Approved', '', 7] }] }, all, now).filters, [{ dimension: 'status', values: ['Approved'] }]);
+  assert.equal(validatePlan({ ...base, filters: [{ dimension: 'salary', values: ['x'] }] }, all, now), null);
+  assert.equal(validatePlan({ ...base, split_by: 'department' }, all, now).split_by, '', 'a split by the grouping itself is dropped');
+});
+
+test('ask your data: charts must fit the result', () => {
+  const { chartFor } = require('../services/ai/tasks/askData/query');
+  const plan = (extra) => ({ area: 'leave', metric: 'days', group_by: 'department', chart: 'pie', ...extra });
+  const rows = (count, columns = 2) => ({ columns: Array(columns).fill('x'), rows: Array.from({ length: count }, (_, i) => [`g${i}`, i]) });
+  assert.equal(chartFor(plan(), rows(4)), 'pie');
+  assert.equal(chartFor(plan(), rows(7)), 'bar', 'too many slices');
+  assert.equal(chartFor(plan(), rows(4, 3)), 'bar', 'several series');
+  assert.equal(chartFor(plan({ area: 'performance', metric: 'average_score' }), rows(4)), 'bar', 'averages are not parts of a whole');
+  assert.equal(chartFor(plan({ chart: 'line' }), rows(4)), 'bar', 'lines only over time');
+  assert.equal(chartFor(plan({ group_by: 'month', chart: 'pie' }), rows(4)), 'line');
+  assert.equal(chartFor(plan(), rows(1)), 'table');
+  assert.equal(chartFor(plan({ chart: 'table' }), rows(3)), 'bar', 'the table always shows, so a chart joins it from two rows');
+});
+
+test('ask your data: the plan schema offers only the organization\'s areas, and no person grouping exists', () => {
+  const { planTask } = require('../services/ai/tasks/askData');
+  const { availableAreas } = require('../services/ai/tasks/askData/query');
+  const { AREAS } = require('../services/ai/tasks/askData/catalog');
+  const task = planTask(availableAreas((feature) => feature === 'hr.core'));
+  assert.equal(task.slot, 'fast');
+  assert.ok(!task.schema.properties.area.enum.includes('applications'));
+  assert.ok(task.schema.properties.area.enum.includes('leave'));
+  const groupings = Object.values(AREAS).flatMap((area) => Object.keys(area.dimensions));
+  assert.deepEqual(groupings.filter((key) => /user|person|employee|name|email|talent_id/.test(key)), []);
+});
