@@ -127,13 +127,13 @@ async function ask({ organizationId, userId, body }) {
       suggestions: suggestions.length ? suggestions : suggestionsFor(areas, 3),
     };
     const stored = await history.save(organizationId, userId, threadId, entry);
-    return { ...entry, thread_id: stored.threadId, entry: stored.entry };
+    return { ...entry, thread_id: stored.threadId, entry: stored.position };
   }
   const result = await runPlan(db(), organizationId, plan);
   const explanation = describe(plan);
   const summary = await summarise({ organizationId, userId, question, plan, explanation, result });
   const stored = await history.save(organizationId, userId, threadId, { question, asked_at: now.toISOString(), supported: true, plan, title: plan.title, summary });
-  return { supported: true, thread_id: stored.threadId, entry: stored.entry, question, title: plan.title, answer: summary, chart: chartFor(plan, result), plan, explanation, result };
+  return { supported: true, thread_id: stored.threadId, entry: stored.position, question, title: plan.title, answer: summary, chart: chartFor(plan, result), plan, explanation, result };
 }
 
 // The short answer. Without rows there is nothing to summarise; if the summary fails, the chart and

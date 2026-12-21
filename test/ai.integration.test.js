@@ -303,7 +303,7 @@ else {
     assert.deepEqual(await askData.deleteThread({ ...asker, params: { thread_id: newest } }), { deleted: 1 });
     // An answer whose thread was deleted meanwhile starts a new thread rather than being lost.
     const restarted = await history.save(org.organization_id, admin.user_id, newest, { question: 'After delete', supported: false, message: 'm', suggestions: [] });
-    assert.notEqual(restarted.threadId, newest); assert.equal(restarted.entry, 0);
+    assert.notEqual(restarted.threadId, newest); assert.equal(restarted.position, 0);
     assert.deepEqual(await askData.deleteThreads(asker), { deleted: 100 });
 
     // Leaving or being removed deletes the person's history in that organization.
