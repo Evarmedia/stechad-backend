@@ -5,17 +5,20 @@ let client;
 // The gateway falls back to other providers itself, so the SDK retries once at most.
 const claude = () => (client ||= new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: timeoutMs() }));
 module.exports = {
-  key: 'anthropic', name: 'Anthropic Claude', capabilities: ['text'],
+  key: 'anthropic', name: 'Anthropic Claude', capabilities: ['text', 'document'],
   configured: () => Boolean(process.env.ANTHROPIC_API_KEY),
   async models() {
     const ids = [];
     for await (const entry of claude().models.list({ limit: 100 }, { timeout: 10000, maxRetries: 0 })) ids.push(entry.id);
     return ids;
   },
-  async generate({ model, system, prompt, schema }) {
+  async generate({ model, system, prompt, schema, file }) {
+    const content = file
+      ? [{ type: file.mime_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: file.mime_type, data: file.data } }, { type: 'text', text: prompt }]
+      : prompt;
     let response;
     try {
-      response = await claude().messages.parse({ model, max_tokens: 16000, system, messages: [{ role: 'user', content: prompt }], output_config: { format: jsonSchemaOutputFormat(schema) } });
+      response = await claude().messages.parse({ model, max_tokens: 16000, system, messages: [{ role: 'user', content }], output_config: { format: jsonSchemaOutputFormat(schema) } });
     } catch (error) {
       if (error instanceof Anthropic.APIError) console.warn(`AI provider anthropic answered ${error.status}: ${error.status === 400 ? error.error?.error?.type || '' : String(error.message).slice(0, 300)}`);
       if (error instanceof Anthropic.RateLimitError) throw providerError('unavailable', 'AI_PROVIDER_RATE_LIMITED');

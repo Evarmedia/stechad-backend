@@ -203,6 +203,40 @@ router.put('/onboarding', authorize('talent'), upload.single('cv_file'), complet
 
 /**
  * @swagger
+ * /talents/ai/cv:
+ *   post:
+ *     summary: Read the talent's own CV with AI and suggest professional profile fields; stores nothing
+ *     tags: [Talents]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [cv_file]
+ *             properties:
+ *               cv_file: { type: string, format: binary, description: The CV as a PDF, at most 2 MB }
+ *               options: { type: string, description: 'JSON object of allowed values: specialization, certifications, languages, project_types (string lists)' }
+ *     responses:
+ *       200:
+ *         description: '{ specialization[], certifications[], languages[], project_types[], skill_level, years_of_experience }; counts as one AI request'
+ *       400:
+ *         description: Missing, oversized or unreadable file, or invalid options (VALIDATION_ERROR)
+ *       403:
+ *         description: Not allowed, plan without AI, or AI turned off by the organization
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.post('/ai/cv', authorize('talent'), require('../services/ai/document').singleFile('cv_file'), require('../services/ai/document').documentRoute((input) => require('../services/ai/tasks/cvProfile').read(input), 'CV read'));
+
+/**
+ * @swagger
  * /talents/dashboard:
  *   get:
  *     summary: Get talent dashboard data with statistics and recent activities

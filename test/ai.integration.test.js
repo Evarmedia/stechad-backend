@@ -138,6 +138,42 @@ else {
     await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
   });
 
+  test('CV read: the talent\'s PDF goes to the provider with the allowed options; only professional fields come back', async () => {
+    const { read } = require('../services/ai/tasks/cvProfile');
+    const file = { mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4 Fake CV for Ada Example') };
+    const options = JSON.stringify({ specialization: ['Cloud Computing', 'DevOps'], certifications: ['AWS', 'CCNA'], languages: ['English', 'French'], project_types: ['Full-time'] });
+    fake.script.push({ output: { specialization: ['cloud computing', 'Underwater basket weaving'], certifications: ['AWS', 'AWS'], languages: ['English'], project_types: [], skill_level: 'advanced', years_of_experience: 6.3 } });
+    assert.deepEqual(await read({ organizationId: org.organization_id, userId: member.user_id, file, body: { options } }), { specialization: ['Cloud Computing'], certifications: ['AWS'], languages: ['English'], project_types: [], skill_level: 'advanced', years_of_experience: 6.5 });
+    const request = fake.calls.at(-1);
+    assert.deepEqual(request.file, { mime_type: 'application/pdf', data: file.buffer.toString('base64') });
+    assert.doesNotMatch(request.prompt, /Ada/);
+    fake.script.push({ output: { specialization: [], certifications: [], languages: [], project_types: [], skill_level: 'unknown', years_of_experience: 0 } });
+    const empty = await read({ organizationId: org.organization_id, userId: member.user_id, file, body: { options } });
+    assert.equal(empty.skill_level, null); assert.equal(empty.years_of_experience, null);
+    assert.equal(await m.AiUsage.count({ where: { task_key: 'cv_profile', error_code: null } }), 2);
+    await assert.rejects(read({ organizationId: org.organization_id, userId: member.user_id, file: { mimetype: 'application/pdf', buffer: Buffer.from('not a pdf') } }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(read({ organizationId: undefined, userId: member.user_id, file }), { code: 'ORGANIZATION_REQUIRED' });
+  });
+
+  test('receipt read: fields cleaned, and the same person\'s matching claims flagged as likely duplicates', async () => {
+    const { read } = require('../services/ai/tasks/receipt');
+    const { runWithTenant } = require('../services/tenantContext');
+    const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: member.user_id } });
+    const tenant = { organizationId: org.organization_id, userId: member.user_id, membershipId: membership.membership_id, membershipRole: 'member' };
+    const claim = (status, user = member) => m.ExpenseClaim.create({ user_id: user.user_id, organization_id: org.organization_id, category: 'Travel', amount: 45, currency: 'USD', expense_date: '2026-12-12', status });
+    const earlier = await runWithTenant(tenant, () => claim('pending'));
+    await runWithTenant(tenant, () => claim('rejected'));
+    await runWithTenant(tenant, () => claim('approved', admin));
+    const file = { mimetype: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]) };
+    const body = { options: JSON.stringify({ categories: ['Travel', 'Meals', 'Other'] }) };
+    fake.script.push({ output: { amount: 45.004, currency: ' usd ', expense_date: '2026-12-12', category: 'travel', description: '  Uber: airport ride.  ' } });
+    const result = await runWithTenant(tenant, () => read({ organizationId: org.organization_id, userId: member.user_id, file, body }));
+    assert.deepEqual({ ...result, duplicates: result.duplicates.map((entry) => entry.expense_claim_id) }, { amount: 45, currency: 'USD', expense_date: '2026-12-12', category: 'Travel', description: 'Uber: airport ride.', duplicates: [earlier.expense_claim_id] });
+    assert.equal(fake.calls.at(-1).file.mime_type, 'image/jpeg');
+    fake.script.push({ output: { amount: 0, currency: 'dollars', expense_date: '2099-01-01', category: 'Spaceships', description: '' } });
+    assert.deepEqual(await runWithTenant(tenant, () => read({ organizationId: org.organization_id, userId: member.user_id, file, body })), { amount: null, currency: null, expense_date: null, category: null, description: null, duplicates: [] });
+  });
+
   test('super admins are told at 80% and 100% of the spend cap, once each, and AI pauses at 100%', async () => {
     const spent = await ai.monthSpend();
     mail.length = 0;

@@ -2,7 +2,7 @@
 // Push { output } or { fail: '<kind>' } onto `script`; an empty script answers { ok: true }.
 const { providerError } = require('./http');
 const fake = {
-  key: 'fake', name: 'Test provider', capabilities: ['text'], script: [], calls: [],
+  key: 'fake', name: 'Test provider', capabilities: ['text', 'document'], script: [], calls: [],
   configured: () => true,
   models: async () => ['fake-fast', 'fake-smart'],
   async generate(request) {
