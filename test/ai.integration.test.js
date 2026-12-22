@@ -717,10 +717,11 @@ else {
     mail.length = 0;
     await save((next) => { next.spend_cap_usd = Number((spent / 0.85).toFixed(6)); });
     fake.script.push({ output: { ok: true }, input_tokens: 0, output_tokens: 0 });
-    await runFor(); await new Promise((resolve) => setTimeout(resolve, 100));
+    await runFor();
+    for (const started = Date.now(); !mail.length && Date.now() - started < 5000;) await new Promise((resolve) => setTimeout(resolve, 20)); // the alert runs after the request, in the background
     assert.deepEqual(mail.map((message) => [message.to, message.subject]), [[[operator.email], 'AI spend has reached 80% of the monthly cap']]);
     fake.script.push({ output: { ok: true }, input_tokens: 0, output_tokens: 0 });
-    await runFor(); await new Promise((resolve) => setTimeout(resolve, 100));
+    await runFor(); await ai.checkSpend(settings); // awaited here, so the check below is not a race with the background one
     assert.equal(mail.length, 1, 'the 80% alert is sent once a month');
     await save((next) => { next.spend_cap_usd = spent; });
     await rejectsWith(runFor(), 'AI_SPEND_CAP');
