@@ -10,7 +10,7 @@ const ai = require('./ai');
 const { normalizeEmail, emailWhere } = require('../utils/email');
 const { hasPermission } = require('../utils/permissions');
 
-const MAX_ROWS = 500, BATCH = 25, EXPIRES_HOURS = 7 * 24, MAX_TEXT = 100;
+const MAX_ROWS = 100, BATCH = 25, EXPIRES_HOURS = 7 * 24, MAX_TEXT = 100;
 const FIELDS = [
   ['email', 'Email address (required)'], ['first_name', 'First name'], ['last_name', 'Last name'],
   ['full_name', 'Full name (split into first and last name)'], ['role', 'HR role'], ['department', 'Department'], ['job_title', 'Job title'],
