@@ -464,7 +464,7 @@ else {
     const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
     const names = async (who) => (await runWithTenant(who.context, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
 
-    const staffActions = ['my_attendance', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
+    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
     assert.deepEqual(await names(staff), staffActions, 'staff see their own actions only: no approvals, no organization data');
     const role = await m.Role.create({ organization_id: org.organization_id, role_key: 'admin', name: 'Admin', product_key: 'hr' });
     const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: admin.user_id } });
@@ -561,6 +561,47 @@ else {
     assert.equal((await converse(staff, [{ role: 'user', text: 'Still there?' }])).reply, 'Yes.');
     await assert.rejects(converse(staff, [{ role: 'user', text: 'One more?' }]), { status: 429, code: 'ASSISTANT_DAILY_LIMIT' });
     await save((next) => { next.assistant_daily_messages = 100; });
+  });
+
+  test('attendance checks and work summaries: yourself, your direct reports, or anyone for HR admins; rules, not the AI', async () => {
+    const review = require('../services/assistant/attendance');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const within = (who, work) => runWithTenant(who.context, work);
+    await m.User.update({ first_name: 'Mia', last_name: 'Member' }, { where: { user_id: member.user_id } });
+    const rae = await identity('rae@ai.example.test');
+    await m.User.update({ first_name: 'Rae', last_name: 'Report' }, { where: { user_id: rae.user_id } });
+    const staffRole = await m.Role.findOne({ where: { organization_id: org.organization_id, role_key: 'staff' } });
+    const row = await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: rae.user_id, membership_role: 'member' });
+    await m.HRProfile.create({ organization_id: org.organization_id, membership_id: row.membership_id, user_id: rae.user_id, role_id: staffRole.role_id, reports_to_user_id: member.user_id });
+    const { getWorkforceMoment } = require('../utils/attendanceScheduler');
+    const lastMonth = getWorkforceMoment().subtract(1, 'month').startOf('month');
+    const weekdays = Array.from({ length: 28 }, (_, index) => lastMonth.clone().add(index, 'days')).filter((day) => day.isoWeekday() <= 5).slice(0, 4);
+    for (const [index, day] of weekdays.entries()) {
+      await m.Attendance.create({ organization_id: org.organization_id, user_id: rae.user_id, work_date: day.format('YYYY-MM-DD'), clock_in: day.clone().hour(index < 3 ? 10 : 8).toDate(), clock_out: day.clone().hour(17).toDate(), status: 'completed', work_log: index === 3 ? '' : `Built payroll export step ${index + 1}`, latitude: 6.5, longitude: 3.4 });
+    }
+    const month = lastMonth.format('YYYY-MM');
+    const [mia, raeSelf, boss] = await Promise.all([as(member), as(rae), as(admin)]);
+
+    const checked = await within(mia, () => review.check(mia.actor, { person: 'rae', month }));
+    assert.equal(checked.person, 'Rae Report'); assert.equal(checked.late.days.length, 3); assert.equal(checked.late.flagged, true, 'a manager checks a direct report against the rules');
+    assert.doesNotMatch(JSON.stringify(checked), /latitude|longitude|6\.5/, 'no location reaches the AI');
+    const team = await within(mia, () => review.check(mia.actor, { everyone: true, month }));
+    assert.equal(team.scope, 'your direct reports'); assert.deepEqual(team.people.map((entry) => entry.name), ['Rae Report']);
+    assert.equal(team.people[0].late, 3, 'the team view gives counts, not dates');
+    const summary = await within(mia, () => review.summaries(mia.actor, { person: 'Rae Report' }));
+    assert.equal(summary.month, lastMonth.format('MMMM YYYY'), 'summaries default to last month');
+    assert.equal(summary.days_worked, 4); assert.equal(summary.total_hours, 30); assert.equal(summary.summaries.length, 3); assert.equal(summary.days_without_summary.length, 1);
+
+    await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { person: 'Mia Member', month })), { status: 409, message: /isn't someone whose attendance you can see/ }, 'staff cannot check their manager');
+    await assert.rejects(within(raeSelf, () => review.summaries(raeSelf.actor, { person: 'Mia' })), { status: 409 });
+    await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { everyone: true })), { status: 409, message: /Only HR admins and people with direct reports/ });
+    assert.equal((await within(raeSelf, () => review.summaries(raeSelf.actor, {}))).person, 'you', 'everyone can summarise their own work');
+
+    const organization = await within(boss, () => review.check(boss.actor, { everyone: true, month }));
+    assert.equal(organization.scope, 'organization');
+    assert.deepEqual(organization.people.map((entry) => entry.name), ['Rae Report'], 'the organization view lists people who track attendance, most flags first');
+    assert.equal((await within(boss, () => review.check(boss.actor, { person: 'Rae', month }))).late.flagged, true, 'an HR admin checks anyone');
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
