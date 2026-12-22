@@ -945,6 +945,15 @@ else {
       assert.deepEqual([view.data.included, view.data.allowance.used, view.data.allowance.limit], [true, 2, 2]);
       await rejectsWith(runFor(other), 'FEATURE_NOT_ENTITLED');
       assert.equal((await call(`/organizations/${other.organization_id}/ai`, 'GET', undefined, owner)).data.included, false);
+      // Accounts to watch: the used-up allowance is an upsell signal; an organization nobody signed in to for 20 days is a churn risk.
+      const quiet = await m.Organization.create({ name: 'AI Quiet', slug: 'ai-quiet' });
+      await db.query(`UPDATE "${schema}".organizations SET created_at = now() - interval '20 days' WHERE organization_id = :id`, { replacements: { id: quiet.organization_id } });
+      assert.equal((await call('/platform/accounts-to-watch', 'GET', undefined, owner)).status, 403);
+      const watch = await call('/platform/accounts-to-watch');
+      assert.equal(watch.status, 200, JSON.stringify(watch));
+      assert.deepEqual(watch.data.upsell.find((row) => row.organization_id === org.organization_id).reasons, ['AI requests used up: 2 of 2 this period']);
+      assert.deepEqual(watch.data.churn.map((row) => [row.name, row.reasons]), [['AI Quiet', ['No one has signed in since it was created 20 days ago']]]);
+      await quiet.update({ status: 'deactivated' }); // audit rows keep it; inactive organizations are not watched
     } finally { delete process.env.BILLING_ENFORCED; }
   });
 
