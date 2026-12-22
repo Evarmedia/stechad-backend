@@ -18,8 +18,8 @@ const fail = (message) => Object.assign(new Error(message), { status: 409 }); //
 const LEAVE_TYPES = ['Annual Leave', 'Sick Leave', 'Study Leave', 'Compassionate Leave']; // the leave page's options
 const day = { type: 'string', description: 'YYYY-MM-DD' };
 const sharesLocation = async (actor) => {
-  const user = await require('../hrModels').User.findByPk(actor.user_id, { attributes: ['location_sharing_enabled', 'location_permission_status'] });
-  return ['Location', user?.location_sharing_enabled && user.location_permission_status === 'granted' ? 'Sent, as with the button' : 'Not sent (location sharing is off)'];
+  const user = await require('../hrModels').User.findByPk(actor.user_id, { attributes: ['location_sharing_enabled'] });
+  return ['Location', user?.location_sharing_enabled ? 'Sent, as with the button' : 'Not sent (location sharing is off)']; // the panel sends it on the button's rule: sharing on
 };
 const today = async (actor) => (await workforce.attendance(actor)).summary.today;
 
@@ -91,7 +91,7 @@ const actions = [
     allowed: async (actor) => !isSuperAdmin(actor), // as the clock-in route
     propose: async (actor) => {
       if ((await today(actor))?.clockIn) throw fail('The person has already clocked in today.');
-      return { title: 'Clock in', lines: [['When', 'Now'], await sharesLocation(actor)], confirm: 'Clock in', done: 'You\'re clocked in.', request: { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true } };
+      return { title: 'Clock in', lines: [['When', `Now (${require('../../utils/attendanceScheduler').getWorkforceMoment().format('HH:mm')})`], await sharesLocation(actor)], confirm: 'Clock in', done: 'You\'re clocked in.', request: { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true } };
     },
   },
   {

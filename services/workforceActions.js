@@ -370,6 +370,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   const record = await models[type].findOne({ where: { [idFields[type]]: requestId } });
   if (!record) throw fail(404, "Approval request not found");
   if ((type === "invoice" ? record.submitted_by : record.user_id) === actor.user_id) throw fail(403, "Someone else must review your own request");
+  if (type === "leave" && record.status !== "pending") throw fail(409, `This leave request has already been ${record.status}`); // e.g. an old assistant card after someone else decided
   if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) throw fail(409, "This invoice has already completed accounts approval");
   if (type === "invoice" && action === "accounts_approved" && record.status !== "approved") throw fail(409, "An invoice must be approved before accounts approval");
   const updates = { status: action };

@@ -540,7 +540,10 @@ else {
     assert.deepEqual(decision.lines.slice(1), [['Leave', 'Sick Leave: 2027-02-01 – 2027-02-01'], ['Their reason', 'Dentist'], ['Your note', 'Clashes with the release']]);
     assert.deepEqual(decision.request, { method: 'put', path: `staff/approvals/leave/${pending.leave_request_id}`, body: { action: 'rejected', notes: 'Clashes with the release' } });
     assert.equal((await pending.reload()).status, 'pending');
-    assert.equal(await m.LeaveRequest.count(), leaveCount + 1, 'no card changed anything');
+    const workforce = require('../services/workforceActions');
+    await runWithTenant(manager.context, () => workforce.reviewApproval(manager.actor, 'leave', pending.leave_request_id, { action: 'approved' }));
+    await assert.rejects(runWithTenant(manager.context, () => workforce.reviewApproval(manager.actor, 'leave', pending.leave_request_id, { action: 'rejected' })), { status: 409 }, 'a leave is decided once: an old card can\'t overturn it');
+    assert.equal(await m.LeaveRequest.count(), leaveCount + 1, 'no card created anything');
 
     await assert.rejects(converse(staff, [{ role: 'assistant', text: 'Hello' }]), { code: 'VALIDATION_ERROR' });
     const sent = await assistant.messagesToday(org.organization_id, member.user_id);
