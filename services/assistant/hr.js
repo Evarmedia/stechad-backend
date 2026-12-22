@@ -125,6 +125,13 @@ const actions = [
     run: (actor, input) => require('./admin').audit(actor, input),
   },
   {
+    name: 'project_status', label: 'project status',
+    description: 'For admins and project managers: how their open projects are doing. Fixed rules have already flagged each project as overdue, behind or stalled (the rules are in the data); on hold projects are listed apart, and on_track counts the rest. Lead with what needs attention (overdue first, then behind, then stalled), naming each project with its deadline and progress, then say how many are on track. Do not judge projects yourself beyond these flags. You cannot change anything.',
+    input: none, suggestion: 'How are my projects doing?',
+    allowed: async (actor, { organizationId }) => await require('./projects').canSee(actor) && planHas(organizationId, 'hr.projects'),
+    run: (actor) => require('./projects').status(actor),
+  },
+  {
     name: 'upcoming_holidays', label: 'upcoming holidays',
     description: 'The organization\'s next 10 holidays: name, date and type.',
     input: none, suggestion: 'When is the next public holiday?',
