@@ -717,7 +717,8 @@ else {
     const staffRole = everyone.data.roles.find((entry) => entry.key === 'staff');
     assert.ok(staffRole.people >= 2 && staffRole.permissions.includes('Submit expenses'), 'HR admins see every role, its permissions and head count');
     assert.ok(!everyone.data.roles.some((entry) => entry.key === 'super_admin'));
-    assert.deepEqual(everyone.link, { label: 'Open roles and permissions', path: '/admin/roles' });
+    assert.deepEqual(everyone.link, { label: 'Open roles and permissions', path: '/admin/workforce?tab=permissions' }, 'only super admins can open the Roles page');
+    assert.equal(await helpers.rolesPage({ ...boss.actor, role: 'super_admin', role_key: 'super_admin', permissions: ['*'] }), '/admin/roles');
     assert.equal((await within(boss, () => helpers.access(boss.actor, { person: 'Rae' }))).data.person.name, 'Rae Report');
     assert.equal((await within(boss, () => helpers.access(boss.actor, { role: 'staff' }))).data.role.name, staffRole.name);
     await assert.rejects(within(boss, () => helpers.access(boss.actor, { role: 'Astronaut' })), { status: 409, message: /no "Astronaut" role/ });

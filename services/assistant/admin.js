@@ -9,6 +9,8 @@ const fail = (message) => Object.assign(new Error(message), { status: 409 }); //
 const fullName = (user) => `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email || 'Unnamed person';
 const label = (key) => key === '*' ? 'Everything (Super Admin)' : catalog.find((entry) => entry.permission_key === key)?.name || key;
 const isAdmin = (actor) => hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
+// The Roles page is for super admins only; other HR admins change role permissions on Workforce's Permissions tab.
+const rolesPage = async (actor) => await hasHRCapability(actor, 'hr.super_admin', ['super_admin']) ? '/admin/roles' : '/admin/workforce?tab=permissions';
 const AUDIT_DAYS = 90, AUDIT_MAX = 50;
 
 async function rolePermissions(role, configured) {
@@ -35,7 +37,8 @@ async function access(actor, { person, role } = {}) {
   const admin = await isAdmin(actor);
   const configured = await RolePermission.findAll();
   const describeRole = async (row) => ({ name: row.name, key: row.role_key, permissions: (await rolePermissions(row, configured)).map(label) });
-  const data = { asker_is_hr_admin: admin, roles_page: admin ? '/admin/roles' : null };
+  const page = admin ? await rolesPage(actor) : null;
+  const data = { asker_is_hr_admin: admin, roles_page: page };
 
   if (role) {
     const wanted = String(role).trim().toLowerCase();
@@ -54,7 +57,7 @@ async function access(actor, { person, role } = {}) {
     const [rows, counts] = await Promise.all([Role.findAll(), User.findAll({ where: { is_active: true }, attributes: ['user_id', 'role_id'] })]);
     data.roles = await Promise.all(rows.filter((row) => row.role_key !== 'super_admin').map(async (row) => ({ ...await describeRole(row), people: counts.filter((user) => user.role_id === row.role_id).length })));
   }
-  return { data, ...(admin ? { link: { label: 'Open roles and permissions', path: '/admin/roles' } } : {}) };
+  return { data, ...(admin ? { link: { label: 'Open roles and permissions', path: page } } : {}) };
 }
 
 // Secret-looking fields never leave the server; long values are cut.
@@ -91,4 +94,4 @@ async function audit(actor, { person, action, from, to } = {}) {
   };
 }
 
-module.exports = { access, audit, cleanChanges, AUDIT_DAYS, AUDIT_MAX };
+module.exports = { rolesPage, access, audit, cleanChanges, AUDIT_DAYS, AUDIT_MAX };
