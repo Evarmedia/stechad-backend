@@ -70,6 +70,13 @@ const actions = [
     run: async (actor, input) => ({ data: await require('./attendance').summaries(actor, input) }),
   },
   {
+    name: 'email_work_report', label: 'emailing your work report',
+    description: 'Changes: drafts the person\'s own monthly work report from their work summaries and shows a Confirm card to email it as a PDF to their line manager, or to an address they give (the manager is then copied); they are always copied. month is YYYY-MM, default last month. Put any work context the person gave in this conversation (projects, results, things the summaries miss) in notes, in their words; never add your own. to_email only when they give an address. To change the wording, call it again with their request added to notes.',
+    input: { type: 'object', additionalProperties: false, properties: { month: { type: 'string', description: 'YYYY-MM' }, notes: { type: 'string', maxLength: 2000 }, to_email: { type: 'string' } } },
+    allowed: async (actor) => !isSuperAdmin(actor),
+    propose: (actor, input, ctx) => require('../workReport').draft(actor, input, ctx),
+  },
+  {
     name: 'my_leave', label: 'your leave',
     description: 'The person\'s leave balance for this year (allowance, used, remaining days) and their 10 most recent leave requests with status.',
     input: none, suggestion: 'How many leave days do I have left?',
