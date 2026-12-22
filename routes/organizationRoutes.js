@@ -41,6 +41,26 @@ router.patch('/:organizationId', wrap(async (req, res) => {
   });
   res.json({ success: true, data: { organization } });
 }));
+// HR policy (8f): plain text, written as markdown, read by every member (the organization's settings) and by
+// the Assistant. Owners and admins save it; the audit keeps the lengths, not the text.
+router.put('/:organizationId/hr-policy', wrap(async (req, res) => {
+  service.uuid(req.params.organizationId);
+  const { HR_POLICY_MAX } = require('../services/assistant/policy');
+  const text = req.body?.hr_policy;
+  if (typeof text !== 'string' || text.length > HR_POLICY_MAX) throw service.fail(`The HR policy must be text of up to ${HR_POLICY_MAX.toLocaleString('en')} characters.`, 400);
+  const sequelize = require('../config/database');
+  const organization = await sequelize.transaction(async (transaction) => {
+    const row = await require('../models').Organization.findByPk(req.params.organizationId, { transaction, lock: transaction.LOCK.UPDATE });
+    await service.requireMembership(req.user.user_id, req.params.organizationId, { manage: true, transaction });
+    const before = row.settings?.hr_policy || '';
+    const settings = { ...row.settings, hr_policy: text.trim() };
+    if (!settings.hr_policy) delete settings.hr_policy;
+    await row.update({ settings }, { transaction });
+    await service.audit(req.user, row.organization_id, 'organization.hr_policy_updated', row.organization_id, { from_length: before.length, to_length: settings.hr_policy?.length || 0 }, transaction);
+    return row;
+  });
+  res.json({ success: true, data: { organization } });
+}));
 // Deleted accounts (paranoid users) drop out: their memberships are restored only with the account.
 router.get('/:organizationId/members', wrap(async (req, res) => {
   const { OrganizationMembership, User, HRProfile } = require('../models');
