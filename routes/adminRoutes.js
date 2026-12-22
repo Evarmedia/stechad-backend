@@ -485,6 +485,21 @@ router.get('/talent-vetting', adminController.getTalentVetting);
  */
 router.get('/workforce', adminController.getWorkforce);
 router.post('/workforce/invite', authorizePermission('manage_staff'), adminController.inviteProjectManager);
+// Bulk staff import (13c): the browser sends rows, never the file. See services/workforceImport.js.
+const importStep = (step) => [authorizePermission('manage_staff'), async (req, res) => {
+  try {
+    const organizationId = req.tenant?.organizationId;
+    if (!organizationId) return res.status(409).json({ success: false, message: 'Select an organization first.', code: 'ORGANIZATION_REQUIRED' });
+    res.json({ success: true, data: await require('../services/workforceImport')[step](req.user, req.body || {}, { organizationId }) });
+  } catch (error) {
+    if (!error.status) console.error(`Workforce import ${step} failed:`, error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The import step failed. Try again.' });
+  }
+}];
+router.post('/workforce/import/columns', ...importStep('columns'));
+router.post('/workforce/import/check', ...importStep('check'));
+router.post('/workforce/import/send', ...importStep('send'));
+router.post('/workforce/import/finish', ...importStep('finish'));
 router.put('/workforce/users/:user_id', authorizePermission('manage_staff'), adminController.updateWorkforceUser);
 router.put('/workforce/approvals/:type/:request_id', authorizeApprovalAction, adminController.reviewWorkforceApproval);
 router.get('/departments', adminController.getDepartments);
