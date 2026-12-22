@@ -497,15 +497,18 @@ else {
     assert.deepEqual(JSON.parse(last.prompt).conversation.map((turn) => turn.role), ['user', 'assistant', 'user']);
 
     const plan = { supported: true, reason: '', suggestions: [], area: 'leave', metric: 'days', group_by: '', split_by: '', filters: [], period_from: '2026-11', period_to: '2026-12', chart: 'bar', title: 'Leave days' };
-    fake.script.push(step({ action: 'my_approvals', input_json: '{}' }), step({ action: 'ask_data', input_json: JSON.stringify({ question: 'Leave days since November?' }) }), { output: plan }, { output: { answer: '12 leave days.' } }, reply('Nothing waits for you, and 12 leave days were taken.'));
+    fake.script.push(step({ action: 'my_approvals', input_json: '{}' }), step({ action: 'ask_data', input_json: JSON.stringify({ question: 'Leave days since November?' }) }), { output: plan }, { output: { answer: '12 leave days.' } }, step({ action: 'my_approvals', input_json: '{}' }), reply('Nothing waits for you, and 12 leave days were taken.'));
     const managerAnswer = await converse(manager, [{ role: 'user', text: 'Anything to approve, and how much leave was taken since November?' }]);
     assert.deepEqual(managerAnswer.used.map((entry) => entry.action), ['my_approvals', 'ask_data']);
+    assert.equal(managerAnswer.links.length, 2, 'looking twice gives one link');
     assert.equal(managerAnswer.links[0].path, '/approvals');
     assert.match(managerAnswer.links[1].path, /^\/admin\/ask\?thread=[0-9a-f-]{36}$/, 'the data answer links to its chart');
     assert.doesNotMatch(JSON.stringify(JSON.parse(fake.calls.at(-1).prompt).results), /receipt_url|latitude/, 'no file links or locations reach the AI');
 
     await assert.rejects(converse(staff, [{ role: 'assistant', text: 'Hello' }]), { code: 'VALIDATION_ERROR' });
-    await save((next) => { next.assistant_daily_messages = 3; });
+    await save((next) => { next.assistant_daily_messages = 4; }); // 3 answered + 1 failed today: the failed one doesn't count
+    fake.script.push(reply('Yes.'));
+    assert.equal((await converse(staff, [{ role: 'user', text: 'Still there?' }])).reply, 'Yes.');
     await assert.rejects(converse(staff, [{ role: 'user', text: 'One more?' }]), { status: 429, code: 'ASSISTANT_DAILY_LIMIT' });
     await save((next) => { next.assistant_daily_messages = 100; });
   });

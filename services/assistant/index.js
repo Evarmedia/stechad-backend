@@ -63,7 +63,7 @@ const stepTask = (actions, context, last) => ({
 
 async function messagesToday(organizationId, userId) {
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-  return require('../../models').AiUsage.count({ where: { organization_id: organizationId, user_id: userId, task_key: 'assistant', created_at: { [Op.gte]: start } } });
+  return require('../../models').AiUsage.count({ where: { organization_id: organizationId, user_id: userId, task_key: 'assistant', error_code: null, created_at: { [Op.gte]: start } } }); // failed calls don't use up the day
 }
 
 const parseInput = (text) => { try { const value = JSON.parse(text || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; } };
@@ -92,7 +92,7 @@ async function converse({ actor, organizationId, organizationName, messages }) {
       const outcome = await action.run(actor, input, { organizationId });
       results.push({ action: action.name, input, result: clip(outcome.data) });
       if (!used.some((entry) => entry.action === action.name)) used.push({ action: action.name, label: action.label });
-      if (outcome.link) links.push(outcome.link);
+      if (outcome.link && !links.some((link) => link.path === outcome.link.path)) links.push(outcome.link);
     } catch (error) {
       if (!error.status) console.error(`Assistant action ${action.name} failed:`, error.name, error.message);
       results.push({ action: action.name, input, error: error.status ? error.message : 'The action failed. Say so and suggest trying again later.' });
