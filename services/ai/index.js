@@ -1,5 +1,6 @@
 // The AI gateway: the only way features reach an AI provider. `run(task, input, ctx)` checks the
 // platform switch, the organization's own switch, the spend cap, its plan and its monthly allowance;
+// a platform task (ctx.platform, for platform staff) has no organization: only the switch and the cap apply;
 // asks the primary provider, falling back to the next ones when allowed; validates the answer;
 // logs the action (never its prompt or answer); and counts one request against the allowance.
 //
@@ -77,8 +78,12 @@ function capFor(current, settings) {
   return { legacy, limit: legacy ? settings.legacy_cap : require('../billing/usage').planLimit(current, 'hr.ai') ?? settings.default_cap };
 }
 const day = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-async function guard(organizationId, settings, charge = true) {
+async function guard(organizationId, settings, charge = true, platform = false) {
   if (!settings.enabled) throw fail(503, 'AI_DISABLED', 'AI is turned off for now. Everything else works as usual.');
+  if (platform) {
+    if (await monthSpend() >= settings.spend_cap_usd) throw fail(503, 'AI_SPEND_CAP', 'AI is paused until next month. Everything else works as usual.');
+    return null;
+  }
   const organization = await models().Organization.findByPk(organizationId, { attributes: ['organization_id', 'status', 'settings'] });
   if (!organization || organization.status !== 'active') throw fail(403, 'ORGANIZATION_UNAVAILABLE');
   if (organization.settings?.ai_enabled === false) throw fail(403, 'AI_ORG_DISABLED', 'Your organization has turned AI off. An organization admin can turn it back on in Organization settings.');
@@ -110,10 +115,12 @@ async function record(entry, current) {
 }
 
 // charge: false is for the second call of one user action (a summary after a plan): it is logged and
-// priced, but neither checked against nor counted towards the allowance.
-async function run(task, input, { organizationId, userId = null, file, charge = true }) {
+// priced, but neither checked against nor counted towards the allowance. platform: true runs a platform
+// staff task: no organization and no allowance, logged with organization_id null, counted in the spend cap.
+async function run(task, input, { organizationId, userId = null, file, charge = true, platform = false }) {
+  if (platform) organizationId = null;
   const settings = await settingsStore.load();
-  const current = await guard(organizationId, settings, charge);
+  const current = await guard(organizationId, settings, charge, platform);
   const providers = registry();
   const chain = chainFor(settings, task.capability || 'text', providers);
   const request = { system: task.system, prompt: task.prompt(input), schema: task.schema, ...(file ? { file } : {}), ...(task.timeout_ms ? { timeout: task.timeout_ms } : {}) };

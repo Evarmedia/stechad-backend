@@ -57,6 +57,7 @@ protectedRoute('put', '/organizations/:organizationId/billing/products/:productK
 const demoRequests = require('../services/demoRequests');
 protectedRoute('get', '/sales/requests', 'platform.sales.read', (req) => demoRequests.list(req.query));
 protectedRoute('patch', '/sales/requests/:requestId', 'platform.sales.manage', demoRequests.update);
+protectedRoute('post', '/sales/requests/:requestId/ai/triage', 'platform.sales.manage', require('../services/ai/tasks/demoTriage').triage);
 const aiAdmin = require('../services/ai/admin');
 protectedRoute('get', '/ai', 'platform.ai.read', () => aiAdmin.platformView());
 protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);

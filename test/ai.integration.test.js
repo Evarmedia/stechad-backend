@@ -58,6 +58,7 @@ else {
     // The usage table's check as production had it (product billing migration), then the fix that adds hr.ai.
     await db.query(`ALTER TABLE "${schema}".billing_usage_events ADD CONSTRAINT billing_usage_events_valid CHECK (quantity>0 AND feature_key IN ('hr.projects','hr.recruitment') AND period_end>period_start)`);
     for (let run = 0; run < 2; run += 1) await require('../migrations/20261222100000-ai-usage-meter').up(db.getQueryInterface());
+    for (let run = 0; run < 2; run += 1) await require('../migrations/20261222110000-ai-usage-platform').up(db.getQueryInterface());
     [operator, viewer, owner, admin, member] = await Promise.all(['operator', 'viewer', 'owner', 'admin', 'member'].map((name) => identity(`${name}@ai.example.test`)));
     org = await m.Organization.create({ name: 'AI Alpha', slug: 'ai-alpha' }); other = await m.Organization.create({ name: 'AI Beta', slug: 'ai-beta' });
     for (const [user, membership_role] of [[owner, 'owner'], [admin, 'admin'], [member, 'member']]) await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id, membership_role });
@@ -134,6 +135,31 @@ else {
     await rejectsWith(runFor(), 'AI_DISABLED');
     assert.equal((await call(`/organizations/${org.organization_id}/ai`, 'GET', undefined, member)).data.platform_enabled, false);
     await save((next) => { next.enabled = true; });
+  });
+
+  test('demo triage: platform sales staff get a summary, fit and reply; no personal details sent, no organization charged', async () => {
+    await m.Product.findOrCreate({ where: { product_key: 'hr' }, defaults: { name: 'HR', description: '', status: 'available', self_service: true, template_version: 1 } });
+    const request = await m.DemoRequest.create({ topic: 'demo', product_key: 'hr', full_name: 'Ada Secret', email: 'ada@secret.example.test', company: 'Acme Clinics', team_size: '26-100', country: 'Nigeria', phone: '+234 800 000 0000', message: 'We need leave tracking for 3 sites.', source_hash: 'x' });
+    const path = `/platform/sales/requests/${request.request_id}/ai/triage`;
+    assert.equal((await call(path, 'POST', {}, viewer)).status, 403, 'read-only staff cannot triage');
+    assert.equal((await call(path, 'POST', {}, owner)).status, 403, 'organization owners are not platform staff');
+    await org.update({ settings: { ...org.settings, ai_enabled: false } }); // an organization's switch has no say over platform tasks
+    fake.script.push({ output: { summary: ' A clinic group wants leave tracking. ', fit: 'strong', fit_reason: 'HR is available and fits their size.', reply: ' Hello, thanks for asking. ' }, input_tokens: 100, output_tokens: 50 });
+    const triaged = await call(path, 'POST', {});
+    assert.equal(triaged.status, 200, JSON.stringify(triaged));
+    assert.deepEqual(triaged.data, { summary: 'A clinic group wants leave tracking.', fit: 'strong', fit_reason: 'HR is available and fits their size.', reply: 'Hello, thanks for asking.' });
+    const sent = fake.calls.at(-1).prompt;
+    assert.deepEqual(JSON.parse(sent), { topic: 'demo', product: { name: 'HR', status: 'available' }, company: 'Acme Clinics', team_size: '26-100', country: 'Nigeria', message: 'We need leave tracking for 3 sites.' });
+    assert.ok(!/Ada|secret|\+234/i.test(sent), 'no name, email or phone');
+    const row = await m.AiUsage.findOne({ where: { task_key: 'demo_triage' } });
+    assert.equal(row.organization_id, null); assert.equal(row.user_id, operator.user_id); assert.ok(Number(row.cost_usd) > 0, 'priced, so it counts towards the spend cap');
+    await org.update({ settings: { ...org.settings, ai_enabled: true } });
+    await save((next) => { next.enabled = false; });
+    assert.equal((await call(path, 'POST', {})).code, 'AI_DISABLED');
+    await save((next) => { next.enabled = true; next.spend_cap_usd = 0.000001; });
+    assert.equal((await call(path, 'POST', {})).code, 'AI_SPEND_CAP');
+    await save((next) => { next.spend_cap_usd = 50; });
+    assert.equal((await call('/platform/sales/requests/00000000-0000-4000-8000-000000000999/ai/triage', 'POST', {})).status, 404);
   });
 
   test('project tasks: a cleaned draft from the project fields; assignees only from the team, existing tasks left out', async () => {
