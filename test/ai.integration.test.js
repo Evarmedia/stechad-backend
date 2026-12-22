@@ -768,6 +768,58 @@ else {
     assert.equal(after.link.path, '/organization/settings', 'the HR policy is the next required step');
   });
 
+  test('bulk staff import: AI column matching, a dry run per row, invitations sent in batches that last 7 days', async () => {
+    const importer = require('../services/workforceImport');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const [staff, boss] = await Promise.all([as(member), as(admin)]);
+    const ctx = { organizationId: org.organization_id };
+    const step = (who, name, body) => runWithTenant(who.context, () => importer[name](who.actor, body, ctx));
+
+    const columns = [{ header: 'Work email', samples: ['ada.obi@acme.test', 'tunde@acme.test'] }, { header: 'Employee', samples: ['Ada Obi'] }, { header: 'Team', samples: ['Logistics'] }, { header: 'Mail 2', samples: [] }];
+    fake.script.push({ output: { mapping: [{ column: 0, field: 'email' }, { column: 1, field: 'full_name' }, { column: 2, field: 'department' }, { column: 3, field: 'email' }] } });
+    const matched = await step(boss, 'columns', { columns });
+    assert.deepEqual(matched, { mapping: ['email', 'full_name', 'department', ''], source: 'ai' }, 'each field once');
+    assert.doesNotMatch(fake.calls.at(-1).prompt, /ada\.obi@|tunde@/, 'sample emails are masked before the AI');
+    fake.script.push({ fail: 'unavailable' });
+    const fallback = await step(boss, 'columns', { columns });
+    assert.equal(fallback.source, 'headers'); assert.deepEqual(fallback.mapping, ['email', 'full_name', 'department', '']);
+    await assert.rejects(step(staff, 'columns', { columns }), { status: 403 }, 'staff cannot import');
+
+    await runWithTenant(boss.context, async () => { if (!await m.Department.findOne({ where: { organization_id: org.organization_id, name: 'Operations' } })) await m.Department.create({ organization_id: org.organization_id, name: 'Operations', code: 'OPSX' }); });
+    const rows = [
+      { email: 'new.one@acme.test', full_name: 'New One', department: 'operations', job_title: 'Driver' },
+      { email: 'NEW.TWO@acme.test', first_name: 'New', last_name: 'Two', role: 'staff', department: 'Logistics' },
+      { email: member.email, first_name: 'Mia' },
+      { email: 'new.one@acme.test', first_name: 'Again' },
+      { email: 'not-an-email', first_name: 'Bad' },
+      { email: 'new.three@acme.test', role: 'Astronaut' },
+    ];
+    const checked = await step(boss, 'check', { rows });
+    assert.deepEqual(checked.rows.map((row) => row.status), ['ready', 'ready', 'skip', 'skip', 'fix', 'fix']);
+    assert.deepEqual(checked.summary, { ready: 2, skip: 2, fix: 2, new_departments: ['Logistics'] });
+    assert.equal(checked.rows[0].values.department, 'Operations', 'departments match by name, any case');
+    assert.match(checked.rows[2].reason, /Already a member/); assert.match(checked.rows[3].reason, /earlier in the file/); assert.match(checked.rows[5].reason, /no "Astronaut" role/);
+    assert.equal(await m.Invite.unscoped().count({ where: { organization_id: org.organization_id, email: 'new.one@acme.test' } }), 0, 'a check changes nothing');
+
+    mail.length = 0;
+    const sent = await step(boss, 'send', { rows: rows.slice(0, 3) });
+    assert.deepEqual(sent.rows.map((row) => row.status), ['sent', 'sent', 'skipped']);
+    assert.deepEqual(sent.departments_created, ['Logistics']);
+    assert.equal(mail.length, 2, 'one invitation email each');
+    const invite = await m.Invite.unscoped().findOne({ where: { organization_id: org.organization_id, email: 'new.two@acme.test' } });
+    assert.ok(invite.expires_at - Date.now() > 6.9 * 86400000, 'import invitations last 7 days');
+    const logistics = await runWithTenant(boss.context, () => m.Department.findOne({ where: { organization_id: org.organization_id, name: 'Logistics' } }));
+    assert.equal(invite.department_id, logistics.department_id); assert.equal(logistics.code, 'LOGIST');
+    assert.deepEqual((await step(boss, 'send', { rows: rows.slice(0, 1) })).rows.map((row) => row.reason), ['An invitation is already waiting for this person.'], 'sending again skips who was invited');
+    await assert.rejects(step(boss, 'send', { rows: Array.from({ length: 26 }, (_, index) => ({ email: `p${index}@acme.test` })) }), { status: 400, message: /up to 25/ });
+
+    await step(boss, 'finish', { totals: { rows: 6, sent: 2, skipped: 2, failed: 2, departments_created: 1 } });
+    const audit = await m.AuditLog.findOne({ where: { organization_id: org.organization_id, action: 'workforce.import' } });
+    assert.deepEqual(audit.changes, { rows: 6, sent: 2, skipped: 2, failed: 2, departments_created: 1 }, 'counts only');
+    await assert.rejects(step(boss, 'finish', { totals: { rows: 'six' } }), { status: 400 });
+  });
+
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
     const { AREAS, TIME } = require('../services/ai/tasks/askData/catalog');
     const { validatePlan, runPlan, knownValues, availableAreas } = require('../services/ai/tasks/askData/query');

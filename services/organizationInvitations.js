@@ -12,7 +12,8 @@ async function requireProtectedRoleAuthority(actor, organizationId, role, transa
   if (!await runWithTenant(context, () => require('../utils/permissions').hasPermission(getHRIdentity(actor, context), 'hr.users.manage_protected', { transaction }))) throw fail('Protected HR account management is required', 403);
 }
 const hash = (token) => createHash('sha256').update(token).digest('hex');
-async function createInvitation({ actor, organizationId, input, transaction, authority }) {
+// `expiresInHours`: single invitations last 1 hour; a bulk import passes 7 days (168), since people won't all open it at once.
+async function createInvitation({ actor, organizationId, input, transaction, authority, expiresInHours = 1 }) {
   uuid(organizationId);
   const email = normalizeEmail(input.email);
   if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail('A valid email is required', 400);
@@ -42,7 +43,7 @@ async function createInvitation({ actor, organizationId, input, transaction, aut
       await invitation.update({ status: 'expired', token: null, token_hash: null }, { transaction: tx });
     }
     const token = randomBytes(32).toString('hex');
-    const invitation = await Invite.unscoped().create({ organization_id: organizationId, email, role_id: role?.role_id || null, hr_access_requested: hrIntent, membership_role: membershipRole, first_name: input.first_name, last_name: input.last_name, department_id: input.department_id || null, job_title: input.job_title || null, employee_id: hrIntent ? input.employee_id || `ST-${randomBytes(6).toString('hex')}` : null, token: null, token_hash: hash(token), sent_at: new Date(), expires_at: new Date(Date.now() + 60 * 60 * 1000), status: 'pending', invited_by_user_id: actor.user_id }, { transaction: tx });
+    const invitation = await Invite.unscoped().create({ organization_id: organizationId, email, role_id: role?.role_id || null, hr_access_requested: hrIntent, membership_role: membershipRole, first_name: input.first_name, last_name: input.last_name, department_id: input.department_id || null, job_title: input.job_title || null, employee_id: hrIntent ? input.employee_id || `ST-${randomBytes(6).toString('hex')}` : null, token: null, token_hash: hash(token), sent_at: new Date(), expires_at: new Date(Date.now() + expiresInHours * 60 * 60 * 1000), status: 'pending', invited_by_user_id: actor.user_id }, { transaction: tx });
     await audit(actor, organizationId, 'membership.invited', invitation.invite_id, { membership_role: membershipRole, hr_access_requested: hrIntent, role_id: role?.role_id || null, authority: authority === 'hr' ? 'hr' : 'organization' }, tx);
     return { invitation, token, role };
   });
