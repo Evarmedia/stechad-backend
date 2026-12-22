@@ -94,6 +94,14 @@ const actions = [
     run: async (actor) => ({ data: (await workforce.kpis(actor)).map(({ title, review, status, criteria, latestScore, currentPeriod }) => ({ title, review, status, criteria, latestScore, currentPeriod: currentPeriod?.label })) }),
   },
   {
+    name: 'hr_policy', label: 'your HR policy',
+    description: 'The organization\'s HR policy text (markdown, its own words), the person\'s leave balance and the next holidays. Use it for any question about rules, entitlements or procedures (leave, sick days, working hours, expenses, conduct). Answer only from the policy and these records and name the section you used ("Under Leave, ..."). If the policy does not cover it, say "Your HR policy doesn\'t cover this" and suggest asking HR; never guess or use general knowledge.',
+    input: none, suggestion: 'What does our policy say about sick leave?',
+    allowed: async () => true,
+    maxResult: 24000, // the whole policy (up to 20,000 characters) with the leave balance and holidays
+    run: (actor, input, ctx) => require('./policy').read(actor, ctx),
+  },
+  {
     name: 'upcoming_holidays', label: 'upcoming holidays',
     description: 'The organization\'s next 10 holidays: name, date and type.',
     input: none, suggestion: 'When is the next public holiday?',

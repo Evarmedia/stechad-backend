@@ -70,7 +70,7 @@ async function messagesToday(organizationId, userId) {
 }
 
 const parseInput = (text) => { try { const value = JSON.parse(text || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; } };
-const clip = (value) => { const text = JSON.stringify(value ?? null); return text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}… (cut short)` : text; };
+const clip = (value, max = MAX_RESULT) => { const text = JSON.stringify(value ?? null); return text.length > max ? `${text.slice(0, max)}… (cut short)` : text; };
 
 // One message: returns { reply, used: [{ action, label }], links: [{ label, path }], answers?, proposal? }. answers are
 // saved data answers (chart and table) the panel shows; the AI reads only their text. A proposal is a
@@ -107,7 +107,7 @@ async function converse({ actor, organizationId, organizationName, messages }) {
     }
     try {
       const outcome = await action.run(actor, input, { organizationId });
-      results.push({ action: action.name, input, result: clip(outcome.data) });
+      results.push({ action: action.name, input, result: clip(outcome.data, action.maxResult) });
       if (!used.some((entry) => entry.action === action.name)) used.push({ action: action.name, label: action.label });
       if (outcome.link && !links.some((link) => link.path === outcome.link.path)) links.push(outcome.link);
       if (outcome.answer) answers.push(outcome.answer);

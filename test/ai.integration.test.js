@@ -465,7 +465,7 @@ else {
     const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
     const names = async (who) => (await runWithTenant(who.context, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
 
-    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'email_work_report', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
+    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'email_work_report', 'my_leave', 'my_kpis', 'hr_policy', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
     assert.deepEqual(await names(staff), staffActions, 'staff see their own actions only: no approvals, no organization data');
     const role = await m.Role.create({ organization_id: org.organization_id, role_key: 'admin', name: 'Admin', product_key: 'hr' });
     const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: admin.user_id } });
@@ -658,6 +658,43 @@ else {
     assert.equal(blocked.status, 429); assert.match((await blocked.json()).message, /5 work reports this month/);
     assert.equal(mail.filter((entry) => entry.attachments).length, workReport.LIMIT, 'the sixth is never sent');
     await assert.rejects(within(() => workReport.draft(actor, { month }, { organizationId: org.organization_id })), { status: 429 }, 'no draft (no AI request) once the limit is reached');
+  });
+
+  test('HR policy: owners and admins save it, every member reads it, the Assistant answers from all of it', async () => {
+    const assistant = require('../services/assistant');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const ask = async (user, text) => { const who = await as(user); return runWithTenant(who.context, () => assistant.converse({ actor: who.actor, organizationId: org.organization_id, organizationName: 'AI Alpha', messages: [{ role: 'user', text }] })); };
+    const step = { output: { type: 'action', text: '', action: 'hr_policy', input_json: '{}' } };
+    const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
+    const path = `/organizations/${org.organization_id}/hr-policy`;
+
+    fake.script.push(step, reply('No HR policy is saved yet.'));
+    const none = await ask(admin, 'How many sick days do I get?');
+    assert.match(JSON.parse(fake.calls.at(-1).prompt).results[0].result, /No HR policy is saved/);
+    assert.deepEqual(none.links, [{ label: 'Add an HR policy', path: '/organization/settings' }], 'an admin is pointed to Organization settings');
+    fake.script.push(step, reply('No HR policy is saved yet.'));
+    assert.deepEqual((await ask(member, 'How many sick days do I get?')).links, [], 'staff get no settings link');
+
+    const policy = `# Leave\n\nSick leave: 10 days a year with a doctor's note after 2 days.\n\n${'Filler text for a long handbook. '.repeat(400)}\n\n## Expenses\n\nClaims within 30 days.`;
+    assert.ok(policy.length > 8000 && policy.length < 20000);
+    assert.equal((await call(path, 'PUT', { hr_policy: policy }, member)).status, 403, 'members cannot change it');
+    assert.equal((await call(path, 'PUT', { hr_policy: 'x'.repeat(20001) }, owner)).status, 400);
+    assert.equal((await call(path, 'PUT', { hr_policy: 42 }, owner)).status, 400);
+    const saved = await call(path, 'PUT', { hr_policy: `  ${policy}  ` }, admin);
+    assert.equal(saved.status, 200); assert.equal(saved.data.organization.settings.hr_policy, policy);
+    const audit = await m.AuditLog.findOne({ where: { organization_id: org.organization_id, action: 'organization.hr_policy_updated' }, order: [['occurred_at', 'DESC']] });
+    assert.deepEqual(audit.changes, { from_length: 0, to_length: policy.length }, 'the audit keeps lengths, not the text');
+    assert.equal((await call(`/organizations/${org.organization_id}`, 'GET', undefined, member)).data.organization.settings.hr_policy, policy, 'every member reads it');
+
+    fake.script.push(step, reply('Under Leave, you get 10 sick days a year.'));
+    const answer = await ask(member, 'How many sick days do I get?');
+    assert.equal(answer.reply, 'Under Leave, you get 10 sick days a year.');
+    const read = JSON.parse(JSON.parse(fake.calls.at(-1).prompt).results[0].result);
+    assert.equal(read.policy, policy, 'the whole policy reaches the AI, past the usual 8,000-character cut');
+    assert.ok('leave_balance' in read && Array.isArray(read.next_holidays));
+
+    assert.equal((await call(path, 'PUT', { hr_policy: '' }, owner)).data.organization.settings.hr_policy, undefined, 'an empty save removes it');
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
