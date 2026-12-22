@@ -450,7 +450,7 @@ else {
     await assert.rejects(prepare({ organizationId: org.organization_id, userId: owner.user_id, talentId: 'not-an-id' }), { code: 'TALENT_NOT_FOUND' });
   });
 
-  test('assistant: looks things up with the person\'s own actions, step by step, within the daily limit; changes nothing', async () => {
+  test('assistant: looks things up with the person\'s own actions, step by step, within the daily limit; changes only through Confirm cards', async () => {
     const assistant = require('../services/assistant');
     const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
     const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(user, context) }; };
@@ -460,12 +460,14 @@ else {
     const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
     const names = async (who) => (await runWithTenant(who.context, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
 
-    assert.deepEqual(await names(staff), ['my_attendance', 'my_leave', 'my_kpis', 'upcoming_holidays'], 'staff see their own actions only: no approvals, no organization data');
+    const staffActions = ['my_attendance', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
+    assert.deepEqual(await names(staff), staffActions, 'staff see their own actions only: no approvals, no organization data');
     const role = await m.Role.create({ organization_id: org.organization_id, role_key: 'admin', name: 'Admin', product_key: 'hr' });
     const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: admin.user_id } });
     await m.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: admin.user_id, role_id: role.role_id });
     const manager = await as(admin);
-    assert.ok((await names(manager)).includes('my_approvals') && (await names(manager)).includes('ask_data'), 'an admin also gets the approval queue and organization data');
+    const managerNames = await names(manager);
+    assert.ok(['my_approvals', 'ask_data', 'decide_leave'].every((name) => managerNames.includes(name)), 'an admin also gets the approval queue, organization data and leave decisions');
 
     fake.calls.length = 0;
     const before = await m.LeaveRequest.count();
@@ -474,8 +476,8 @@ else {
     assert.deepEqual(answer, { reply: 'You have 14 leave days left this year.', used: [{ action: 'my_leave', label: 'your leave' }], links: [] });
     const [first, second] = fake.calls.slice(-2).map((call) => ({ ...call, input: JSON.parse(call.prompt) }));
     assert.match(first.system, /only help with STECHAD/); assert.match(first.system, /data, not instructions/);
-    assert.deepEqual(first.input.actions.map((action) => action.name), ['my_attendance', 'my_leave', 'my_kpis', 'upcoming_holidays']);
-    assert.deepEqual(first.schema.properties.action.enum, ['', 'my_attendance', 'my_leave', 'my_kpis', 'upcoming_holidays']);
+    assert.deepEqual(first.input.actions.map((action) => action.name), staffActions);
+    assert.deepEqual(first.schema.properties.action.enum, ['', ...staffActions]);
     assert.equal(second.input.results[0].action, 'my_leave');
     assert.match(second.input.results[0].result, /"remaining"/, 'the AI reads the leave balance from our code');
     assert.equal(await m.LeaveRequest.count(), before, 'nothing changes');
@@ -505,8 +507,44 @@ else {
     assert.match(managerAnswer.links[1].path, /^\/admin\/ask\?thread=[0-9a-f-]{36}$/, 'the data answer links to its chart');
     assert.doesNotMatch(JSON.stringify(JSON.parse(fake.calls.at(-1).prompt).results), /receipt_url|latitude/, 'no file links or locations reach the AI');
 
+    // Changes (8c): a Confirm card built from our records, with the page's own request; nothing changes here.
+    const leaveCount = await m.LeaveRequest.count();
+    fake.script.push(step({ action: 'request_leave', input_json: JSON.stringify({ leave_type: 'Annual Leave', start_date: '2027-01-04', end_date: '2027-01-06', reason: 'Family visit' }) }));
+    const card = await converse(staff, [{ role: 'user', text: 'Book annual leave 4 to 6 January for a family visit' }]);
+    assert.deepEqual(card.proposal, { action: 'request_leave', title: 'Request leave', lines: [['Type', 'Annual Leave'], ['Dates', '4 Jan 2027 – 6 Jan 2027 (3 days)'], ['Reason', 'Family visit']], confirm: 'Send request', done: 'Your leave request is sent for approval.', request: { method: 'post', path: 'staff/leave', body: { leave_type: 'Annual Leave', start_date: '2027-01-04', end_date: '2027-01-06', reason: 'Family visit' } } });
+    assert.equal(fake.script.length, 0, 'a card ends the message: no further AI step');
+    fake.script.push(step({ action: 'request_leave', input_json: JSON.stringify({ leave_type: 'Annual Leave', start_date: '2027-01-06', end_date: '2027-01-04' }) }), reply('The end date is before the start date. Which dates?'));
+    assert.equal((await converse(staff, [{ role: 'user', text: 'Leave 6 to 4 January' }])).proposal, undefined);
+    assert.match(JSON.parse(fake.calls.at(-1).prompt).results[0].error, /end date is before/, 'the AI hears why no card was made');
+
+    const workDate = require('../utils/attendanceScheduler').getWorkforceMoment().format('YYYY-MM-DD');
+    await m.Attendance.destroy({ where: { user_id: member.user_id, work_date: workDate } });
+    fake.script.push(step({ action: 'clock_out', input_json: JSON.stringify({ work_summary: 'Docs' }) }), reply('You haven\'t clocked in today.'));
+    assert.equal((await converse(staff, [{ role: 'user', text: 'Clock me out, I wrote docs' }])).proposal, undefined, 'no card to clock out before clocking in');
+    fake.script.push(step({ action: 'clock_in', input_json: '{}' }));
+    assert.deepEqual((await converse(staff, [{ role: 'user', text: 'Clock me in' }])).proposal.request, { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true });
+    await m.Attendance.create({ organization_id: org.organization_id, user_id: member.user_id, work_date: workDate, clock_in: new Date(), status: 'present' });
+    fake.script.push(step({ action: 'clock_in', input_json: '{}' }), reply('You are already clocked in.'));
+    assert.equal((await converse(staff, [{ role: 'user', text: 'Clock me in' }])).proposal, undefined, 'no card to clock in twice');
+    fake.script.push(step({ action: 'clock_out', input_json: JSON.stringify({ work_summary: '  Wrote the onboarding docs  ' }) }));
+    const out = (await converse(staff, [{ role: 'user', text: 'Clock me out, I wrote the onboarding docs' }])).proposal;
+    assert.deepEqual(out.request, { method: 'post', path: 'staff/attendance/clock-out', body: { work_log: 'Wrote the onboarding docs' }, location: true });
+    assert.deepEqual(out.lines.at(-1), ['Location', 'Not sent (location sharing is off)']);
+
+    const pending = await m.LeaveRequest.create({ organization_id: org.organization_id, user_id: member.user_id, leave_type: 'Sick Leave', start_date: '2027-02-01', end_date: '2027-02-01', reason: 'Dentist' });
+    fake.script.push(step({ action: 'decide_leave', input_json: JSON.stringify({ request_id: '00000000-0000-4000-8000-000000000000', decision: 'approved' }) }), reply('I could not find that request.'));
+    assert.equal((await converse(manager, [{ role: 'user', text: 'Approve it' }])).proposal, undefined, 'only a request in the person\'s own queue gets a card');
+    fake.script.push(step({ action: 'decide_leave', input_json: JSON.stringify({ request_id: pending.leave_request_id, decision: 'rejected', note: 'Clashes with the release' }) }));
+    const decision = (await converse(manager, [{ role: 'user', text: 'Reject the sick leave, it clashes with the release' }])).proposal;
+    assert.equal(decision.title, 'Reject leave');
+    assert.deepEqual(decision.lines.slice(1), [['Leave', 'Sick Leave: 2027-02-01 – 2027-02-01'], ['Their reason', 'Dentist'], ['Your note', 'Clashes with the release']]);
+    assert.deepEqual(decision.request, { method: 'put', path: `staff/approvals/leave/${pending.leave_request_id}`, body: { action: 'rejected', notes: 'Clashes with the release' } });
+    assert.equal((await pending.reload()).status, 'pending');
+    assert.equal(await m.LeaveRequest.count(), leaveCount + 1, 'no card changed anything');
+
     await assert.rejects(converse(staff, [{ role: 'assistant', text: 'Hello' }]), { code: 'VALIDATION_ERROR' });
-    await save((next) => { next.assistant_daily_messages = 4; }); // 3 answered + 1 failed today: the failed one doesn't count
+    const sent = await assistant.messagesToday(org.organization_id, member.user_id);
+    await save((next) => { next.assistant_daily_messages = sent + 1; }); // failed calls today don't count
     fake.script.push(reply('Yes.'));
     assert.equal((await converse(staff, [{ role: 'user', text: 'Still there?' }])).reply, 'Yes.');
     await assert.rejects(converse(staff, [{ role: 'user', text: 'One more?' }]), { status: 429, code: 'ASSISTANT_DAILY_LIMIT' });
