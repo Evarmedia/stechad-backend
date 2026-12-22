@@ -18,6 +18,7 @@ const DEFAULTS = Object.freeze({
   spend_cap_usd: 50,
   legacy_cap: 50,
   default_cap: 50,
+  assistant_daily_messages: 100, // per person, Stechad Assistant
 });
 const KEYS = Object.keys(DEFAULTS);
 
@@ -51,7 +52,7 @@ function validate(config) {
     }
   }
   number(config.spend_cap_usd, 'spend_cap_usd', 1000000);
-  whole(config.legacy_cap, 'legacy_cap'); whole(config.default_cap, 'default_cap');
+  whole(config.legacy_cap, 'legacy_cap'); whole(config.default_cap, 'default_cap'); whole(config.assistant_daily_messages, 'assistant_daily_messages');
   return config;
 }
 

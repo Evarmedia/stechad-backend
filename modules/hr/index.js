@@ -5,7 +5,7 @@ const routes = Object.freeze({
   applications: 'applicationRoutes', projects: 'projectRoutes', interviews: 'interviewRoutes',
   upload: 'uploadRoutes', notifications: 'notificationRoutes', analytics: 'analyticsRoutes',
   export: 'exportRoutes', chat: 'chatRoutes', staff: 'staffRoutes',
-  'workforce/management': 'managementRoutes',
+  'workforce/management': 'managementRoutes', assistant: 'assistantRoutes',
 });
 function mountRoutes(app) {
   for (const [url, name] of Object.entries(routes)) app.use(`/api/${url}`, require(`../../routes/${name}`));
