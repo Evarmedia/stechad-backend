@@ -597,6 +597,7 @@ else {
     await assert.rejects(within(raeSelf, () => review.summaries(raeSelf.actor, { person: 'Mia' })), { status: 409 });
     await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { everyone: true })), { status: 409, message: /Only HR admins and people with direct reports/ });
     assert.equal((await within(raeSelf, () => review.summaries(raeSelf.actor, {}))).person, 'you', 'everyone can summarise their own work');
+    assert.equal((await within(raeSelf, () => review.check(raeSelf.actor, { person: 'Rae Report', month }))).person, 'you', 'your own name means you');
 
     const organization = await within(boss, () => review.check(boss.actor, { everyone: true, month }));
     assert.equal(organization.scope, 'organization');

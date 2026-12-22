@@ -65,7 +65,7 @@ async function reachable(actor) {
 }
 async function pick(actor, person) {
   const wanted = String(person || '').trim().toLowerCase();
-  if (!wanted || ['me', 'myself', 'i', 'mine'].includes(wanted)) {
+  if (!wanted || ['me', 'myself', 'i', 'mine', fullName(actor).toLowerCase()].includes(wanted)) {
     if (isSuperAdmin(actor)) throw fail('You don\'t track attendance in this organization.');
     return { id: actor.user_id, name: fullName(actor), self: true };
   }
