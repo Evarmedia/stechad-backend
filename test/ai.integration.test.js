@@ -735,6 +735,39 @@ else {
     await assert.rejects(within(staff, () => helpers.audit(staff.actor, {})), { status: 409 });
   });
 
+  test('setup checklist: owners, admins and HR admins see what is set up and what is missing, with the page to fix it', async () => {
+    const assistant = require('../services/assistant');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const [staff, boss] = await Promise.all([as(member), as(admin)]);
+    const within = (who, work) => runWithTenant(who.context, work);
+    const overview = (who) => within(who, () => assistant.overview({ actor: who.actor, organizationId: org.organization_id }));
+    const run = (who) => within(who, async () => (await assistant.actionsFor(who.actor, { organizationId: org.organization_id })).find((action) => action.name === 'setup_checklist').run(who.actor, {}, { organizationId: org.organization_id }));
+
+    assert.ok(!(await overview(staff)).actions.some((action) => action.name === 'setup_checklist'), 'staff do not get the checklist');
+    assert.ok(!(await overview(staff)).suggestions.includes('What should I set up next?'));
+    const departments = await within(boss, async () => {
+      await m.Holiday.destroy({ where: { organization_id: org.organization_id } });
+      if (!await m.Department.count({ where: { organization_id: org.organization_id } })) await m.Department.create({ organization_id: org.organization_id, name: 'Operations', code: 'OPS' });
+      return m.Department.count({ where: { organization_id: org.organization_id } });
+    });
+    assert.equal((await overview(boss)).suggestions[0], 'What should I set up next?', 'a new organization is offered the checklist first');
+
+    const before = await run(boss);
+    const item = (result, key) => result.data.items.find((entry) => entry.key === key);
+    assert.equal(item(before, 'departments').done, true); assert.equal(item(before, 'holidays').done, false);
+    assert.equal(item(before, 'departments').detail, `${departments} departments`);
+    assert.equal(item(before, 'people').done, true, 'several people are in HR already');
+    assert.equal(item(before, 'hr_policy').done, false);
+    assert.deepEqual(before.link, { label: 'Open the next step', path: '/admin/workforce' }, 'the next required step links to its page');
+
+    await within(boss, () => m.Holiday.create({ organization_id: org.organization_id, name: 'Next year', date: `${new Date().getFullYear() + 1}-01-01` }));
+    const after = await run(boss);
+    assert.equal(item(after, 'holidays').done, true); assert.equal(item(after, 'holidays').detail, '1 upcoming holidays');
+    assert.ok(!(await overview(boss)).suggestions.includes('What should I set up next?'), 'a set-up organization is not nagged');
+    assert.equal(after.link.path, '/organization/settings', 'the HR policy is the next required step');
+  });
+
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
     const { AREAS, TIME } = require('../services/ai/tasks/askData/catalog');
     const { validatePlan, runPlan, knownValues, availableAreas } = require('../services/ai/tasks/askData/query');
