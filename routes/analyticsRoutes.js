@@ -120,37 +120,8 @@ const askHandler = (action, label) => async (req, res) => {
  *         description: '{ areas[], not_in_plan[], suggestions[] }'
  *       403:
  *         description: No analytics permission, or the plan lacks analytics (FEATURE_NOT_ENTITLED)
- *   post:
- *     summary: Ask a question about the organization's HR data; returns a chart, table and summary. One AI request.
- *     tags: [Analytics]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [question]
- *             properties:
- *               question: { type: string, maxLength: 500 }
- *               thread_id: { type: string, format: uuid, description: 'Ask a follow-up in this saved thread (up to 10 questions). Without it, a new thread starts.' }
- *     responses:
- *       200:
- *         description: '{ supported: true, thread_id, entry, question, title, answer, chart, plan, explanation, result: { columns, rows, unit, truncated } } or { supported: false, question, message, suggestions[] }'
- *       400:
- *         description: Invalid question or thread too long (VALIDATION_ERROR)
- *       403:
- *         description: No analytics permission, plan without analytics or AI, or AI turned off by the organization
- *       409:
- *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
- *       502:
- *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
- *       503:
- *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
  */
 router.get('/ask', askHandler(askData.overview, 'Ask your data overview'));
-router.post('/ask', askHandler(askData.ask, 'Ask your data'));
 /**
  * @swagger
  * /analytics/ask/threads:

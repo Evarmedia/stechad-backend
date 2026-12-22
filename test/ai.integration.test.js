@@ -505,9 +505,14 @@ else {
     fake.script.push(step({ action: 'my_approvals', input_json: '{}' }), step({ action: 'ask_data', input_json: JSON.stringify({ question: 'Leave days since November?' }) }), { output: plan }, { output: { answer: '12 leave days.' } }, step({ action: 'my_approvals', input_json: '{}' }), reply('Nothing waits for you, and 12 leave days were taken.'));
     const managerAnswer = await converse(manager, [{ role: 'user', text: 'Anything to approve, and how much leave was taken since November?' }]);
     assert.deepEqual(managerAnswer.used.map((entry) => entry.action), ['my_approvals', 'ask_data']);
-    assert.equal(managerAnswer.links.length, 2, 'looking twice gives one link');
-    assert.equal(managerAnswer.links[0].path, '/approvals');
-    assert.match(managerAnswer.links[1].path, /^\/admin\/ask\?thread=[0-9a-f-]{36}$/, 'the data answer links to its chart');
+    assert.deepEqual(managerAnswer.links, [{ label: 'Open approvals', path: '/approvals' }], 'looking twice gives one link');
+    const [data] = managerAnswer.answers;
+    assert.equal(managerAnswer.answers.length, 1);
+    assert.match(data.thread_id, /^[0-9a-f-]{36}$/); assert.equal(data.entry, 0);
+    assert.deepEqual([data.title, data.answer, data.chart, data.full_size], ['Leave days', '12 leave days.', 'table', true], 'the panel gets the saved answer with its chart');
+    assert.ok(Array.isArray(data.result.rows) && data.result.columns.length > 0);
+    const aiRead = JSON.parse(fake.calls.at(-1).prompt).results.find((result) => result.action === 'ask_data').result;
+    assert.doesNotMatch(aiRead, /rows|columns/, 'the AI reads only the text answer, not the table');
     assert.doesNotMatch(JSON.stringify(JSON.parse(fake.calls.at(-1).prompt).results), /receipt_url|latitude/, 'no file links or locations reach the AI');
 
     // Changes (8c): a Confirm card built from our records, with the page's own request; nothing changes here.
