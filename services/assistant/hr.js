@@ -123,7 +123,7 @@ const actions = [
     },
   },
   {
-    name: 'decide_leave', label: 'a leave decision',
+    name: 'decide_leave', label: 'leave decisions',
     description: 'Changes: approves or rejects a leave request waiting for this person, with an optional note. Use the id from my_approvals. Only leave: expenses and invoices are decided on the approvals page. Shows a Confirm card.',
     input: { type: 'object', additionalProperties: false, required: ['request_id', 'decision'], properties: { request_id: { type: 'string' }, decision: { type: 'string', enum: ['approved', 'rejected'] }, note: { type: 'string', maxLength: 1000 } } },
     allowed: (actor) => hasPermission(actor, 'approve_leave'), // as the approval route for leave

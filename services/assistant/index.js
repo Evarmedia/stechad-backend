@@ -119,7 +119,7 @@ async function converse({ actor, organizationId, organizationName, messages }) {
 // What the panel needs before the first message: whether the person can use it, and a few starters.
 async function overview({ actor, organizationId }) {
   const actions = await actionsFor(actor, { organizationId });
-  return { actions: actions.map((action) => ({ name: action.name, label: action.label, product: action.product })), suggestions: actions.flatMap((action) => action.suggestion ? [action.suggestion] : []).slice(0, 4) };
+  return { actions: actions.map((action) => ({ name: action.name, label: action.label, product: action.product, changes: Boolean(action.propose) })), suggestions: actions.flatMap((action) => action.suggestion ? [action.suggestion] : []).slice(0, 4) };
 }
 
 module.exports = { converse, overview, actionsFor, messagesToday, MAX_STEPS };
