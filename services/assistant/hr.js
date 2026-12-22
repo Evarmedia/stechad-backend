@@ -102,6 +102,21 @@ const actions = [
     run: (actor, input, ctx) => require('./policy').read(actor, ctx),
   },
   {
+    name: 'explain_access', label: 'roles and permissions',
+    description: 'Explains access from the organization\'s role and permission records. No input: the person\'s own role and permissions, and for HR admins every role with its permissions and head count (for "who can approve expenses?"). person: a name (HR admins only, anyone else can ask about themselves). role: a role name, for "what can a Project Manager do?". Answer from these records only. To suggest a change, say it in words ("give Team Leads the Approve leave permission"); you cannot change roles or permissions.',
+    input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, role: { type: 'string' } } },
+    suggestion: 'What can I do in Stechad?',
+    allowed: async () => true,
+    run: (actor, input) => require('./admin').access(actor, input),
+  },
+  {
+    name: 'explain_audit_log', label: 'the audit log',
+    description: 'Reads this organization\'s audit log (last 90 days, newest first, up to 50 entries) for HR admins: who did what, to whom, when, with old and new values. Filters: person (actor or the person affected), action (words such as "role", "leave", "settings", "invited"), from and to (YYYY-MM-DD). Explain in plain words and never invent entries; if more_exist is true, say there are more and suggest narrowing it.',
+    input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, action: { type: 'string' }, from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD' } } },
+    allowed: async (actor) => hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']),
+    run: (actor, input) => require('./admin').audit(actor, input),
+  },
+  {
     name: 'upcoming_holidays', label: 'upcoming holidays',
     description: 'The organization\'s next 10 holidays: name, date and type.',
     input: none, suggestion: 'When is the next public holiday?',
