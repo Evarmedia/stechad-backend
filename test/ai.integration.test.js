@@ -465,7 +465,7 @@ else {
     const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
     const names = async (who) => (await runWithTenant(who.context, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
 
-    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'email_work_report', 'my_leave', 'my_kpis', 'hr_policy', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
+    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'email_work_report', 'my_leave', 'my_kpis', 'hr_policy', 'explain_access', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
     assert.deepEqual(await names(staff), staffActions, 'staff see their own actions only: no approvals, no organization data');
     const role = await m.Role.create({ organization_id: org.organization_id, role_key: 'admin', name: 'Admin', product_key: 'hr' });
     const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: admin.user_id } });
@@ -695,6 +695,44 @@ else {
     assert.ok('leave_balance' in read && Array.isArray(read.next_holidays));
 
     assert.equal((await call(path, 'PUT', { hr_policy: '' }, owner)).data.organization.settings.hr_policy, undefined, 'an empty save removes it');
+  });
+
+  test('access and audit helpers: your own access for everyone, any role or person and the audit log for HR admins', async () => {
+    const helpers = require('../services/assistant/admin');
+    const assistant = require('../services/assistant');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const [staff, boss] = await Promise.all([as(member), as(admin)]);
+    const within = (who, work) => runWithTenant(who.context, work);
+    const names = async (who) => (await within(who, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
+
+    assert.ok(!(await names(staff)).includes('explain_audit_log'), 'staff cannot read the audit log');
+    assert.ok((await names(boss)).includes('explain_audit_log'));
+    const own = await within(staff, () => helpers.access(staff.actor, {}));
+    assert.equal(own.data.person.name, 'you'); assert.ok(own.data.person.permissions.includes('Submit expenses'), 'permissions come back as their labels');
+    assert.equal(own.data.roles, undefined); assert.equal(own.link, undefined, 'staff get no roles page link');
+    await assert.rejects(within(staff, () => helpers.access(staff.actor, { person: 'Rae Report' })), { status: 409, message: /your own access/ });
+
+    const everyone = await within(boss, () => helpers.access(boss.actor, {}));
+    const staffRole = everyone.data.roles.find((entry) => entry.key === 'staff');
+    assert.ok(staffRole.people >= 2 && staffRole.permissions.includes('Submit expenses'), 'HR admins see every role, its permissions and head count');
+    assert.ok(!everyone.data.roles.some((entry) => entry.key === 'super_admin'));
+    assert.deepEqual(everyone.link, { label: 'Open roles and permissions', path: '/admin/roles' });
+    assert.equal((await within(boss, () => helpers.access(boss.actor, { person: 'Rae' }))).data.person.name, 'Rae Report');
+    assert.equal((await within(boss, () => helpers.access(boss.actor, { role: 'staff' }))).data.role.name, staffRole.name);
+    await assert.rejects(within(boss, () => helpers.access(boss.actor, { role: 'Astronaut' })), { status: 409, message: /no "Astronaut" role/ });
+
+    await m.AuditLog.create({ organization_id: org.organization_id, actor_user_id: admin.user_id, action: 'test.secret_change', target_type: 'User', target_id: member.user_id, changes: { role: { from: 'staff', to: 'admin' }, password_hash: 'x', nested: { refresh_token: 'y', note: 'kept' } } });
+    await m.AuditLog.create({ organization_id: org.organization_id, actor_user_id: admin.user_id, action: 'test.old_change', target_type: 'User', occurred_at: new Date(Date.now() - 100 * 86400000) });
+    await m.AuditLog.create({ organization_id: other.organization_id, actor_user_id: owner.user_id, action: 'test.secret_change', target_type: 'User' });
+    const log = await within(boss, () => helpers.audit(boss.actor, { action: 'secret change' }));
+    assert.equal(log.data.shown, 1, 'only this organization');
+    assert.deepEqual(log.data.entries[0].changes, { role: { from: 'staff', to: 'admin' }, nested: { note: 'kept' } }, 'secret-looking fields are removed');
+    assert.equal(log.data.entries[0].target, 'Mia Member');
+    assert.equal((await within(boss, () => helpers.audit(boss.actor, { action: 'old_change' }))).data.shown, 0, 'older than 90 days is out of reach');
+    assert.ok((await within(boss, () => helpers.audit(boss.actor, { person: 'Mia Member' }))).data.entries.some((entry) => entry.action === 'test.secret_change'), 'a person filter matches the person affected');
+    await assert.rejects(within(boss, () => helpers.audit(boss.actor, { from: 'yesterday' })), { status: 409, message: /YYYY-MM-DD/ });
+    await assert.rejects(within(staff, () => helpers.audit(staff.actor, {})), { status: 409 });
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
