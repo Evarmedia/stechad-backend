@@ -45,7 +45,7 @@ A `document` task reads one uploaded file: `run(task, input, { organizationId, u
 
 Caps apply only when `BILLING_ENFORCED=true`.
 
-The platform-wide spend cap (`spend_cap_usd`, starting at $50) counts calendar months in UTC. Platform super admins get an email once at 80% and once at 100%. At 100%, AI pauses for every organization. Spend is estimated from each model slot's price, so free tiers priced at 0 never reach the cap. **Set real prices before using paid keys.**
+The platform-wide spend cap (`spend_cap_usd`, starting at $50) counts calendar months in UTC. Platform super admins get an email once at 80% and once at 100%. At 100%, AI requests pause for every organization until next month; the AI buttons stay visible and say so when used. Only the master switch (`enabled`) hides AI everywhere. Spend is estimated from each model slot's price, so free tiers priced at 0 never reach the cap. **Set real prices before using paid keys.**
 
 ## Settings
 

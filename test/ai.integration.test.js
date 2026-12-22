@@ -131,6 +131,7 @@ else {
   test('the platform master switch stops every AI action', async () => {
     await save((next) => { next.enabled = false; });
     await rejectsWith(runFor(), 'AI_DISABLED');
+    assert.equal((await call(`/organizations/${org.organization_id}/ai`, 'GET', undefined, member)).data.platform_enabled, false);
     await save((next) => { next.enabled = true; });
   });
 
@@ -589,6 +590,8 @@ else {
     assert.equal(mail.length, 1, 'the 80% alert is sent once a month');
     await save((next) => { next.spend_cap_usd = spent; });
     await rejectsWith(runFor(), 'AI_SPEND_CAP');
+    const paused = (await call(`/organizations/${org.organization_id}/ai`, 'GET', undefined, member)).data;
+    assert.equal(paused.platform_enabled, true, 'a reached cap is not the master switch'); assert.equal(paused.spend_paused, true);
     await ai.checkSpend(settings);
     assert.equal(mail.at(-1).subject, 'AI is paused: the monthly spend cap is reached');
     await save((next) => { next.spend_cap_usd = 50; });

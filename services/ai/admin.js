@@ -56,8 +56,9 @@ async function organizationView(actor, organizationId) {
   return {
     enabled: membership.organization.settings?.ai_enabled !== false,
     can_manage: ['owner', 'admin'].includes(membership.membership_role),
-    // Off or paused by STECHAD: the master switch, or this month's spend cap reached.
-    platform_enabled: settings.enabled && await ai.monthSpend() < settings.spend_cap_usd,
+    // STECHAD's master switch hides AI everywhere; a reached spend cap only pauses requests until next month.
+    platform_enabled: settings.enabled,
+    spend_paused: await ai.monthSpend() >= settings.spend_cap_usd,
     included,
     allowance: allowance && { used: allowance.used, limit: allowance.limit, period_end: allowance.period_end },
   };
