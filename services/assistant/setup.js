@@ -2,7 +2,7 @@
 // computed from records, each item with the page that fixes it. Read-only.
 const { hasHRCapability } = require('../../utils/permissions');
 
-const PAGES = { workforce: '/admin/workforce', roles: '/admin/roles', settings: '/organization/settings', billing: '/organization/billing' };
+const PAGES = { workforce: '/admin/workforce', settings: '/organization/settings', billing: '/organization/billing' };
 const CORE = ['departments', 'holidays', 'people']; // missing any of these = a new organization: show the starter suggestion
 
 // Owners and admins of the organization, and HR admins, set an organization up.
@@ -11,7 +11,7 @@ async function canSetUp(actor, organizationId) {
   return ['owner', 'admin'].includes(membership?.membership_role) || hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
 }
 
-async function checklist(organizationId) {
+async function checklist(organizationId, rolesPage = '/admin/workforce?tab=permissions') {
   const { Department, Holiday, Role, User } = require('../hrModels');
   const { Organization, Invite, BillingSubscription } = require('../../models');
   const today = new Date().toISOString().slice(0, 10);
@@ -32,7 +32,7 @@ async function checklist(organizationId) {
     item('people', people.length > 1 || invites > 0, `${people.length} people in HR, ${invites} invitations waiting`, PAGES.workforce),
     item('line_managers', people.length <= 1 || noManager < people.length, noManager ? `${noManager} of ${people.length} people have no line manager (top managers need none)` : 'Everyone has a line manager', PAGES.workforce),
     item('leave_allowances', onDefault === 0, onDefault ? `${onDefault} people use the default 20 days` : 'Every allowance is set', PAGES.workforce, true),
-    item('custom_roles', customRoles > 0, customRoles ? `${customRoles} custom roles` : 'Only the default roles', PAGES.roles, true),
+    item('custom_roles', customRoles > 0, customRoles ? `${customRoles} custom roles` : 'Only the default roles', rolesPage, true),
     item('hr_policy', Boolean(organization?.settings?.hr_policy), organization?.settings?.hr_policy ? 'Saved' : 'Not added, so the Assistant cannot answer policy questions', PAGES.settings),
     item('ai', ai, ai ? 'On for this organization' : 'Turned off for this organization', PAGES.settings, true),
     item('billing', ['active', 'trialing'].includes(subscription?.status), subscription ? `HR plan ${subscription.status}${subscription.trial_end && subscription.status === 'trialing' ? `, trial ends ${subscription.trial_end.toISOString().slice(0, 10)}` : ''}` : 'No HR subscription', PAGES.billing),
@@ -40,7 +40,7 @@ async function checklist(organizationId) {
 }
 
 async function setup(actor, input, { organizationId }) {
-  const items = await checklist(organizationId);
+  const items = await checklist(organizationId, await require('./admin').rolesPage(actor));
   const next = items.find((entry) => !entry.done && !entry.optional) || items.find((entry) => !entry.done);
   return { data: { items, missing: items.filter((entry) => !entry.done).length }, ...(next ? { link: { label: 'Open the next step', path: next.page } } : {}) };
 }
