@@ -54,6 +54,22 @@ const actions = [
     },
   },
   {
+    name: 'attendance_check', label: 'attendance patterns',
+    description: 'Checks attendance in a month against fixed rules: late (clock-in from 09:00) on 3 or more days, 2 or more automatic or forgotten clock-outs, absences (weekdays with no record that are not a holiday or approved leave), days under 4 or over 12 hours, and work on weekends or holidays (a note, not a problem). Leave person empty for the person themselves, or give a name; set everyone to true for their direct reports, or for HR admins the people with the most flags in the organization. month is YYYY-MM, default this month. Explain only what is flagged, plainly and in order of importance; never judge, guess reasons or rate the person.',
+    input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, everyone: { type: 'boolean' }, month: { type: 'string', description: 'YYYY-MM' } } },
+    suggestion: 'Anything unusual in my attendance this month?',
+    allowed: async (actor) => !isSuperAdmin(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']), // who may be checked is decided per person inside (Q3)
+    run: async (actor, input) => ({ data: await require('./attendance').check(actor, input) }),
+  },
+  {
+    name: 'work_summary', label: 'work summaries',
+    description: 'A month of the daily work summaries written at clock-out, for a recap (default last month; month is YYYY-MM). Leave person empty for the person themselves, or give the name of a direct report (HR admins: anyone). Write: days worked and total hours, then 3 to 5 bullets of the main work and themes, then the days with no work summary. Neutral and factual; never rate or judge performance. Use the third person about someone else.',
+    input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, month: { type: 'string', description: 'YYYY-MM' } } },
+    suggestion: 'Summarise my work last month',
+    allowed: async (actor) => !isSuperAdmin(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']),
+    run: async (actor, input) => ({ data: await require('./attendance').summaries(actor, input) }),
+  },
+  {
     name: 'my_leave', label: 'your leave',
     description: 'The person\'s leave balance for this year (allowance, used, remaining days) and their 10 most recent leave requests with status.',
     input: none, suggestion: 'How many leave days do I have left?',
