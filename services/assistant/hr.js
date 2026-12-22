@@ -1,6 +1,11 @@
 // HR actions for the Stechad Assistant. Each: name, label (shown as "Looked at …"), description and input
-// (JSON Schema) for the AI, allowed(actor, ctx) (the same checks as the HR routes), run(actor, input, ctx)
-// -> { data, link? }. data is what the AI reads: only the fields an answer needs, never locations or file links.
+// (JSON Schema) for the AI, allowed(actor, ctx) (the same checks as the HR routes), and either
+// run(actor, input, ctx) -> { data, link? } for looking things up (data is what the AI reads: only the fields an
+// answer needs, never locations or file links), or propose(actor, input, ctx) -> a Confirm card for changes (8c):
+// { title, lines: [[label, value]], confirm, done, request: { method, path, body, location? } }. The card is
+// built from our records, never the AI's words, and nothing changes here: Confirm sends `request`, the same
+// request the page's own button sends, so the route's checks, notifications and logs run as usual (Q66).
+const moment = require('moment');
 const workforce = require('../workforceActions');
 const { hasPermission, hasHRCapability } = require('../../utils/permissions');
 const { isSuperAdmin } = require('../../utils/personalWorkforce');
@@ -9,6 +14,14 @@ const none = { type: 'object', additionalProperties: false, properties: {} };
 const recent = (rows, count) => rows.slice(0, count);
 // requireAccess answers null when billing isn't enforced and throws when the plan lacks the feature.
 const planHas = (organizationId, feature) => require('../billing/subscriptions').requireAccess(organizationId, 'hr', { feature }).then(() => true);
+const fail = (message) => Object.assign(new Error(message), { status: 409 }); // the AI reads the message and tells the person
+const LEAVE_TYPES = ['Annual Leave', 'Sick Leave', 'Study Leave', 'Compassionate Leave']; // the leave page's options
+const day = { type: 'string', description: 'YYYY-MM-DD' };
+const sharesLocation = async (actor) => {
+  const user = await require('../hrModels').User.findByPk(actor.user_id, { attributes: ['location_sharing_enabled'] });
+  return ['Location', user?.location_sharing_enabled ? 'Sent, as with the button' : 'Not sent (location sharing is off)']; // the panel sends it on the button's rule: sharing on
+};
+const today = async (actor) => (await workforce.attendance(actor)).summary.today;
 
 const actions = [
   {
@@ -53,7 +66,7 @@ const actions = [
     allowed: async (actor) => (await Promise.all(['approve_leave', 'approve_expenses', 'verify_receipts', 'approve_invoices'].map((key) => hasPermission(actor, key)))).some(Boolean), // as GET /staff/approvals
     run: async (actor) => {
       const items = await workforce.approvalQueue(actor);
-      return { data: { total: items.length, items: recent(items, 20).map(({ type, owner, item, status, actions: decisions, description }) => ({ type, owner, item, status, decisions, description })) }, link: { label: 'Open approvals', path: '/approvals' } };
+      return { data: { total: items.length, items: recent(items, 20).map(({ id, type, owner, item, status, actions: decisions, description }) => ({ id, type, owner, item, status, decisions, description })) }, link: { label: 'Open approvals', path: '/approvals' } };
     },
   },
   {
@@ -66,7 +79,59 @@ const actions = [
     run: async (actor, { question }, { organizationId }) => {
       const answer = await require('../ai/tasks/askData').ask({ organizationId, userId: actor.user_id, body: { question } });
       if (!answer.supported) return { data: { answered: false, reason: answer.message, suggestions: answer.suggestions } };
-      return { data: { answered: true, title: answer.title, answer: answer.answer }, link: { label: 'Open the chart', path: `/admin/ask?thread=${answer.thread_id}` } };
+      // The chart page sits in the admin area: link it only for people who can open it (Q70).
+      const canOpen = await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
+      return { data: { answered: true, title: answer.title, answer: answer.answer }, ...(canOpen && { link: { label: 'Open the chart', path: `/admin/ask?thread=${answer.thread_id}` } }) };
+    },
+  },
+  {
+    name: 'clock_in', label: 'clocking in',
+    description: 'Changes: clocks the person in for today. Shows them a Confirm card; nothing happens until they confirm.',
+    input: none,
+    allowed: async (actor) => !isSuperAdmin(actor), // as the clock-in route
+    propose: async (actor) => {
+      if ((await today(actor))?.clockIn) throw fail('The person has already clocked in today.');
+      return { title: 'Clock in', lines: [['When', `Now (${require('../../utils/attendanceScheduler').getWorkforceMoment().format('HH:mm')})`], await sharesLocation(actor)], confirm: 'Clock in', done: 'You\'re clocked in.', request: { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true } };
+    },
+  },
+  {
+    name: 'clock_out', label: 'clocking out',
+    description: 'Changes: clocks the person out for today with their work summary, which is required: if they have not said what they worked on today, ask them first and use their own words. Shows a Confirm card.',
+    input: { type: 'object', additionalProperties: false, required: ['work_summary'], properties: { work_summary: { type: 'string', minLength: 1, maxLength: 2000 } } },
+    allowed: async (actor) => !isSuperAdmin(actor),
+    propose: async (actor, { work_summary }) => {
+      const summary = work_summary.trim();
+      if (!summary) throw fail('A work summary is required: ask the person what they worked on today.');
+      const entry = await today(actor);
+      if (!entry?.clockIn) throw fail('The person has not clocked in today.');
+      if (!entry.isOpen) throw fail('The person has already clocked out today.');
+      return { title: 'Clock out', lines: [['Clocked in', entry.clockIn], ['Work summary', summary], await sharesLocation(actor)], confirm: 'Clock out', done: 'You\'re clocked out and your work summary is saved.', request: { method: 'post', path: 'staff/attendance/clock-out', body: { work_log: summary }, location: true } };
+    },
+  },
+  {
+    name: 'request_leave', label: 'requesting leave',
+    description: `Changes: sends a leave request for the person. Types: ${LEAVE_TYPES.join(', ')}. Ask for the type and dates if they are not clear. Shows a Confirm card.`,
+    input: { type: 'object', additionalProperties: false, required: ['leave_type', 'start_date', 'end_date'], properties: { leave_type: { type: 'string', enum: LEAVE_TYPES }, start_date: day, end_date: day, reason: { type: 'string', maxLength: 1000 } } },
+    allowed: async () => true, // as the leave route
+    propose: async (actor, { leave_type, start_date, end_date, reason = '' }) => {
+      const start = moment(start_date, 'YYYY-MM-DD', true), end = moment(end_date, 'YYYY-MM-DD', true);
+      if (!start.isValid() || !end.isValid()) throw fail('Leave dates must be real dates in YYYY-MM-DD.');
+      if (end.isBefore(start)) throw fail('The end date is before the start date.');
+      const days = end.diff(start, 'days') + 1; // counted as the leave balance counts them
+      const dates = start_date === end_date ? start.format('D MMM YYYY') : `${start.format('D MMM YYYY')} – ${end.format('D MMM YYYY')}`;
+      return { title: 'Request leave', lines: [['Type', leave_type], ['Dates', `${dates} (${days} day${days === 1 ? '' : 's'})`], ...(reason.trim() ? [['Reason', reason.trim()]] : [])], confirm: 'Send request', done: 'Your leave request is sent for approval.', request: { method: 'post', path: 'staff/leave', body: { leave_type, start_date, end_date, reason: reason.trim() } } };
+    },
+  },
+  {
+    name: 'decide_leave', label: 'leave decisions',
+    description: 'Changes: approves or rejects a leave request waiting for this person, with an optional note. Use the id from my_approvals. Only leave: expenses and invoices are decided on the approvals page. Shows a Confirm card.',
+    input: { type: 'object', additionalProperties: false, required: ['request_id', 'decision'], properties: { request_id: { type: 'string' }, decision: { type: 'string', enum: ['approved', 'rejected'] }, note: { type: 'string', maxLength: 1000 } } },
+    allowed: (actor) => hasPermission(actor, 'approve_leave'), // as the approval route for leave
+    propose: async (actor, { request_id, decision, note = '' }) => {
+      const item = (await workforce.approvalQueue(actor)).find((entry) => entry.type === 'leave' && entry.id === request_id);
+      if (!item) throw fail('That leave request is not waiting for this person. Look at my_approvals for the ids.');
+      const verb = decision === 'approved' ? 'Approve' : 'Reject';
+      return { title: `${verb} leave`, lines: [['From', item.owner], ['Leave', item.item], ...(item.description ? [['Their reason', item.description]] : []), ...(note.trim() ? [['Your note', note.trim()]] : [])], confirm: verb, done: `Leave ${decision}. ${item.owner} has been told.`, request: { method: 'put', path: `staff/approvals/leave/${request_id}`, body: { action: decision, notes: note.trim() } } };
     },
   },
 ];
