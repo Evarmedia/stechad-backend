@@ -55,6 +55,9 @@ else {
     await require('../migrations/20261221100000-ai-ask-threads').up(db.getQueryInterface());
     for (let run = 0; run < 2; run += 1) await require('../migrations/20261221110000-ai-ask-pins').up(db.getQueryInterface());
     await require('../migrations/20261220100000-ai-foundation').up(db.getQueryInterface());
+    // The usage table's check as production had it (product billing migration), then the fix that adds hr.ai.
+    await db.query(`ALTER TABLE "${schema}".billing_usage_events ADD CONSTRAINT billing_usage_events_valid CHECK (quantity>0 AND feature_key IN ('hr.projects','hr.recruitment') AND period_end>period_start)`);
+    for (let run = 0; run < 2; run += 1) await require('../migrations/20261222100000-ai-usage-meter').up(db.getQueryInterface());
     [operator, viewer, owner, admin, member] = await Promise.all(['operator', 'viewer', 'owner', 'admin', 'member'].map((name) => identity(`${name}@ai.example.test`)));
     org = await m.Organization.create({ name: 'AI Alpha', slug: 'ai-alpha' }); other = await m.Organization.create({ name: 'AI Beta', slug: 'ai-beta' });
     for (const [user, membership_role] of [[owner, 'owner'], [admin, 'admin'], [member, 'member']]) await m.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id, membership_role });
