@@ -9,7 +9,7 @@ const AiSettings = sequelize.define('AiSettings', {
 }, { tableName: 'ai_settings', createdAt: 'created_at', updatedAt: 'updated_at' });
 const AiUsage = sequelize.define('AiUsage', {
   usage_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
-  organization_id: { type: DataTypes.UUID, allowNull: false },
+  organization_id: { type: DataTypes.UUID, allowNull: true }, // null for platform staff tasks
   user_id: { type: DataTypes.UUID, allowNull: true },
   task_key: { type: DataTypes.STRING(60), allowNull: false },
   provider_key: { type: DataTypes.STRING(30), allowNull: true },
