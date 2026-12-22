@@ -136,6 +136,25 @@ else {
     await save((next) => { next.enabled = true; });
   });
 
+  test('project tasks: a cleaned draft from the project fields; assignees only from the team, existing tasks left out', async () => {
+    const { draft } = require('../services/ai/tasks/projectTasks');
+    const req = { organizationId: org.organization_id, userId: member.user_id, body: { title: 'Warehouse app', description: 'Stock tracking for two sites', deadline: '2027-03-01', team: ['Ada Obi', ' Tunde '], existing_tasks: ['Kick-off meeting'] } };
+    fake.script.push({ output: { tasks: [
+      { title: ' Design:  draft the screens ', assignee: 'ada obi' }, { title: 'Design: draft the screens', assignee: '' },
+      { title: 'Kick-off meeting', assignee: 'Tunde' }, { title: 'Build the stock API', assignee: 'Someone Else' }, { title: '', assignee: 'Tunde' },
+      ...Array.from({ length: 14 }, (_, index) => ({ title: `Task ${index}`, assignee: '' })),
+    ] }, input_tokens: 10, output_tokens: 10 });
+    const { tasks } = await draft(req);
+    assert.equal(tasks.length, 12);
+    assert.deepEqual(tasks.slice(0, 2), [{ title: 'Design: draft the screens', status: 'pending', assignee: 'Ada Obi' }, { title: 'Build the stock API', status: 'pending', assignee: '' }]);
+    const sent = JSON.parse(fake.calls.at(-1).prompt);
+    assert.deepEqual(Object.keys(sent).sort(), ['deadline', 'description', 'existing_tasks', 'organization', 'team', 'title']);
+    assert.deepEqual(sent.team, ['Ada Obi', 'Tunde']);
+    await assert.rejects(draft({ ...req, body: { description: 'x' } }), { code: 'VALIDATION_ERROR', message: /project title/ });
+    await assert.rejects(draft({ ...req, body: { title: 'x', deadline: 'soon' } }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
+  });
+
   test('job draft: a recruiter gets a cleaned draft built from the job fields and the organization name only', async () => {
     const { draft } = require('../services/ai/tasks/jobDescription');
     const req = { organizationId: org.organization_id, userId: member.user_id, body: { title: 'Payments engineer', location: 'Lagos', notes: 'Must know Paystack', skill_options: ['Node.js', 'PostgreSQL', 'Go'] } };
