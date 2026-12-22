@@ -20,6 +20,7 @@ const protectedRoute = (method, path, permission, handler, status = 200) => rout
 }));
 protectedRoute('get', '/organizations', 'platform.organizations.read', (req) => admin.organizations(req.query));
 protectedRoute('patch', '/organizations/:organizationId', 'platform.organizations.manage', admin.updateOrganization);
+protectedRoute('get', '/accounts-to-watch', 'platform.organizations.read', () => require('../services/accountSignals').accountsToWatch());
 protectedRoute('get', '/users', 'platform.users.read', (req) => admin.users(req.query));
 protectedRoute('patch', '/users/:userId', 'platform.users.manage', admin.updateUser);
 protectedRoute('get', '/roles', 'platform.grants.read', admin.roleCatalog);
