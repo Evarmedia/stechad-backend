@@ -291,6 +291,48 @@ router.post('/', authorizePermission('create_projects'), createProject);
 
 /**
  * @swagger
+ * /projects/ai/tasks:
+ *   post:
+ *     summary: Draft project tasks with AI from the project form's fields; saves nothing
+ *     tags: [Projects]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [title]
+ *             properties:
+ *               title: { type: string, maxLength: 200 }
+ *               description: { type: string, maxLength: 4000 }
+ *               start_date: { type: string, format: date }
+ *               deadline: { type: string, format: date }
+ *               team: { type: array, items: { type: string }, description: The project's team names; the only allowed assignees }
+ *               existing_tasks: { type: array, items: { type: string }, description: Task titles already on the project, left out of the draft }
+ *     responses:
+ *       200:
+ *         description: Up to 12 tasks ({ title, status pending, assignee }); counts as one AI request
+ *       400:
+ *         description: Invalid input (VALIDATION_ERROR)
+ *       403:
+ *         description: No project access, plan without AI, or AI turned off by the organization
+ *       409:
+ *         description: AI requests for this billing period are used up (AI_QUOTA_EXHAUSTED, with retry_at)
+ *       502:
+ *         description: The AI answer could not be used (AI_OUTPUT_INVALID)
+ *       503:
+ *         description: AI paused or unavailable (AI_DISABLED, AI_SPEND_CAP, AI_UNAVAILABLE)
+ */
+router.post('/ai/tasks', projectReader, async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/projectTasks').draft({ organizationId: req.tenant?.organizationId, userId: req.user.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error('Project task draft failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The tasks could not be drafted. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
+
+/**
+ * @swagger
  * /projects/{projects_id}:
  *   put:
  *     summary: Update project details
