@@ -1,7 +1,8 @@
 // HR actions for the Stechad Assistant. Each: name, label (shown as "Looked at …"), description and input
 // (JSON Schema) for the AI, allowed(actor, ctx) (the same checks as the HR routes), and either
 // run(actor, input, ctx) -> { data, link? } for looking things up (data is what the AI reads: only the fields an
-// answer needs, never locations or file links), or propose(actor, input, ctx) -> a Confirm card for changes (8c):
+// answer needs, never locations or file links; `answer` is a saved data answer the panel shows with its chart and
+// table, never sent to the AI), or propose(actor, input, ctx) -> a Confirm card for changes (8c):
 // { title, lines: [[label, value]], confirm, done, request: { method, path, body, location? } }. The card is
 // built from our records, never the AI's words, and nothing changes here: Confirm sends `request`, the same
 // request the page's own button sends, so the route's checks, notifications and logs run as usual (Q66).
@@ -24,6 +25,23 @@ const sharesLocation = async (actor) => {
 const today = async (actor) => (await workforce.attendance(actor)).summary.today;
 
 const actions = [
+  {
+    name: 'ask_data', label: 'your organization\'s data',
+    description: 'Answers a question about the organization\'s HR data in totals (headcount, leave, attendance, expenses, hiring and similar; never about one named person). The person sees the chart and table under your reply, so keep your reply to the main finding. Pass one standalone question in the person\'s words, including any period, grouping or filter from earlier in the conversation (for example "Leave days by department this year"); ask again for a follow-up.',
+    input: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } },
+    suggestion: 'How many leave days were taken last month?',
+    // The Ask your data page's checks: hr.analytics (admins before product access is enforced) and a plan with analytics and AI.
+    allowed: async (actor, { organizationId }) => await hasHRCapability(actor, 'hr.analytics', ['admin', 'super_admin']) && Boolean(await require('../ai/tasks/askData').access(organizationId)),
+    run: async (actor, { question }, { organizationId }) => {
+      const answer = await require('../ai/tasks/askData').ask({ organizationId, userId: actor.user_id, body: { question } });
+      if (!answer.supported) return { data: { answered: false, reason: answer.message, suggestions: answer.suggestions } };
+      // Each question is its own saved answer (Q73). The panel shows its chart and table; Data answers sits in the
+      // admin area, so "Open full size" is offered only to people who can open it (Q70).
+      const canOpen = await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
+      const { thread_id, entry, question: asked, title, answer: summary, chart, plan, explanation, result } = answer;
+      return { data: { answered: true, title, answer: summary }, answer: { thread_id, entry, question: asked, title, answer: summary, chart, plan, explanation, result, full_size: canOpen } };
+    },
+  },
   {
     name: 'my_attendance', label: 'your attendance',
     description: 'The person\'s attendance: today\'s status, this month\'s summary and their last 7 days (clock-in and clock-out times, hours worked, work summary).',
@@ -67,21 +85,6 @@ const actions = [
     run: async (actor) => {
       const items = await workforce.approvalQueue(actor);
       return { data: { total: items.length, items: recent(items, 20).map(({ id, type, owner, item, status, actions: decisions, description }) => ({ id, type, owner, item, status, decisions, description })) }, link: { label: 'Open approvals', path: '/approvals' } };
-    },
-  },
-  {
-    name: 'ask_data', label: 'your organization\'s data',
-    description: 'Answers a question about the organization\'s HR data in totals (headcount, leave, attendance, expenses and similar; never about one named person), using Ask your data. Pass the question in the person\'s words.',
-    input: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } },
-    suggestion: 'How many leave days were taken last month?',
-    // The Ask your data page's checks: hr.analytics (admins before product access is enforced) and a plan with analytics and AI.
-    allowed: async (actor, { organizationId }) => await hasHRCapability(actor, 'hr.analytics', ['admin', 'super_admin']) && Boolean(await require('../ai/tasks/askData').access(organizationId)),
-    run: async (actor, { question }, { organizationId }) => {
-      const answer = await require('../ai/tasks/askData').ask({ organizationId, userId: actor.user_id, body: { question } });
-      if (!answer.supported) return { data: { answered: false, reason: answer.message, suggestions: answer.suggestions } };
-      // The chart page sits in the admin area: link it only for people who can open it (Q70).
-      const canOpen = await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
-      return { data: { answered: true, title: answer.title, answer: answer.answer }, ...(canOpen && { link: { label: 'Open the chart', path: `/admin/ask?thread=${answer.thread_id}` } }) };
     },
   },
   {

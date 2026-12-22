@@ -72,7 +72,8 @@ async function messagesToday(organizationId, userId) {
 const parseInput = (text) => { try { const value = JSON.parse(text || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; } };
 const clip = (value) => { const text = JSON.stringify(value ?? null); return text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}… (cut short)` : text; };
 
-// One message: returns { reply, used: [{ action, label }], links: [{ label, path }], proposal? }. A proposal is a
+// One message: returns { reply, used: [{ action, label }], links: [{ label, path }], answers?, proposal? }. answers are
+// saved data answers (chart and table) the panel shows; the AI reads only their text. A proposal is a
 // Confirm card ({ action, title, lines, confirm, done, request }) and ends the message.
 async function converse({ actor, organizationId, organizationName, messages }) {
   const conversation = conversationFrom(messages);
@@ -84,19 +85,20 @@ async function converse({ actor, organizationId, organizationName, messages }) {
   const actions = await actionsFor(actor, { organizationId });
   const context = { name: actor.first_name || 'this person', organization: organizationName || 'their organization', today: new Date().toISOString().slice(0, 10) };
   const catalog = actions.map((action) => ({ name: action.name, description: action.description, input: action.input }));
-  const results = [], used = [], links = [];
+  const results = [], used = [], links = [], answers = [];
+  const finish = (fields) => ({ ...fields, used, links, ...(answers.length && { answers }) });
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const last = step === MAX_STEPS - 1;
     const task = { ...stepTask(actions, context, last), ...(step ? { key: 'assistant_step' } : {}) };
     const answer = await ai.run(task, { actions: last ? [] : catalog, conversation, results }, { organizationId, userId: actor.user_id });
-    if (answer.type === 'reply' || last) return { reply: answer.text.trim() || 'I couldn\'t answer that. Try asking another way.', used, links };
+    if (answer.type === 'reply' || last) return finish({ reply: answer.text.trim() || 'I couldn\'t answer that. Try asking another way.' });
     const action = actions.find((entry) => entry.name === answer.action);
     const input = parseInput(answer.input_json);
     if (!action || !input || !ai.matches(action.input, input)) { results.push({ action: answer.action, error: 'That action or its input was not valid. Check the action list and try again.' }); continue; }
     if (action.propose) {
       try {
         const card = await action.propose(actor, input, { organizationId });
-        return { reply: 'Check the details and press Confirm, or Cancel.', used, links, proposal: { action: action.name, ...card } };
+        return finish({ reply: 'Check the details and press Confirm, or Cancel.', proposal: { action: action.name, ...card } });
       } catch (error) {
         if (!error.status) console.error(`Assistant action ${action.name} failed:`, error.name, error.message);
         results.push({ action: action.name, input, error: error.status ? error.message : 'The action failed. Say so and suggest trying again later.' });
@@ -108,12 +110,13 @@ async function converse({ actor, organizationId, organizationName, messages }) {
       results.push({ action: action.name, input, result: clip(outcome.data) });
       if (!used.some((entry) => entry.action === action.name)) used.push({ action: action.name, label: action.label });
       if (outcome.link && !links.some((link) => link.path === outcome.link.path)) links.push(outcome.link);
+      if (outcome.answer) answers.push(outcome.answer);
     } catch (error) {
       if (!error.status) console.error(`Assistant action ${action.name} failed:`, error.name, error.message);
       results.push({ action: action.name, input, error: error.status ? error.message : 'The action failed. Say so and suggest trying again later.' });
     }
   }
-  return { reply: 'I couldn\'t finish that. Try asking more simply.', used, links };
+  return finish({ reply: 'I couldn\'t finish that. Try asking more simply.' });
 }
 
 // What the panel needs before the first message: whether the person can use it, and a few starters.
