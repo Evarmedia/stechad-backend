@@ -26,6 +26,14 @@ const today = async (actor) => (await workforce.attendance(actor)).summary.today
 
 const actions = [
   {
+    name: 'setup_checklist', label: 'your setup checklist',
+    description: 'For organization owners, admins and HR admins: what this organization has set up and what is missing (departments, holidays, people invited, line managers, leave allowances, custom roles, HR policy, AI, billing), each with a detail and the page to fix it. Suggest the first missing item that is not optional, then the rest briefly; optional items are nice to have. You cannot change anything.',
+    input: none,
+    suggestion: (actor, ctx) => require('./setup').suggestion(actor, ctx),
+    allowed: (actor, { organizationId }) => require('./setup').canSetUp(actor, organizationId),
+    run: (actor, input, ctx) => require('./setup').setup(actor, input, ctx),
+  },
+  {
     name: 'ask_data', label: 'your organization\'s data',
     description: 'Answers a question about the organization\'s HR data in totals (headcount, leave, attendance, expenses, hiring and similar; never about one named person). The person sees the chart and table under your reply, so keep your reply to the main finding. Pass one standalone question in the person\'s words, including any period, grouping or filter from earlier in the conversation (for example "Leave days by department this year"); ask again for a follow-up.',
     input: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } },
