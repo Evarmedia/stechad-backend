@@ -17,6 +17,53 @@ router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminControl
 router.get("/attendance", denySuperAdminPersonalWorkforce, staffController.getAttendance);
 router.post("/attendance/clock-in", denySuperAdminPersonalWorkforce, staffController.clockIn);
 router.post("/attendance/clock-out", denySuperAdminPersonalWorkforce, staffController.clockOut);
+// Work report email (8e): the Assistant's Confirm card sends these. Preview returns the PDF; send emails it.
+const workReport = (action, label) => async (req, res) => {
+  try {
+    const organizationId = req.tenant?.organizationId;
+    if (!organizationId) return res.status(409).json({ success: false, message: "Select an organization first.", code: "ORGANIZATION_REQUIRED" });
+    const result = await require("../services/workReport")[action](req.user, req.body, organizationId);
+    if (action === "send") return res.json({ success: true, message: `Your work report is sent to ${result.to}.`, data: result });
+    res.set({ "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${result.filename}"`, "Cache-Control": "no-store" }).send(result.file);
+  } catch (error) {
+    if (!error.status) console.error(`${label} failed:`, error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "The work report could not be sent. Try again." });
+  }
+};
+/**
+ * @swagger
+ * /staff/attendance/work-report/preview:
+ *   post:
+ *     summary: The work report PDF exactly as it would be sent; sends nothing and uses no AI
+ *     tags: [Staff]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [report]
+ *             properties:
+ *               month: { type: string, example: "2026-11" }
+ *               to_email: { type: string, description: "Send here instead of the line manager, who is then copied" }
+ *               report: { type: object, properties: { overview: { type: string }, main_work: { type: array, items: { type: string } }, delivered: { type: array, items: { type: string } }, in_progress: { type: array, items: { type: string } } } }
+ *     responses:
+ *       200: { description: The PDF, content: { application/pdf: {} } }
+ * /staff/attendance/work-report:
+ *   post:
+ *     summary: Email your own work report as a PDF to your line manager (or an address you give, the manager copied); you are copied. 5 a month.
+ *     tags: [Staff]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: Sent }
+ *       409: { description: No work summaries that month, or no line manager and no address }
+ *       429: { description: 5 reports already sent this month }
+ */
+router.post("/attendance/work-report/preview", denySuperAdminPersonalWorkforce, workReport("preview", "Work report preview"));
+router.post("/attendance/work-report", denySuperAdminPersonalWorkforce, workReport("send", "Work report email"));
 router.get("/leave", staffController.getLeaveRequests);
 router.post("/leave", staffController.submitLeave);
 router.get("/expenses", denySuperAdminPersonalWorkforce, staffController.getExpenses);

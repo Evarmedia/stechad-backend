@@ -16,7 +16,8 @@ const transporter = nodemailer.createTransport({
   connectionTimeout: 30000, // 30 seconds
 });
 
-const sendEmail = async ({ to, subject, htmlFilePath, replacements }) => {
+// cc, replyTo, fromName and attachments are optional (the work report email sends as "Name via Stechad" with a PDF).
+const sendEmail = async ({ to, subject, htmlFilePath, replacements, cc, replyTo, fromName, attachments }) => {
   try {
     let html = fs.readFileSync(htmlFilePath, "utf8");
 
@@ -27,8 +28,11 @@ const sendEmail = async ({ to, subject, htmlFilePath, replacements }) => {
     });
 
     await transporter.sendMail({
-      from: "no_reply@stechad.com",
+      from: fromName ? { name: fromName, address: "no_reply@stechad.com" } : "no_reply@stechad.com",
       to,
+      ...(cc?.length ? { cc } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(attachments ? { attachments } : {}),
       subject,
       html,
     });

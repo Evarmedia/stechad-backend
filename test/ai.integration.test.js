@@ -66,6 +66,7 @@ else {
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
     app.use('/api/platform', require('../routes/platformRoutes'));
     app.use('/api/organizations', require('../routes/organizationRoutes'));
+    app.use('/api/staff', require('../routes/staffRoutes'));
     server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
     await execute(process.execPath, ['scripts/bootstrap-platform-super-admin.js', '--database-url', url, '--schema', schema, '--email', operator.email, '--reason', 'Disposable AI fixture', '--apply'], { cwd: root });
     const viewerRole = await m.PlatformRole.findOne({ where: { role_key: 'platform_viewer' } });
@@ -464,7 +465,7 @@ else {
     const reply = (text) => ({ output: { type: 'reply', text, action: '', input_json: '' } });
     const names = async (who) => (await runWithTenant(who.context, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
 
-    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
+    const staffActions = ['my_attendance', 'attendance_check', 'work_summary', 'email_work_report', 'my_leave', 'my_kpis', 'upcoming_holidays', 'clock_in', 'clock_out', 'request_leave'];
     assert.deepEqual(await names(staff), staffActions, 'staff see their own actions only: no approvals, no organization data');
     const role = await m.Role.create({ organization_id: org.organization_id, role_key: 'admin', name: 'Admin', product_key: 'hr' });
     const membership = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: admin.user_id } });
@@ -603,6 +604,60 @@ else {
     assert.equal(organization.scope, 'organization');
     assert.deepEqual(organization.people.map((entry) => entry.name), ['Rae Report'], 'the organization view lists people who track attendance, most flags first');
     assert.equal((await within(boss, () => review.check(boss.actor, { person: 'Rae', month }))).late.flagged, true, 'an HR admin checks anyone');
+  });
+
+  test('work report email: an AI draft from your own summaries, a PDF you can preview, sent to your manager with you copied, 5 a month', async () => {
+    const workReport = require('../services/workReport');
+    const assistant = require('../services/assistant');
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const rae = await m.User.findOne({ where: { email: 'rae@ai.example.test' } }); // Rae reports to Mia, with summaries last month (attendance test)
+    rae.token = (await require('../services/authSessions').createSession(rae)).token;
+    const context = await resolveTenantContext({ userId: rae.user_id, organizationId: org.organization_id });
+    const actor = getHRIdentity(rae, context);
+    const within = (work) => runWithTenant(context, work);
+    const month = require('../utils/attendanceScheduler').getWorkforceMoment().subtract(1, 'month').format('YYYY-MM');
+    const written = { overview: ' I built the payroll export. ', main_work: ['Payroll export', 'Payroll export', ''], delivered: ['Export steps 1 to 3'], in_progress: [] };
+    const post = (path, body, who = rae) => fetch(`${origin}/api/staff/attendance/work-report${path}`, { method: 'POST', headers: { authorization: `Bearer ${who.token}`, 'content-type': 'application/json', 'X-Organization-ID': org.organization_id }, body: JSON.stringify(body) });
+
+    fake.script.push({ output: { type: 'action', text: '', action: 'email_work_report', input_json: JSON.stringify({ month, notes: 'I also led the vendor demo' }) } }, { output: written });
+    const { proposal } = await within(() => assistant.converse({ actor, organizationId: org.organization_id, organizationName: 'AI Alpha', messages: [{ role: 'user', text: 'Email my work report for last month. I also led the vendor demo.' }] }));
+    const prompt = JSON.parse(fake.calls.at(-1).prompt);
+    assert.match(JSON.stringify(prompt), /Built payroll export step 1/); assert.match(JSON.stringify(prompt), /vendor demo/, 'the AI writes from the summaries and what the person said');
+    assert.doesNotMatch(JSON.stringify(prompt), /rae@|member@|latitude|clock_in/, 'no addresses, locations or times reach the AI');
+    assert.equal(proposal.action, 'email_work_report');
+    const lines = Object.fromEntries(proposal.lines);
+    assert.equal(lines.To, `Mia Member (${member.email})`); assert.equal(lines.CC, `Rae Report`, 'to the manager, the person copied');
+    assert.equal(lines['Sent this month'], '0 of 5');
+    assert.deepEqual(proposal.request.body.report, { overview: 'I built the payroll export.', main_work: ['Payroll export'], delivered: ['Export steps 1 to 3'], in_progress: [] }, 'cleaned: trimmed, no blanks or repeats');
+    assert.equal(proposal.preview.path, 'staff/attendance/work-report/preview');
+
+    const previewed = await post('/preview', proposal.preview.body);
+    assert.equal(previewed.status, 200); assert.equal(previewed.headers.get('content-type'), 'application/pdf');
+    assert.equal(Buffer.from(await previewed.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    assert.ok(!mail.some((message) => message.attachments), 'a preview sends nothing');
+
+    mail.length = 0;
+    const sent = await post('', { ...proposal.request.body, to_email: 'board@client.example.test' });
+    assert.equal(sent.status, 200, await sent.clone().text());
+    const message = mail.at(-1);
+    assert.deepEqual([message.to, message.cc, message.replyTo, message.fromName], ['board@client.example.test', [member.email, rae.email], rae.email, 'Rae Report via Stechad'], 'a given address gets it, the manager and the person are copied, replies go to the person');
+    assert.equal(message.attachments[0].contentType, 'application/pdf');
+    assert.equal(await m.AuditLog.count({ where: { organization_id: org.organization_id, actor_user_id: rae.user_id, action: 'attendance.work_report_sent' } }), 1, 'every send is audit-logged');
+
+    assert.equal((await post('', { month, report: { overview: '', main_work: [], delivered: [], in_progress: [] } })).status, 400, 'an empty report cannot be sent');
+    const empty = require('../utils/attendanceScheduler').getWorkforceMoment().subtract(3, 'month').format('YYYY-MM');
+    assert.equal((await post('', { month: empty, report: proposal.request.body.report })).status, 409, 'a month with no work summaries cannot be sent');
+    assert.equal((await post('', { month: '2020-01', report: proposal.request.body.report })).status, 409, 'only the last 12 months');
+
+    await m.HRProfile.update({ reports_to_user_id: null }, { where: { organization_id: org.organization_id, user_id: rae.user_id } });
+    await assert.rejects(within(() => workReport.draft(actor, { month }, { organizationId: org.organization_id })), { status: 409, message: /address/ }, 'no manager: an address is required');
+    await m.HRProfile.update({ reports_to_user_id: member.user_id }, { where: { organization_id: org.organization_id, user_id: rae.user_id } });
+
+    for (let index = 1; index < workReport.LIMIT; index += 1) assert.equal((await post('', proposal.request.body)).status, 200);
+    const blocked = await post('', proposal.request.body);
+    assert.equal(blocked.status, 429); assert.match((await blocked.json()).message, /5 work reports this month/);
+    assert.equal(mail.filter((entry) => entry.attachments).length, workReport.LIMIT, 'the sixth is never sent');
+    await assert.rejects(within(() => workReport.draft(actor, { month }, { organizationId: org.organization_id })), { status: 429 }, 'no draft (no AI request) once the limit is reached');
   });
 
   test('ask your data: every measure and grouping in the catalog runs against the real schema', async () => {
