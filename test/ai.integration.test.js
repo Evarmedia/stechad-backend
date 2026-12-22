@@ -194,6 +194,20 @@ else {
     await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
   });
 
+  test('broadcast draft: an HR admin gets a title and message from a short brief; only the brief, type and organization name are sent', async () => {
+    const { draft } = require('../services/ai/tasks/broadcastDraft');
+    const req = { organizationId: org.organization_id, userId: admin.user_id, body: { brief: 'Office closed Friday for the holiday', type: 'warning' } };
+    fake.script.push({ output: { title: '  Office   closed on Friday ', message: ' The office is closed on Friday for the public holiday. ' } });
+    assert.deepEqual(await draft(req), { title: 'Office closed on Friday', message: 'The office is closed on Friday for the public holiday.' });
+    assert.deepEqual(JSON.parse(fake.calls.at(-1).prompt), { organization: 'AI Alpha', type: 'warning', brief: 'Office closed Friday for the holiday' });
+    const row = await m.AiUsage.findOne({ where: { task_key: 'broadcast_draft' } });
+    assert.equal(row.organization_id, org.organization_id); assert.equal(row.error_code, null);
+    await assert.rejects(draft({ ...req, body: { brief: '  ' } }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(draft({ ...req, body: { brief: 'x'.repeat(501) } }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(draft({ ...req, body: { brief: 'Hi', type: 'urgent' } }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
+  });
+
   test('CV read: the talent\'s PDF goes to the provider with the allowed options; only professional fields come back', async () => {
     const { read } = require('../services/ai/tasks/cvProfile');
     const file = { mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4 Fake CV for Ada Example') };

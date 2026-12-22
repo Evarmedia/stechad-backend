@@ -71,6 +71,14 @@ router.put('/users/:id/employee-id', asyncRoute(users.updateEmployeeId));
 router.get('/users/:id/attendance', asyncRoute(users.getAttendance));
 router.get('/audit-logs', asyncRoute(users.getAuditLogs));
 router.post('/notifications/broadcast', asyncRoute(users.broadcast));
+// Draft with AI for a broadcast: a title and message from a short brief; nothing is sent (services/ai/tasks/broadcastDraft.js).
+router.post('/notifications/ai/draft', async (req, res) => {
+  try { res.json({ success: true, data: await require('../services/ai/tasks/broadcastDraft').draft({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error('Broadcast draft failed:', error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'The draft could not be written. Try again.', code: error.code, retry_at: error.retry_at });
+  }
+});
 router.get('/dashboard', adminController.getDashboard);
 
 /**
