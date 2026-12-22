@@ -716,6 +716,30 @@ else {
     assert.equal((await call(path, 'PUT', { hr_policy: '' }, owner)).data.organization.settings.hr_policy, undefined, 'an empty save removes it');
   });
 
+  test('project status: admins see every open project with its flags; staff are not offered it', async () => {
+    const { resolveTenantContext, runWithTenant, getHRIdentity } = require('../services/tenantContext');
+    const assistant = require('../services/assistant');
+    const as = async (user) => { const context = await resolveTenantContext({ userId: user.user_id, organizationId: org.organization_id }); return { context, actor: getHRIdentity(await m.User.findByPk(user.user_id), context) }; };
+    const [staff, boss] = await Promise.all([as(member), as(admin)]);
+    const within = (who, work) => runWithTenant(who.context, work);
+    const names = async (who) => (await within(who, () => assistant.actionsFor(who.actor, { organizationId: org.organization_id }))).map((action) => action.name);
+    assert.ok(!(await names(staff)).includes('project_status'));
+    assert.ok((await names(boss)).includes('project_status'));
+    const { Project } = require('../services/hrModels');
+    const day = (offset) => new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
+    await within(boss, () => Project.bulkCreate([
+      { title: 'Status late', status: 'in_progress', progress: 40, start_date: day(-30), deadline: day(-1), created_by_user_id: admin.user_id },
+      { title: 'Status fine', status: 'planning', progress: 0, start_date: day(1), deadline: day(30), created_by_user_id: admin.user_id },
+      { title: 'Status done', status: 'completed', progress: 100, start_date: day(-30), deadline: day(-2), created_by_user_id: admin.user_id },
+    ]));
+    const { data, link } = await within(boss, () => require('../services/assistant/projects').status(boss.actor));
+    const titles = (rows) => rows.map((row) => row.title).filter((title) => title.startsWith('Status'));
+    assert.deepEqual(titles(data.overdue), ['Status late']);
+    assert.ok(![...data.overdue, ...data.behind, ...data.stalled, ...data.on_hold].some((row) => row.title === 'Status done'), 'completed projects are left out');
+    assert.ok(data.on_track >= 1);
+    assert.deepEqual(link, { label: 'Open projects', path: '/admin/projects' });
+  });
+
   test('access and audit helpers: your own access for everyone, any role or person and the audit log for HR admins', async () => {
     const helpers = require('../services/assistant/admin');
     const assistant = require('../services/assistant');
