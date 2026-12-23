@@ -66,9 +66,10 @@ const validateJobCreation = [
     .isIn(["full-time", "contract", "part-time"])
     .withMessage("Employment type is invalid"),
 
-  body("openings").isInt({ min: 1 }).withMessage("Openings must be at least 1"),
+  body("openings").optional({ values: "falsy" }).isInt({ min: 1 }).withMessage("Openings must be at least 1"),
 
   body("experience_level")
+    .optional({ values: "falsy" })
     .isIn(["entry", "intermediate", "advanced", "expert"])
     .withMessage("Experience level is invalid"),
 

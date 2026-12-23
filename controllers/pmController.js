@@ -368,9 +368,9 @@ const createJob = async (req, res) => {
       description,
       employment_type,
       salary,
-      duration,
-      openings,
-      experience_level,
+      duration: duration || null,
+      openings: openings || undefined, // empty falls back to the column default of 1
+      experience_level: experience_level || null,
       skills_required,
       requirements,
       responsibilities,
