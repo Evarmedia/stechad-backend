@@ -177,3 +177,14 @@ test('palettes and page styles outside the contract are refused', () => {
   for (const page_style of [null, [], { heading_font: 'Inter' }, { body_font: 'constructor' }, { base_size: 'xl' }, { radius: 'pill' }, { css: 'x' }]) refused({ ...base(), page_style }, undefined, JSON.stringify(page_style));
   refused({ ...edit('about', { style: { text_color: 'brand:' } }), palette: [brand('a')] }); refused({ ...edit('about', { style: { text_color: 'brand:__proto__' } }), palette: [brand('a')] });
 });
+
+test('phones may differ in size, alignment, spacing and visibility, and sections in motion', () => {
+  const style = { animation: 'slide', phone: { size: 's', align: 'center', spacing: 'compact', hidden: true } };
+  for (const type of ['hero', 'about', 'why', 'roles', 'how', 'faq']) assert.deepEqual(checked(type, { style }).style, style);
+  assert.deepEqual(checked('about', { style: { phone: {} } }).style, { phone: {} });
+  assert.deepEqual(checked('signup', { style: { ...style, phone: { size: 's', hidden: false } } }).style.phone, { size: 's', hidden: false });
+  for (const hidden of [true, 'no', null]) refused(edit('signup', { style: { phone: { hidden } } }), undefined, 'sign-up is shown on phones');
+  for (const animation of ['none', 'fade', 'slide']) assert.deepEqual(validateContent({ ...base(), page_style: { animation } }).page_style, { animation });
+  refused({ ...base(), page_style: { animation: 'bounce' } }); refused({ ...base(), page_style: { phone: {} } });
+  for (const bad of [{ animation: 'spin' }, { animation: true }, { phone: null }, { phone: { size: 'xs' } }, { phone: { align: 'justify' } }, { phone: { spacing: 'huge' } }, { phone: { hidden: 'yes' } }, { phone: { width: 'full' } }, { phone: { background: { kind: 'color', color: 'bg' } } }, { phone: JSON.parse('{"__proto__":{}}') }]) refused(edit('about', { style: bad }), undefined, JSON.stringify(bad));
+});
