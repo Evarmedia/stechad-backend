@@ -132,14 +132,19 @@ const items = list(shape({ ...title(LIMITS.itemTitle), ...longText('text', LIMIT
 // Styles: anything left out is drawn as the theme draws it.
 const radius = oneOf(['square', 'soft', 'round']);
 const focal = optional(shape({ x: whole(0, 100), y: whole(0, 100) }));
-const style = options({
+const spacing = oneOf(['none', 'compact', 'normal', 'roomy']);
+const animation = oneOf(['none', 'fade', 'slide']);
+const styleWith = (phoneHidden) => options({
   background: variant('kind', {
     color: shape({ kind: asSent, color }),
     gradient: shape({ kind: asSent, from: color, to: color, angle: oneOf([0, 45, 90, 135, 180, 225, 270, 315]) }),
     image: shape({ kind: asSent, image_file_id: requiredImage, overlay: color, overlay_opacity: whole(0, 90), focal }),
   }),
-  text_color: color, spacing: oneOf(['none', 'compact', 'normal', 'roomy']), width: oneOf(['narrow', 'normal', 'wide', 'full']), divider: oneOf(['none', 'line', 'slant', 'curve']),
+  text_color: color, spacing, width: oneOf(['narrow', 'normal', 'wide', 'full']), divider: oneOf(['none', 'line', 'slant', 'curve']),
+  animation, phone: options({ size: oneOf(SIZES), align: oneOf(ALIGNS), spacing, hidden: phoneHidden }),
 });
+const style = styleWith(boolean);
+const signupStyle = styleWith((value, label) => { if (value !== false) throw invalid(`${label} must be false: the sign-up section is always shown`); return value; });
 const image_style = options({ shape: oneOf(['landscape', 'square', 'portrait', 'wide']), radius, focal, alt: shortText(200) });
 const button = { label: line(60), variant: oneOf(['filled', 'outline', 'text']), color, shape: radius };
 const buttons = options({ primary: options(button), secondary: options({ ...button, hidden: boolean }) });
@@ -151,7 +156,7 @@ const SECTION_FIELDS = {
   hero: { ...heading, ...body, image_file_id: image, image_style, buttons }, about: { ...heading, ...body }, why: { ...heading, items, cards }, roles: heading,
   how: { ...heading, items, cards }, faq: { ...heading, items, cards },
   text_image: { ...heading, ...body, image_file_id: image, image_side: (value, label) => oneOf(['left', 'right'])(value ?? 'right', label), image_style },
-  signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true, form },
+  signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true, style: signupStyle, form },
 };
 const section = variant('type', Object.fromEntries(Object.entries(SECTION_FIELDS).map(([type, fields]) => [type, shape({
   id: shortId, type: asSent, enabled: boolean, style, ...fields,
@@ -161,7 +166,7 @@ const font = oneOf(['inter', 'montserrat', 'serif', 'friendly', 'condensed', 'te
 const page = shape({
   theme: oneOf(THEMES), accent: hex, logo_file_id: image, sections: list(section, 2, LIMITS.sections),
   palette: optional(list(shape({ id: shortId, name: line(40), color: hex }), 0, LIMITS.palette)),
-  page_style: options({ heading_font: font, body_font: font, base_size: oneOf(['s', 'm', 'l']), radius }),
+  page_style: options({ heading_font: font, body_font: font, base_size: oneOf(['s', 'm', 'l']), radius, animation }),
 });
 const repeats = (rows) => new Set(rows.map(({ id }) => id)).size !== rows.length;
 
