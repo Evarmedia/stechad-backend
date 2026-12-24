@@ -2,7 +2,7 @@
 // The contract is Evarmedia/stechad-talent-hub#148. Fields added there are optional and stay absent when not sent.
 const THEMES = Object.freeze(['clean', 'editorial', 'bold', 'warm', 'dark']);
 const DEFAULT_ACCENT = Object.freeze({ clean: '#2563eb', editorial: '#b4532a', bold: '#059669', warm: '#b45309', dark: '#2dd4bf' });
-const LIMITS = Object.freeze({ sections: 30, title: 200, body: 5000, items: 12, itemTitle: 120, itemText: 600, blocks: 200, inlines: 1000 });
+const LIMITS = Object.freeze({ sections: 30, title: 200, body: 5000, items: 12, itemTitle: 120, itemText: 600, blocks: 200, inlines: 1000, palette: 8 });
 const COLORS = Object.freeze(['accent', 'on_accent', 'ink', 'muted', 'bg', 'surface', 'line']);
 const SIZES = Object.freeze(['s', 'm', 'l', 'xl', '2xl']);
 const ALIGNS = Object.freeze(['left', 'center', 'right']);
@@ -25,28 +25,29 @@ function defaultContent(name) {
   };
 }
 
-// A check takes (value, label, parent) and returns the value to store, or throws. It also sees missing
-// values: a required one refuses undefined, and a field whose check returns undefined is left out.
+// A check takes (value, label, parent, brands) and returns the value to store, or throws. `brands` holds
+// the ids of the page's own colours. Checks also see missing values: a required one refuses undefined, and
+// a field whose check returns undefined is left out.
 const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const optional = (check) => (value, ...rest) => (value === undefined ? undefined : check(value, ...rest));
 const oneOf = (values) => (value, label) => { if (!values.includes(value)) throw invalid(`${label} must be one of: ${values.join(', ')}`); return value; };
 const boolean = (value, label) => { if (typeof value !== 'boolean') throw invalid(`${label} must be true or false`); return value; };
 const matching = (pattern, hint) => (value, label) => { if (typeof value !== 'string' || !pattern.test(value)) throw invalid(`${label} ${hint}`); return value; };
-const shape = (fields) => (value, label) => {
+const shape = (fields) => (value, label, parent, brands) => {
   if (!isRecord(value)) throw invalid(`${label} is invalid`);
   if (Object.keys(value).some((key) => !Object.hasOwn(fields, key))) throw invalid(`${label} has fields it doesn't use`);
   return Object.fromEntries(Object.entries(fields)
-    .map(([key, check]) => [key, check(value[key], `${label} ${key.replaceAll('_', ' ')}`, value)])
+    .map(([key, check]) => [key, check(value[key], `${label} ${key.replaceAll('_', ' ')}`, value, brands)])
     .filter(([, checked]) => checked !== undefined));
 };
-const list = (check, min = 0, max = Infinity) => (value, label) => {
+const list = (check, min = 0, max = Infinity) => (value, label, parent, brands) => {
   if (!Array.isArray(value) || value.length < min || value.length > max) throw invalid(`${label} must be a list of ${max === Infinity ? `at least ${min}` : `${min} to ${max}`}`);
-  return value.map((entry, index) => check(entry, `${label.replace(/s$/, '')} ${index + 1}`, value));
+  return value.map((entry, index) => check(entry, `${label.replace(/s$/, '')} ${index + 1}`, value, brands));
 };
 // Picks the check named by the value's own `key` field, such as its type.
-const variant = (key, checks) => (value, label, parent) => {
+const variant = (key, checks) => (value, label, ...rest) => {
   if (!isRecord(value) || typeof value[key] !== 'string' || !Object.hasOwn(checks, value[key])) throw invalid(`${label} has an unknown ${key}`);
-  return checks[value[key]](value, label, parent);
+  return checks[value[key]](value, label, ...rest);
 };
 const asSent = (value) => value;
 
@@ -54,6 +55,7 @@ const line = (max) => (value, label) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value)) throw invalid(`${label} is required (at most ${max} characters, one line)`);
   return value.trim();
 };
+const shortId = matching(/^[a-z0-9-]{1,40}$/, 'must be a short id');
 const text = (max) => (value, label) => {
   if (typeof value !== 'string' || value.length > max) throw invalid(`${label} must be text of at most ${max} characters`);
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw invalid(`${label} contains characters that can't be shown`);
@@ -71,7 +73,12 @@ const markdown = (max) => (value, label) => {
   return value;
 };
 const hex = (value, label) => matching(/^#[0-9a-f]{6}$/i, 'must be a colour like #2563eb')(value, label).toLowerCase();
-const color = (value, label) => (COLORS.includes(value) ? value : hex(value, label));
+const color = (value, label, parent, brands) => {
+  if (COLORS.includes(value)) return value;
+  if (typeof value !== 'string' || !value.startsWith('brand:')) return hex(value, label);
+  if (!brands.has(value.slice('brand:'.length))) throw invalid(`${label} uses a brand colour that isn't in the palette`);
+  return value;
+};
 const requiredImage = (value, label) => { if (!isUUID(value)) throw invalid(`${label} is an unknown image`); return value; };
 const image = (value, label) => (value == null ? null : requiredImage(value, label));
 const whole = (min, max) => (value, label) => { if (!Number.isInteger(value) || value < min || value > max) throw invalid(`${label} must be a whole number from ${min} to ${max}`); return value; };
@@ -87,8 +94,8 @@ const BODY_MARKS = { ...TITLE_MARKS, link: shape({ type: asSent, attrs: shape({ 
 const textNode = (marks) => shape({
   type: asSent,
   text: (value, label) => { if (value === '') throw invalid(`${label} is empty`); return text(LIMITS.body)(value, label); },
-  marks: optional((value, label) => {
-    const checked = list(variant('type', marks))(value, label);
+  marks: optional((value, label, ...rest) => {
+    const checked = list(variant('type', marks))(value, label, ...rest);
     if (new Set(checked.map((mark) => mark.type)).size !== checked.length) throw invalid(`${label} repeat a type`);
     return checked;
   }),
@@ -102,8 +109,8 @@ const bodyDoc = doc({ paragraph: bodyParagraph, bulletList: bodyList, orderedLis
 
 const paragraphsOf = (value) => value.content.flatMap((block) => (block.type === 'paragraph' ? [block] : block.content.flatMap((item) => item.content)));
 const plainText = (value) => paragraphsOf(value).map((block) => (block.content || []).map((node) => (node.type === 'text' ? node.text : '\n')).join('')).join('\n');
-const richText = (check) => (value, label) => {
-  const checked = check(value, label);
+const richText = (check) => (value, label, ...rest) => {
+  const checked = check(value, label, ...rest);
   const paragraphs = paragraphsOf(checked);
   // Lists count as blocks, and so does every paragraph inside them.
   if (paragraphs.length + checked.content.filter((block) => block.type !== 'paragraph').length > LIMITS.blocks) throw invalid(`${label} has more than ${LIMITS.blocks} paragraphs and lists`);
@@ -112,7 +119,7 @@ const richText = (check) => (value, label) => {
 };
 // A field and its optional rich twin. When the rich one is sent, the plain one is derived from it.
 const withRich = (name, plain, rich, derived = plain) => ({
-  [name]: (value, label, parent) => (parent[`${name}_rich`] === undefined ? plain(value, label) : derived(plainText(rich(parent[`${name}_rich`], label)), label)),
+  [name]: (value, label, parent, brands) => (parent[`${name}_rich`] === undefined ? plain(value, label) : derived(plainText(rich(parent[`${name}_rich`], label, parent, brands)), label)),
   [`${name}_rich`]: optional(rich),
 });
 const title = (max) => withRich('title', line(max), richText(titleDoc));
@@ -147,13 +154,21 @@ const SECTION_FIELDS = {
   signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true, form },
 };
 const section = variant('type', Object.fromEntries(Object.entries(SECTION_FIELDS).map(([type, fields]) => [type, shape({
-  id: matching(/^[a-z0-9-]{1,40}$/, 'must be a short id'), type: asSent, enabled: boolean, style, ...fields,
+  id: shortId, type: asSent, enabled: boolean, style, ...fields,
 })])));
-const page = shape({ theme: oneOf(THEMES), accent: hex, logo_file_id: image, sections: list(section, 2, LIMITS.sections) });
+// Font keys name a role, so the family behind one can change.
+const font = oneOf(['inter', 'montserrat', 'serif', 'friendly', 'condensed', 'technical']);
+const page = shape({
+  theme: oneOf(THEMES), accent: hex, logo_file_id: image, sections: list(section, 2, LIMITS.sections),
+  palette: optional(list(shape({ id: shortId, name: line(40), color: hex }), 0, LIMITS.palette)),
+  page_style: options({ heading_font: font, body_font: font, base_size: oneOf(['s', 'm', 'l']), radius }),
+});
+const repeats = (rows) => new Set(rows.map(({ id }) => id)).size !== rows.length;
 
 function validateContent(input) {
-  const content = page(input, 'Page');
-  if (new Set(content.sections.map(({ id }) => id)).size !== content.sections.length) throw invalid('Every section needs its own id');
+  const content = page(input, 'Page', null, new Set(Array.isArray(input?.palette) ? input.palette.map((entry) => entry?.id) : []));
+  if (repeats(content.sections)) throw invalid('Every section needs its own id');
+  if (repeats(content.palette || [])) throw invalid('Every brand colour needs its own id');
   for (const type of ['hero', 'signup']) if (content.sections.filter((entry) => entry.type === type).length !== 1) throw invalid(`A page has exactly one ${type === 'hero' ? 'Hero' : 'Sign-up'} section`);
   return content;
 }

@@ -147,3 +147,33 @@ test('images are found at any depth and leave as addresses, never as ids', () =>
   assert.deepEqual(shown.sections[1].style.background, { ...rest, image_url: `/media/${image_file_id}` });
   assert.doesNotMatch(JSON.stringify(shown), /file_id/);
 });
+
+const brand = (id, color = '#112233') => ({ id, name: `Brand ${id}`, color });
+test('a palette and page style are stored, and brand colours work wherever a colour does', () => {
+  const colour = 'brand:sky';
+  const mark = (type) => ({ type, attrs: { color: colour } });
+  const content = {
+    ...base(), palette: [brand('sky', '#AABBCC'), brand('sea-2')], page_style: { heading_font: 'serif', body_font: 'technical', base_size: 'l', radius: 'round' },
+    sections: base().sections.map((section) => ({ ...section, title_rich: doc(p(words('Hi', mark('color'), mark('highlight')))), ...({
+      hero: { buttons: { primary: { color: colour }, secondary: { color: colour } }, body_rich: doc({ type: 'bulletList', content: [{ type: 'listItem', content: [p(words('a', mark('color')))] }] }), style: { background: { ...IMAGE, overlay: colour } } },
+      about: { style: { text_color: colour, background: { kind: 'gradient', from: colour, to: 'brand:sea-2', angle: 0 } } },
+      why: { style: { background: { kind: 'color', color: colour } }, cards: { background: colour, text_color: colour, border_color: colour }, items: [{ title_rich: doc(p(words('a', mark('color')))), text_rich: doc(p(words('a', mark('highlight')))) }] },
+      signup: { form: { background: colour, text_color: colour, border_color: colour, button_color: colour } },
+    })[section.type] })),
+  };
+  const once = validateContent(content);
+  assert.deepEqual(validateContent(once), once);
+  assert.deepEqual(once.palette, [brand('sky', '#aabbcc'), brand('sea-2')]); assert.deepEqual(once.page_style, content.page_style);
+  assert.equal(JSON.stringify(once).split(colour).length, JSON.stringify(content).split(colour).length, 'every reference is kept');
+  refused({ ...content, palette: [brand('sky')] }, undefined, 'a reference to a colour that was removed');
+  refused({ ...content, palette: undefined }); refused({ ...content, accent: colour }, undefined, 'the accent is always a hex');
+  assert.deepEqual(validateContent({ ...base(), palette: [], page_style: {} }), { ...base(), palette: [], page_style: {} });
+});
+
+test('palettes and page styles outside the contract are refused', () => {
+  const many = (count) => Array.from({ length: count }, (_, index) => brand(`c${index}`));
+  assert.equal(validateContent({ ...base(), palette: many(8) }).palette.length, 8);
+  for (const palette of [null, {}, many(9), [null], [brand('a'), brand('a')], [brand('No')], [brand('a', 'red')], [brand('a', 'accent')], [brand('a', 'brand:a')], [{ ...brand('a'), name: '' }], [{ ...brand('a'), name: 'a'.repeat(41) }], [{ ...brand('a'), extra: 1 }], [JSON.parse('{"__proto__":{"id":"a"},"name":"a","color":"#000000"}')]]) refused({ ...base(), palette }, undefined, JSON.stringify(palette));
+  for (const page_style of [null, [], { heading_font: 'Inter' }, { body_font: 'constructor' }, { base_size: 'xl' }, { radius: 'pill' }, { css: 'x' }]) refused({ ...base(), page_style }, undefined, JSON.stringify(page_style));
+  refused({ ...edit('about', { style: { text_color: 'brand:' } }), palette: [brand('a')] }); refused({ ...edit('about', { style: { text_color: 'brand:__proto__' } }), palette: [brand('a')] });
+});
