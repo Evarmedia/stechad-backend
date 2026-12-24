@@ -66,6 +66,25 @@ const link = (value) => {
   if (typeof value !== 'string' || !/^(https?:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/i.test(value) || /[\u0000-\u001f]/.test(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'Links must start with https://, http:// or mailto:');
   return value;
 };
+const webLink = (value) => {
+  if (!/^https?:/i.test(link(value)) || !URL.canParse(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'This link must be a web address starting with https:// or http://');
+  return value;
+};
+// A video is a link to one YouTube or Vimeo video, recognised by its host; a new video section has none yet.
+const YOUTUBE = /^\/(?:embed|shorts|live)\/[\w-]{11}\/?$/;
+const VIMEO = /^\/(?:(?:channels\/[\w-]+|groups\/[\w-]+\/videos)\/)?\d+(?:\/[\da-f]+)?\/?$/;
+const VIDEO_HOSTS = {
+  'youtube.com': (url) => YOUTUBE.test(url.pathname) || (url.pathname === '/watch' && /^[\w-]{11}$/.test(url.searchParams.get('v') || '')),
+  'youtube-nocookie.com': (url) => YOUTUBE.test(url.pathname), 'youtu.be': (url) => /^\/[\w-]{11}\/?$/.test(url.pathname),
+  'vimeo.com': (url) => VIMEO.test(url.pathname), 'player.vimeo.com': (url) => /^\/video\/\d+\/?$/.test(url.pathname),
+};
+const videoUrl = (value, label) => {
+  if (value == null || value === '') return '';
+  const url = new URL(webLink(value));
+  const host = url.hostname.replace(/^(?:www|m)\./, '');
+  if (!Object.hasOwn(VIDEO_HOSTS, host) || !VIDEO_HOSTS[host](url)) throw invalid(`${label} must be a link to a YouTube or Vimeo video`);
+  return value;
+};
 // Plain body text is a small markdown subset rendered without HTML.
 const markdown = (max) => (value, label) => {
   if (value == null) return '';
@@ -124,10 +143,16 @@ const withRich = (name, plain, rich, derived = plain) => ({
 });
 const title = (max) => withRich('title', line(max), richText(titleDoc));
 const longText = (name, max) => withRich(name, markdown(max), richText(bodyDoc), text(max));
+const filled = (check) => (value, label) => { const checked = check(value, label); if (!checked.trim()) throw invalid(`${label} is required`); return checked; };
 
 const heading = title(LIMITS.title);
 const body = longText('body', LIMITS.body);
-const items = list(shape({ ...title(LIMITS.itemTitle), ...longText('text', LIMITS.itemText) }), 1, LIMITS.items);
+const itemTitle = title(LIMITS.itemTitle);
+const itemText = { ...itemTitle, ...longText('text', LIMITS.itemText) };
+const items = list(shape(itemText), 1, LIMITS.items);
+// The newer types may be empty: they start without samples, and pictures have to be chosen first.
+const newItems = (fields) => list(shape(fields), 0, LIMITS.items);
+const quote = withRich('text', filled(markdown(LIMITS.itemText)), richText(bodyDoc), filled(text(LIMITS.itemText)));
 
 // Styles: anything left out is drawn as the theme draws it.
 const radius = oneOf(['square', 'soft', 'round']);
@@ -157,6 +182,12 @@ const SECTION_FIELDS = {
   how: { ...heading, items, cards }, faq: { ...heading, items, cards },
   text_image: { ...heading, ...body, image_file_id: image, image_side: (value, label) => oneOf(['left', 'right'])(value ?? 'right', label), image_style },
   signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true, style: signupStyle, form },
+  stats: { ...heading, items: newItems(itemText), cards },
+  testimonials: { ...heading, items: newItems({ ...itemTitle, ...quote, role: optional(shortText(120)), image_file_id: optional(image) }), cards },
+  logos: { ...heading, items: newItems({ ...itemTitle, image_file_id: requiredImage, url: optional(webLink) }), cards },
+  gallery: { ...heading, items: newItems({ ...itemTitle, image_file_id: requiredImage }), cards },
+  video: { ...heading, ...body, video_url: videoUrl, image_file_id: image, image_style },
+  cta: { ...heading, ...body, buttons },
 };
 const section = variant('type', Object.fromEntries(Object.entries(SECTION_FIELDS).map(([type, fields]) => [type, shape({
   id: shortId, type: asSent, enabled: boolean, style, ...fields,

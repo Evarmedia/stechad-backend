@@ -188,3 +188,37 @@ test('phones may differ in size, alignment, spacing and visibility, and sections
   refused({ ...base(), page_style: { animation: 'bounce' } }); refused({ ...base(), page_style: { phone: {} } });
   for (const bad of [{ animation: 'spin' }, { animation: true }, { phone: null }, { phone: { size: 'xs' } }, { phone: { align: 'justify' } }, { phone: { spacing: 'huge' } }, { phone: { hidden: 'yes' } }, { phone: { width: 'full' } }, { phone: { background: { kind: 'color', color: 'bg' } } }, { phone: JSON.parse('{"__proto__":{}}') }]) refused(edit('about', { style: bad }), undefined, JSON.stringify(bad));
 });
+
+const add = (type, values) => ({ ...base(), sections: [...base().sections, { id: 'new', type, enabled: true, title: 'New', ...values }] });
+const added = (type, values) => { const once = validateContent(add(type, values)); assert.deepEqual(validateContent(once), once); return once.sections.at(-1); };
+test('the six new section types are stored, and may start empty', () => {
+  const style = { spacing: 'roomy', phone: { hidden: true } };
+  for (const type of ['stats', 'testimonials', 'logos', 'gallery']) assert.deepEqual(added(type, { items: [], style, cards }), { id: 'new', type, enabled: true, title: 'New', items: [], style, cards });
+  assert.deepEqual(added('stats', { items: [{ title: '120+', text: 'Projects' }, { title: '9' }] }).items, [{ title: '120+', text: 'Projects' }, { title: '9', text: '' }]);
+  const people = [{ title: 'Ada', text: 'Great team.', role: 'Engineer', image_file_id: FILE }, { title: 'Bola', text: 'Fair pay.' }, { title: 'Chi', text: 'Clear briefs.', role: '', image_file_id: null }];
+  assert.deepEqual(added('testimonials', { items: people }).items, people);
+  const quoted = doc(p(words('Kind people', { type: 'italic' })));
+  assert.deepEqual(added('testimonials', { items: [{ title: 'Ada', text_rich: quoted }] }).items, [{ title: 'Ada', text: 'Kind people', text_rich: quoted }]);
+  const logos = [{ title: 'Kora', image_file_id: FILE, url: 'https://kora.example.test/?a=b' }, { title: 'Lumen', image_file_id: FILE }];
+  assert.deepEqual(added('logos', { items: logos }).items, logos);
+  assert.deepEqual(added('gallery', { items: [{ title: 'Office', image_file_id: FILE }] }).items, [{ title: 'Office', image_file_id: FILE }]);
+  assert.deepEqual(added('video', {}), { id: 'new', type: 'video', enabled: true, title: 'New', body: '', video_url: '', image_file_id: null });
+  assert.deepEqual(added('cta', { body: 'Join', buttons: { primary: button } }), { id: 'new', type: 'cta', enabled: true, title: 'New', body: 'Join', buttons: { primary: button } });
+  assert.deepEqual(fileIds(validateContent(add('logos', { items: logos }))), [FILE, FILE]);
+});
+
+test('new sections outside the contract are refused', () => {
+  const person = { title: 'Ada', text: 'Great' }; const logo = { title: 'Kora', image_file_id: FILE };
+  for (const type of ['stats', 'testimonials', 'logos', 'gallery']) { refused(add(type, {})); refused(add(type, { items: Array(13).fill({ ...person, ...logo }) })); refused(add(type, { items: [null] })); refused(add(type, { items: [], body: '' })); }
+  for (const item of [{ title: 'Ada' }, { text: 'Great' }, { ...person, text: ' ' }, { title: 'Ada', text_rich: doc({ type: 'paragraph' }) }, { ...person, role: 'a'.repeat(121) }, { ...person, role: 'a\nb' }, { ...person, image_file_id: 'x' }, { ...person, url: 'https://a.test' }]) refused(add('testimonials', { items: [item] }), undefined, JSON.stringify(item));
+  for (const type of ['logos', 'gallery']) for (const item of [{ title: 'Kora' }, { ...logo, image_file_id: null }, { image_file_id: FILE }, { ...logo, text: 'a' }]) refused(add(type, { items: [item] }), undefined, JSON.stringify(item));
+  refused(add('gallery', { items: [{ ...logo, url: 'https://a.test' }] })); refused(add('stats', { items: [logo] })); refused(add('cta', { items: [] })); refused(add('cta', { cards })); refused(add('video', { buttons: {} }));
+  for (const url of ['javascript:alert(1)', 'mailto:a@b.test', 'kora.test', 'https://', '', null]) refused(add('logos', { items: [{ ...logo, url }] }), 'TALENT_PAGE_LINK_INVALID', String(url));
+});
+
+test('a video link is one YouTube or Vimeo video, checked by its host', () => {
+  for (const url of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10', 'https://m.youtube.com/watch?v=dQw4w9WgXcQ', 'http://youtu.be/dQw4w9WgXcQ?si=x', 'https://youtube.com/shorts/dQw4w9WgXcQ', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ', 'https://www.youtube.com/live/dQw4w9WgXcQ',
+    'https://vimeo.com/76979871', 'https://vimeo.com/76979871/abc123def0', 'https://vimeo.com/channels/staffpicks/76979871', 'https://player.vimeo.com/video/76979871?h=abc']) assert.equal(added('video', { video_url: url }).video_url, url);
+  for (const url of ['https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ', 'https://evil.test/youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/@kora', 'https://www.youtube.com/watch?v=short', 'https://www.youtube.com/playlist?list=x', 'https://youtu.be/', 'https://vimeo.com/about', 'https://constructor/1']) refused(add('video', { video_url: url }), undefined, url);
+  for (const url of ['javascript:alert(1)', 'youtube.com/watch?v=dQw4w9WgXcQ', 'mailto:a@youtube.com', 7]) refused(add('video', { video_url: url }), 'TALENT_PAGE_LINK_INVALID', String(url));
+});
