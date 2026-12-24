@@ -191,6 +191,36 @@ else {
     assert.equal((await request(page() + `/media/${fileId}`, { method: 'DELETE' })).data.deleted, true);
   });
 
+  test('item pictures and video covers follow the same image rules, and a new section round-trips', async () => {
+    const names = ['person', 'logo', 'photo', 'cover', 'hidden'];
+    const ids = {}; for (const name of names) ids[name] = (await upload(png, `${name}.png`)).data.file.file_id;
+    const current = (await request(page())).data;
+    const added = (picture) => [
+      { id: 'people', type: 'testimonials', enabled: true, title: 'What people say', items: [{ title: 'Ada', text: 'Great team.', image_file_id: picture }, { title: 'Bola', text: 'Fair pay.' }] },
+      { id: 'clients', type: 'logos', enabled: true, title: 'Clients', items: [{ title: 'Lumen', image_file_id: ids.logo, url: 'https://lumen.example.test' }] },
+      { id: 'photos', type: 'gallery', enabled: true, title: 'Our office', items: [{ title: 'The studio', image_file_id: ids.photo }] },
+      { id: 'film', type: 'video', enabled: true, title: 'A day here', body: '', video_url: 'https://youtu.be/dQw4w9WgXcQ', image_file_id: ids.cover },
+      { id: 'old-photos', type: 'gallery', enabled: false, title: 'Old office', items: [{ title: 'Before', image_file_id: ids.hidden }] },
+    ];
+    const save = (sections) => request(page() + '/draft', { method: 'PUT', body: { content: { ...current.draft, sections: [...current.draft.sections, ...sections] } } });
+    assert.equal((await save(added(randomUUID()))).code, 'TALENT_PAGE_MEDIA_UNKNOWN');
+    const saved = await save(added(ids.person));
+    assert.equal(saved.status, 200, JSON.stringify(saved));
+    for (const name of names) assert.equal((await request(page() + `/media/${ids[name]}`, { method: 'DELETE' })).code, 'TALENT_PAGE_MEDIA_IN_USE', name);
+    assert.equal((await request(page() + '/publish', { body: {} })).data.has_unpublished_changes, false);
+    const view = await request('/public/talent-pages/kora-studio', { actor: null });
+    const shown = Object.fromEntries(view.data.content.sections.map(s => [s.id, s]));
+    const media = (id) => `/api/public/talent-pages/kora-studio/media/${id}`;
+    assert.deepEqual(shown.people.items, [{ title: 'Ada', text: 'Great team.', image_url: media(ids.person) }, { title: 'Bola', text: 'Fair pay.' }]);
+    assert.deepEqual(shown.clients.items, [{ title: 'Lumen', image_url: media(ids.logo), url: 'https://lumen.example.test' }]);
+    assert.deepEqual(shown.photos.items, [{ title: 'The studio', image_url: media(ids.photo) }]); assert.equal(shown.film.image_url, media(ids.cover));
+    assert.equal(shown['old-photos'], undefined); assert.ok(!JSON.stringify(view).includes(ids.hidden)); assert.doesNotMatch(JSON.stringify(view), /file_id/);
+    for (const name of names.slice(0, 4)) assert.equal((await request(`/public/talent-pages/kora-studio/media/${ids[name]}`, { actor: null })).status, 302, name);
+    assert.equal((await request(page() + '/draft', { method: 'PUT', body: { content: current.draft } })).status, 200);
+    assert.equal((await request(page() + '/publish', { body: {} })).status, 200);
+    assert.equal((await request(page() + `/media/${ids.person}`, { method: 'DELETE' })).data.deleted, true);
+  });
+
   test('the last 10 published versions are kept and any can be restored as the draft', async () => {
     let state = (await request(page())).data;
     for (let n = 1; n <= 11; n += 1) {
