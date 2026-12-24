@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { defaultContent, validateContent, fileIds } = require('../services/talentPageContent');
+const { defaultContent, validateContent, fileIds, withImageUrls } = require('../services/talentPageContent');
 
 const FILE = '6f1c2b8e-1d2a-4c3b-9a8e-0f1e2d3c4b5a';
 const base = () => defaultContent('Kora');
@@ -101,4 +101,49 @@ test('rich text limits are counted on the plain text, the blocks and the pieces'
   assert.ok(validateContent(body(bullets(...many(199, () => 'a'))))); refused(body(bullets(...many(200, () => 'a'))), undefined, 'paragraphs in lists count');
   assert.ok(validateContent(body(p(...many(1000, () => words('a')))))); refused(body(p(...many(1001, () => words('a')))));
   refused(edit('about', { title_rich: doc(p(words('a'.repeat(201)))) })); refused(edit('why', { items: [{ title: 'a', text_rich: doc(p(words('a'.repeat(601)))) }] })); refused(edit('why', { items: [{ title_rich: doc(p(words('a'.repeat(121)))) }] }));
+});
+
+const IMAGE = { kind: 'image', image_file_id: FILE, overlay: 'ink', overlay_opacity: 40, focal: { x: 0, y: 100 } };
+const button = { label: 'Join us', variant: 'outline', color: '#ffffff', shape: 'round' };
+const cards = { background: 'surface', text_color: 'ink', border: 'strong', border_color: 'line', shadow: 'soft', radius: 'square', columns: 4 };
+const form = { background: 'bg', text_color: 'ink', border_color: 'line', radius: 'soft', button_color: 'accent', button_shape: 'round' };
+
+test('styles are stored as sent, whole or in part', () => {
+  const style = { background: IMAGE, text_color: 'on_accent', spacing: 'none', width: 'full', divider: 'curve' };
+  const image_style = { shape: 'wide', radius: 'round', focal: { x: 50, y: 50 }, alt: '' };
+  const hero = { style, image_style, buttons: { primary: button, secondary: { ...button, hidden: true } } };
+  for (const [type, values] of [['hero', hero], ['why', { style, cards }], ['how', { cards }], ['faq', { cards: { columns: 1 } }], ['signup', { style, form }], ['roles', { style: {} }],
+    ['about', { style: { background: { kind: 'gradient', from: 'accent', to: '#000000', angle: 315 } } }], ['about', { style: { background: { kind: 'color', color: 'bg' } } }],
+    ['hero', { buttons: { secondary: { hidden: false } } }]]) {
+    const section = checked(type, values);
+    for (const key of Object.keys(values)) assert.deepEqual(section[key], values[key], `${type} ${key}`);
+  }
+  assert.equal(checked('about', { style: { text_color: '#ABCDEF' } }).style.text_color, '#abcdef');
+  assert.equal(checked('hero', { buttons: { primary: { label: ' Join ' } } }).buttons.primary.label, 'Join');
+});
+
+test('styles outside the contract are refused', () => {
+  const without = (value, key) => { const { [key]: _, ...rest } = value; return rest; };
+  const backgrounds = [null, {}, { kind: 'video' }, { kind: 'constructor' }, { kind: 'color' }, { kind: 'color', color: 'red' }, { kind: 'color', color: 'bg', angle: 0 },
+    { kind: 'gradient', from: 'bg', to: 'ink', angle: 10 }, { kind: 'gradient', from: 'bg', to: 'ink' }, { kind: 'gradient', to: 'ink', angle: 0 },
+    ...['image_file_id', 'overlay', 'overlay_opacity'].map((key) => without(IMAGE, key)), { ...IMAGE, image_file_id: null }, { ...IMAGE, image_file_id: 'x' }, { ...IMAGE, image_url: 'https://evil.test' },
+    { ...IMAGE, overlay_opacity: 91 }, { ...IMAGE, overlay_opacity: 1.5 }, { ...IMAGE, overlay_opacity: '40' }, { ...IMAGE, focal: { x: 50 } }, { ...IMAGE, focal: { x: 50, y: 101 } }, { ...IMAGE, focal: { x: -1, y: 0 } }];
+  for (const background of backgrounds) refused(edit('about', { style: { background } }), undefined, JSON.stringify(background));
+  for (const style of [null, [], { spacing: 'huge' }, { width: 'xl' }, { divider: 'wave' }, { text_color: 'brand:none' }, { css: 'x' }, { background_color: 'bg' }, JSON.parse('{"__proto__":{}}')]) refused(edit('about', { style }), undefined, JSON.stringify(style));
+  for (const image_style of [{ shape: 'circle' }, { alt: 'a'.repeat(201) }, { alt: 'a\nb' }, { alt: 1 }, { radius: 'pill' }]) refused(edit('hero', { image_style }));
+  for (const buttons of [{ third: {} }, { primary: { hidden: true } }, { primary: { label: '' } }, { primary: { label: 'a'.repeat(61) } }, { primary: { href: 'https://a.test' } }, { secondary: { hidden: 'no' } }, { secondary: { variant: 'ghost' } }]) refused(edit('hero', { buttons }));
+  for (const bad of [{ columns: 5 }, { columns: '2' }, { shadow: 'big' }, { border: 'dashed' }]) refused(edit('why', { cards: bad }));
+  refused(edit('signup', { form: { button_shape: 'pill' } })); refused(edit('signup', { form: { button_label: 'Go' } }));
+  // Each option belongs to certain section types only.
+  refused(edit('about', { cards })); refused(edit('about', { form })); refused(edit('about', { image_style: {} })); refused(edit('about', { buttons: {} })); refused(edit('roles', { cards })); refused(edit('signup', { buttons: {} }));
+});
+
+test('images are found at any depth and leave as addresses, never as ids', () => {
+  const content = validateContent({ ...edit('about', { style: { background: IMAGE } }), logo_file_id: FILE });
+  assert.deepEqual(fileIds(content), [FILE, FILE]);
+  const shown = withImageUrls(content, (id) => `/media/${id}`);
+  assert.equal(shown.logo_url, `/media/${FILE}`); assert.equal(shown.sections[0].image_url, null);
+  const { image_file_id, ...rest } = IMAGE;
+  assert.deepEqual(shown.sections[1].style.background, { ...rest, image_url: `/media/${image_file_id}` });
+  assert.doesNotMatch(JSON.stringify(shown), /file_id/);
 });
