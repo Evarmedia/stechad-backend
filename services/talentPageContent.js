@@ -72,7 +72,12 @@ const markdown = (max) => (value, label) => {
 };
 const hex = (value, label) => matching(/^#[0-9a-f]{6}$/i, 'must be a colour like #2563eb')(value, label).toLowerCase();
 const color = (value, label) => (COLORS.includes(value) ? value : hex(value, label));
-const image = (value, label) => { if (value != null && !isUUID(value)) throw invalid(`${label} is an unknown image`); return value ?? null; };
+const requiredImage = (value, label) => { if (!isUUID(value)) throw invalid(`${label} is an unknown image`); return value; };
+const image = (value, label) => (value == null ? null : requiredImage(value, label));
+const whole = (min, max) => (value, label) => { if (!Number.isInteger(value) || value < min || value > max) throw invalid(`${label} must be a whole number from ${min} to ${max}`); return value; };
+const shortText = (max) => (value, label) => { if (/[\t\n\r]/.test(text(max)(value, label))) throw invalid(`${label} must be one line`); return value; };
+// A shape whose every field may be left out.
+const options = (fields) => optional(shape(Object.fromEntries(Object.entries(fields).map(([key, check]) => [key, optional(check)]))));
 
 // Rich text is a strict subset of Tiptap JSON. Like Tiptap's own output, no text or container is empty.
 const plainMark = shape({ type: asSent });
@@ -116,15 +121,33 @@ const longText = (name, max) => withRich(name, markdown(max), richText(bodyDoc),
 const heading = title(LIMITS.title);
 const body = longText('body', LIMITS.body);
 const items = list(shape({ ...title(LIMITS.itemTitle), ...longText('text', LIMITS.itemText) }), 1, LIMITS.items);
+
+// Styles: anything left out is drawn as the theme draws it.
+const radius = oneOf(['square', 'soft', 'round']);
+const focal = optional(shape({ x: whole(0, 100), y: whole(0, 100) }));
+const style = options({
+  background: variant('kind', {
+    color: shape({ kind: asSent, color }),
+    gradient: shape({ kind: asSent, from: color, to: color, angle: oneOf([0, 45, 90, 135, 180, 225, 270, 315]) }),
+    image: shape({ kind: asSent, image_file_id: requiredImage, overlay: color, overlay_opacity: whole(0, 90), focal }),
+  }),
+  text_color: color, spacing: oneOf(['none', 'compact', 'normal', 'roomy']), width: oneOf(['narrow', 'normal', 'wide', 'full']), divider: oneOf(['none', 'line', 'slant', 'curve']),
+});
+const image_style = options({ shape: oneOf(['landscape', 'square', 'portrait', 'wide']), radius, focal, alt: shortText(200) });
+const button = { label: line(60), variant: oneOf(['filled', 'outline', 'text']), color, shape: radius };
+const buttons = options({ primary: options(button), secondary: options({ ...button, hidden: boolean }) });
+const cards = options({ background: color, text_color: color, border: oneOf(['none', 'line', 'strong']), border_color: color, shadow: oneOf(['none', 'soft', 'strong']), radius, columns: oneOf([1, 2, 3, 4]) });
+const form = options({ background: color, text_color: color, border_color: color, radius, button_color: color, button_shape: radius });
+
 // Which fields each section type has; hero and signup appear exactly once and signup is always shown.
 const SECTION_FIELDS = {
-  hero: { ...heading, ...body, image_file_id: image }, about: { ...heading, ...body }, why: { ...heading, items }, roles: heading,
-  how: { ...heading, items }, faq: { ...heading, items },
-  text_image: { ...heading, ...body, image_file_id: image, image_side: (value, label) => oneOf(['left', 'right'])(value ?? 'right', label) },
-  signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true },
+  hero: { ...heading, ...body, image_file_id: image, image_style, buttons }, about: { ...heading, ...body }, why: { ...heading, items, cards }, roles: heading,
+  how: { ...heading, items, cards }, faq: { ...heading, items, cards },
+  text_image: { ...heading, ...body, image_file_id: image, image_side: (value, label) => oneOf(['left', 'right'])(value ?? 'right', label), image_style },
+  signup: { ...heading, ...body, enabled: (value, label) => boolean(value, label) || true, form },
 };
 const section = variant('type', Object.fromEntries(Object.entries(SECTION_FIELDS).map(([type, fields]) => [type, shape({
-  id: matching(/^[a-z0-9-]{1,40}$/, 'must be a short id'), type: asSent, enabled: boolean, ...fields,
+  id: matching(/^[a-z0-9-]{1,40}$/, 'must be a short id'), type: asSent, enabled: boolean, style, ...fields,
 })])));
 const page = shape({ theme: oneOf(THEMES), accent: hex, logo_file_id: image, sections: list(section, 2, LIMITS.sections) });
 
@@ -134,6 +157,15 @@ function validateContent(input) {
   for (const type of ['hero', 'signup']) if (content.sections.filter((entry) => entry.type === type).length !== 1) throw invalid(`A page has exactly one ${type === 'hero' ? 'Hero' : 'Sign-up'} section`);
   return content;
 }
-const fileIds = (content) => [content?.logo_file_id, ...(content?.sections || []).map((entry) => entry.image_file_id)].filter(Boolean);
+// Images can sit at any depth: the logo, a section, its background or an item.
+const FILE_KEYS = Object.freeze({ logo_file_id: 'logo_url', image_file_id: 'image_url' });
+const isFileKey = (key) => Object.hasOwn(FILE_KEYS, key);
+const fileIds = (value) => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, child]) => (isFileKey(key) ? [child].filter(Boolean) : fileIds(child))) : []);
+// The same content for the public: every file id becomes an address made by `urlFor`.
+function withImageUrls(value, urlFor) {
+  if (Array.isArray(value)) return value.map((entry) => withImageUrls(entry, urlFor));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => (isFileKey(key) ? [FILE_KEYS[key], child ? urlFor(child) : null] : [key, withImageUrls(child, urlFor)])));
+}
 
-module.exports = { THEMES, fail, isUUID, defaultContent, validateContent, fileIds };
+module.exports = { THEMES, fail, isUUID, defaultContent, validateContent, fileIds, withImageUrls };

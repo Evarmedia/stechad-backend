@@ -5,7 +5,7 @@ const { Op } = require('sequelize');
 const db = require('../config/database');
 const m = require('../models');
 const membership = require('./organizationMembership');
-const { THEMES, fail, isUUID, defaultContent, validateContent, fileIds } = require('./talentPageContent');
+const { THEMES, fail, isUUID, defaultContent, validateContent, fileIds, withImageUrls } = require('./talentPageContent');
 
 const FEATURE = 'hr.talent_page';
 const PERMISSION = 'hr.talent_page.manage';
@@ -178,9 +178,7 @@ async function publicPage(slug) {
 }
 async function publicView(slug) {
   const { organization, page } = await publicPage(slug);
-  const media = (id) => id ? `/api/public/talent-pages/${organization.slug}/media/${id}` : null;
-  const content = { ...page.published, logo_url: media(page.published.logo_file_id), sections: page.published.sections.filter((section) => section.enabled).map(({ image_file_id, ...section }) => (image_file_id !== undefined ? { ...section, image_url: media(image_file_id) } : section)) };
-  delete content.logo_file_id;
+  const content = withImageUrls({ ...page.published, sections: page.published.sections.filter((section) => section.enabled) }, (id) => `/api/public/talent-pages/${organization.slug}/media/${id}`);
   const showsRoles = content.sections.some((section) => section.type === 'roles');
   const roles = showsRoles ? (await openPublicJobs(organization.organization_id, ['jobs_id', 'title', 'location', 'job_type', 'remote'], 20))
     .map((job) => ({ job_id: job.jobs_id, title: job.title, location: job.location, job_type: job.job_type, remote: Boolean(job.remote) })) : [];

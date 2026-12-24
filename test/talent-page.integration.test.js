@@ -170,6 +170,27 @@ else {
     assert.equal(await m.StoredFile.count({ where: { file_id: unused } }), 0);
   });
 
+  test('a background image follows the same rules as any other image; one in a hidden section is not in the public view', async () => {
+    const [fileId, hiddenId] = [(await upload(png, 'bg.png')).data.file.file_id, (await upload(png, 'hidden.png')).data.file.file_id];
+    const background = (image_file_id) => ({ style: { background: { kind: 'image', image_file_id, overlay: 'ink', overlay_opacity: 40 } } });
+    const current = (await request(page())).data;
+    const save = (about, faq) => request(page() + '/draft', { method: 'PUT', body: { content: { ...current.draft, sections: current.draft.sections.map(s => s.type === 'about' ? { ...s, ...about } : s.type === 'faq' ? { ...s, ...faq, enabled: false } : s) } } });
+    assert.equal((await save(background(randomUUID()))).code, 'TALENT_PAGE_MEDIA_UNKNOWN');
+    assert.equal((await save(background(fileId), background(hiddenId))).status, 200);
+    assert.equal((await request(page() + `/media/${fileId}`, { method: 'DELETE' })).code, 'TALENT_PAGE_MEDIA_IN_USE');
+    assert.equal((await request(`/public/talent-pages/kora-studio/media/${fileId}`, { actor: null })).status, 404, 'not public while only in the draft');
+    assert.equal((await request(page() + '/publish', { body: {} })).status, 200);
+    const view = await request('/public/talent-pages/kora-studio', { actor: null });
+    assert.deepEqual(view.data.content.sections.find(s => s.type === 'about').style.background, { kind: 'image', image_url: `/api/public/talent-pages/kora-studio/media/${fileId}`, overlay: 'ink', overlay_opacity: 40 });
+    assert.doesNotMatch(JSON.stringify(view), /file_id/); assert.ok(!JSON.stringify(view).includes(hiddenId));
+    assert.equal((await request(`/public/talent-pages/kora-studio/media/${fileId}`, { actor: null })).status, 302);
+    // Off the draft but still published: it stays in the library until the page is published without it.
+    assert.equal((await save({}, {})).status, 200);
+    assert.equal((await request(page() + `/media/${fileId}`, { method: 'DELETE' })).code, 'TALENT_PAGE_MEDIA_IN_USE');
+    assert.equal((await request(page() + '/publish', { body: {} })).status, 200);
+    assert.equal((await request(page() + `/media/${fileId}`, { method: 'DELETE' })).data.deleted, true);
+  });
+
   test('the last 10 published versions are kept and any can be restored as the draft', async () => {
     let state = (await request(page())).data;
     for (let n = 1; n <= 11; n += 1) {
