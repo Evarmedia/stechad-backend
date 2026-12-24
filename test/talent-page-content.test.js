@@ -1,0 +1,104 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { defaultContent, validateContent, fileIds } = require('../services/talentPageContent');
+
+const FILE = '6f1c2b8e-1d2a-4c3b-9a8e-0f1e2d3c4b5a';
+const base = () => defaultContent('Kora');
+const edit = (type, values) => { const content = base(); Object.assign(content.sections.find((section) => section.type === type), values); return content; };
+const checked = (type, values) => {
+  const once = validateContent(edit(type, values));
+  assert.deepEqual(validateContent(once), once, 'validating again changes nothing');
+  return once.sections.find((section) => section.type === type);
+};
+const refused = (content, code = 'TALENT_PAGE_INVALID', message) => assert.throws(() => validateContent(content), { status: 400, code }, message);
+const words = (text, ...marks) => ({ type: 'text', text, ...(marks.length ? { marks } : {}) });
+const p = (...content) => ({ type: 'paragraph', content });
+const doc = (...content) => ({ type: 'doc', content });
+const bullets = (...lines) => ({ type: 'bulletList', content: lines.map((line) => ({ type: 'listItem', content: [p(words(line))] })) });
+
+test('pages saved before the styling project validate to exactly what they were', () => {
+  const old = base();
+  old.logo_file_id = FILE;
+  Object.assign(old.sections[1], { enabled: false, body: 'We build **apps**.\n\nWrite to [us](mailto:hello@kora.example.test).' });
+  old.sections.push({ id: 'studio', type: 'text_image', enabled: true, title: 'Life here', body: '', image_file_id: FILE, image_side: 'left' });
+  assert.deepEqual(validateContent(old), old);
+  const sparse = base();
+  sparse.accent = '#B4532A'; delete sparse.logo_file_id;
+  sparse.sections[0] = { id: 'hero', type: 'hero', enabled: true, title: '  Hi  ' };
+  sparse.sections[2].items = [{ title: ' One ' }];
+  sparse.sections.at(-1).enabled = false;
+  sparse.sections.push({ id: 'studio', type: 'text_image', enabled: true, title: 'Life here' });
+  const saved = validateContent(sparse);
+  assert.equal(saved.accent, '#b4532a'); assert.equal(saved.logo_file_id, null);
+  assert.deepEqual(saved.sections[0], { id: 'hero', type: 'hero', enabled: true, title: 'Hi', body: '', image_file_id: null });
+  assert.deepEqual(saved.sections[2].items, [{ title: 'One', text: '' }]);
+  assert.equal(saved.sections.find((section) => section.type === 'signup').enabled, true, 'sign-up is always shown');
+  assert.deepEqual(saved.sections.at(-1), { id: 'studio', type: 'text_image', enabled: true, title: 'Life here', body: '', image_file_id: null, image_side: 'right' });
+  assert.deepEqual(fileIds(old), [FILE, FILE]); assert.deepEqual(fileIds(null), []);
+});
+
+test('old rules still hold', () => {
+  refused(null); refused([]); refused({ ...base(), theme: 'neon' }); refused({ ...base(), accent: 'red' }); refused({ ...base(), logo_file_id: 'x' });
+  refused({ ...base(), sections: base().sections.slice(0, 1) }); refused({ ...base(), sections: [...base().sections, base().sections[1]] }, undefined, 'a repeated id');
+  refused({ ...base(), sections: base().sections.filter((section) => section.type !== 'signup') });
+  refused(edit('about', { title: ' ' })); refused(edit('about', { title: 'a\nb' })); refused(edit('about', { title: 'a'.repeat(201) }));
+  refused(edit('about', { type: ['about'] })); refused(edit('about', { type: 'constructor' })); refused(edit('about', { id: 'No Spaces' })); refused(edit('about', { enabled: 'yes' }));
+  refused(edit('about', { body: 'a'.repeat(5001) })); refused(edit('about', { body: '\u0000' }));
+  refused(edit('about', { body: '[x](javascript:alert)' }), 'TALENT_PAGE_LINK_INVALID');
+  refused(edit('why', { items: [] })); refused(edit('why', { items: Array(13).fill({ title: 'a' }) })); refused(edit('why', { items: [{ title: 'a', text: 'a'.repeat(601) }] }));
+});
+
+test('unknown fields are refused at every depth, prototype keys included', () => {
+  const sneaky = (json) => JSON.parse(`{"__proto__":{"x":1},${json.slice(1)}`);
+  const rich = (value) => edit('about', { body_rich: value });
+  for (const add of [(value) => ({ ...value, extra: 1 }), (value) => ({ ...value, constructor: 1 }), (value) => sneaky(JSON.stringify(value))]) {
+    refused(add(base()));
+    refused({ ...base(), sections: base().sections.map((section) => (section.type === 'about' ? add(section) : section)) });
+    refused(edit('why', { items: [add({ title: 'a', text: '' })] }));
+    refused(rich(add(doc(p(words('a')))))); refused(rich(doc(add(p(words('a')))))); refused(rich(doc(p(add(words('a'))))));
+    refused(rich(doc({ ...p(words('a')), attrs: add({ size: 'm' }) })));
+    refused(rich(doc(p(words('a', add({ type: 'bold' })))))); refused(rich(doc(p(words('a', { type: 'color', attrs: add({ color: 'ink' }) })))));
+    refused(rich(doc(p(add({ type: 'hardBreak' }))))); refused(rich(doc(add(bullets('a')))));
+  }
+});
+
+test('rich text is stored as sent and decides the plain field', () => {
+  const body_rich = doc(
+    { type: 'paragraph', attrs: { size: 'xl', align: 'center' }, content: [words('We build ', { type: 'bold' }, { type: 'italic' }), words('apps', { type: 'link', attrs: { href: 'https://kora.example.test' } }, { type: 'color', attrs: { color: '#aabbcc' } }), { type: 'hardBreak' }, words('daily', { type: 'highlight', attrs: { color: 'accent' } })] },
+    { type: 'paragraph' }, bullets('One', 'Two'), { ...bullets('Three'), type: 'orderedList' },
+  );
+  const title_rich = doc({ type: 'paragraph', attrs: { size: '2xl' }, content: [words('About '), words('Kora', { type: 'underline' }, { type: 'strike' })] });
+  const about = checked('about', { title: { ignored: true }, title_rich, body: '[x](javascript:ignored)', body_rich });
+  assert.equal(about.title, 'About Kora'); assert.equal(about.body, 'We build apps\ndaily\n\nOne\nTwo\nThree');
+  assert.deepEqual(about.title_rich, title_rich); assert.deepEqual(about.body_rich, body_rich);
+  const { items } = checked('why', { items: [{ title_rich: doc(p(words('Fair'))), text_rich: doc(p(words('Pay first'))) }] });
+  assert.deepEqual([items[0].title, items[0].text], ['Fair', 'Pay first']);
+  const upper = checked('about', { body_rich: doc(p(words('a', { type: 'color', attrs: { color: '#AABBCC' } }))) });
+  assert.equal(upper.body_rich.content[0].content[0].marks[0].attrs.color, '#aabbcc');
+  assert.equal(checked('about', { body_rich: doc({ type: 'paragraph' }) }).body, '', 'text may be cleared');
+});
+
+test('rich text outside the contract is refused', () => {
+  const body = (...content) => edit('about', { body_rich: doc(...content) });
+  const heading = (...content) => edit('about', { title_rich: doc(...content) });
+  const link = (href) => p(words('a', { type: 'link', attrs: { href } }));
+  for (const value of [null, 'text', [], {}, doc(), { type: 'doc' }, { type: 'paragraph' }]) refused(edit('about', { body_rich: value }));
+  refused(body({ type: 'heading' })); refused(body(p(words('')))); refused(body(p({ type: 'text' }))); refused(body(p(words('\u0007')))); refused(body(p({ type: 'image' })));
+  refused(body({ ...p(), attrs: { size: 'xxl' } })); refused(body({ ...p(), attrs: { align: 'justify' } })); refused(body({ ...p(), attrs: { size: null } }));
+  refused(body(p(words('a', { type: 'bold' }, { type: 'bold' })))); refused(body(p(words('a', { type: 'code' }))));
+  for (const color of ['red', '#abc', 'brand:missing', 'constructor', null]) refused(body(p(words('a', { type: 'color', attrs: { color } }))));
+  for (const href of ['javascript:alert(1)', '//evil.test', 'data:text/html,x', 'https://a b', 'https://a\u0000', ' https://a', null]) refused(body(link(href)), 'TALENT_PAGE_LINK_INVALID');
+  const nested = bullets('a'); nested.content[0].content.push(bullets('b')); refused(body(nested), undefined, 'nested lists');
+  refused(body({ type: 'bulletList', content: [] })); refused(body({ type: 'bulletList', content: [{ type: 'listItem', content: [] }] }));
+  refused(heading(p(words('a')), p(words('b')))); refused(heading(p())); refused(heading(p(words('  ')))); refused(heading(bullets('a'))); refused(heading(p(words('a'), { type: 'hardBreak' }))); refused(heading(link('https://a.test')));
+});
+
+test('rich text limits are counted on the plain text, the blocks and the pieces', () => {
+  const body = (...content) => edit('about', { body_rich: doc(...content) });
+  const many = (count, make) => Array.from({ length: count }, make);
+  assert.ok(validateContent(body(p(words('a'.repeat(5000)))))); refused(body(p(words('a'.repeat(5000))), p(words('a'))));
+  assert.ok(validateContent(body(...many(200, () => p())))); refused(body(...many(201, () => p())));
+  assert.ok(validateContent(body(bullets(...many(199, () => 'a'))))); refused(body(bullets(...many(200, () => 'a'))), undefined, 'paragraphs in lists count');
+  assert.ok(validateContent(body(p(...many(1000, () => words('a')))))); refused(body(p(...many(1001, () => words('a')))));
+  refused(edit('about', { title_rich: doc(p(words('a'.repeat(201)))) })); refused(edit('why', { items: [{ title: 'a', text_rich: doc(p(words('a'.repeat(601)))) }] })); refused(edit('why', { items: [{ title_rich: doc(p(words('a'.repeat(121)))) }] }));
+});

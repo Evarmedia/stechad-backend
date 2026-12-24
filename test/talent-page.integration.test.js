@@ -129,6 +129,13 @@ else {
     assert.deepEqual(view.data.roles.map(r => r.title), ['Frontend Engineer'], 'only active jobs');
     assert.equal('logo_file_id' in view.data.content, false);
 
+    const body_rich = { type: 'doc', content: [{ type: 'paragraph', attrs: { size: 'l' }, content: [{ type: 'text', text: 'We build ' }, { type: 'text', text: 'apps', marks: [{ type: 'bold' }, { type: 'color', attrs: { color: 'accent' } }] }] }] };
+    const styled = await save({ ...edited, sections: edited.sections.map(s => s.type === 'hero' ? { ...s, body_rich } : s) }, published.data.revision);
+    assert.equal(styled.status, 200, JSON.stringify(styled));
+    assert.equal((await request(page() + '/publish', { body: { revision: styled.data.revision } })).data.has_unpublished_changes, false);
+    const hero = (await request('/public/talent-pages/kora-studio', { actor: null })).data.content.sections[0];
+    assert.deepEqual(hero.body_rich, body_rich, 'rich text reaches the public page unchanged'); assert.equal(hero.body, 'We build apps');
+
     const unpublished = await request(page() + '/unpublish', { body: {} });
     assert.equal(unpublished.data.published, false);
     assert.equal((await request('/public/talent-pages/kora-studio', { actor: null })).status, 404);

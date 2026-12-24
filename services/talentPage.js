@@ -5,87 +5,12 @@ const { Op } = require('sequelize');
 const db = require('../config/database');
 const m = require('../models');
 const membership = require('./organizationMembership');
+const { THEMES, fail, isUUID, defaultContent, validateContent, fileIds } = require('./talentPageContent');
 
 const FEATURE = 'hr.talent_page';
 const PERMISSION = 'hr.talent_page.manage';
 const MEDIA_PURPOSE = 'talent-page';
-const THEMES = Object.freeze(['clean', 'editorial', 'bold', 'warm', 'dark']);
-const DEFAULT_ACCENT = Object.freeze({ clean: '#2563eb', editorial: '#b4532a', bold: '#059669', warm: '#b45309', dark: '#2dd4bf' });
 const KEEP_VERSIONS = 10;
-// Which fields each section type has; hero and signup appear exactly once and signup is always shown.
-const SECTION_FIELDS = Object.freeze({
-  hero: ['title', 'body', 'image_file_id'], about: ['title', 'body'], why: ['title', 'items'], roles: ['title'],
-  how: ['title', 'items'], faq: ['title', 'items'], text_image: ['title', 'body', 'image_file_id', 'image_side'], signup: ['title', 'body'],
-});
-const LIMITS = Object.freeze({ sections: 30, title: 200, body: 5000, items: 12, itemTitle: 120, itemText: 600 });
-const fail = (status, code, message = code) => Object.assign(new Error(message), { status, code });
-const isUUID = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-
-function defaultContent(name) {
-  return {
-    theme: 'clean', accent: DEFAULT_ACCENT.clean, logo_file_id: null,
-    sections: [
-      { id: 'hero', type: 'hero', enabled: true, title: `Work with ${name}`, body: `Join ${name}'s talent pool to hear first when work that fits your skills opens up.`, image_file_id: null },
-      { id: 'about', type: 'about', enabled: true, title: 'About us', body: `${name} works with skilled people on projects of every size. Join our talent pool and we'll contact you when work fits your skills.` },
-      { id: 'why', type: 'why', enabled: true, title: 'Why work with us', items: [{ title: 'Clear briefs', text: 'Every piece of work starts with a written brief and a named contact.' }, { title: 'Fair terms', text: 'Pay and timelines are agreed before any work starts.' }, { title: 'Flexible work', text: 'Remote, hybrid or on-site, agreed for each piece of work.' }] },
-      { id: 'roles', type: 'roles', enabled: true, title: 'Open roles' },
-      { id: 'how', type: 'how', enabled: true, title: 'How it works', items: [{ title: 'Sign up', text: 'Tell us your main skill and where you are. A CV helps but is optional.' }, { title: 'We review', text: `${name} looks at every profile.` }, { title: 'Get matched', text: 'When work fits your skills, we contact you.' }] },
-      { id: 'faq', type: 'faq', enabled: true, title: 'Questions', items: [{ title: 'Is there a fee to join?', text: 'No. Joining the talent pool is free.' }, { title: 'Who sees my profile?', text: `Only ${name}. Other companies on STECHAD can't see it.` }, { title: 'Can I leave later?', text: 'Yes, from your profile at any time.' }] },
-      { id: 'signup', type: 'signup', enabled: true, title: 'Join our talent pool', body: 'It takes two minutes.' },
-    ],
-  };
-}
-
-// Rich text is a small markdown subset rendered without HTML; links may only be web or email links.
-function richText(value, label) {
-  if (typeof value !== 'string' || value.length > LIMITS.body) throw fail(400, 'TALENT_PAGE_INVALID', `${label} must be text of at most ${LIMITS.body} characters`);
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw fail(400, 'TALENT_PAGE_INVALID', `${label} contains characters that can't be shown`);
-  for (const [, url] of value.matchAll(/\[[^\]]*\]\(([^)\s]*)\)/g)) if (!/^(https?:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/i.test(url)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'Links must start with https://, http:// or mailto:');
-  return value;
-}
-function line(value, label, max) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value)) throw fail(400, 'TALENT_PAGE_INVALID', `${label} is required (at most ${max} characters, one line)`);
-  return value.trim();
-}
-function validateContent(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail(400, 'TALENT_PAGE_INVALID', 'Page content is required');
-  if (!THEMES.includes(input.theme)) throw fail(400, 'TALENT_PAGE_INVALID', 'Choose one of the available themes');
-  if (typeof input.accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(input.accent)) throw fail(400, 'TALENT_PAGE_INVALID', 'The accent colour must look like #2563eb');
-  if (input.logo_file_id != null && !isUUID(input.logo_file_id)) throw fail(400, 'TALENT_PAGE_INVALID', 'Unknown logo image');
-  if (!Array.isArray(input.sections) || input.sections.length < 2 || input.sections.length > LIMITS.sections) throw fail(400, 'TALENT_PAGE_INVALID', `A page has between 2 and ${LIMITS.sections} sections`);
-  const ids = new Set();
-  const sections = input.sections.map((section, index) => {
-    const label = `Section ${index + 1}`;
-    if (!section || typeof section !== 'object' || !Object.hasOwn(SECTION_FIELDS, section.type)) throw fail(400, 'TALENT_PAGE_INVALID', `${label} has an unknown type`);
-    const allowed = ['id', 'type', 'enabled', ...SECTION_FIELDS[section.type]];
-    if (Object.keys(section).some((key) => !allowed.includes(key))) throw fail(400, 'TALENT_PAGE_INVALID', `${label} has fields its type doesn't use`);
-    if (typeof section.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(section.id) || ids.has(section.id)) throw fail(400, 'TALENT_PAGE_INVALID', `${label} needs its own short id`);
-    ids.add(section.id);
-    if (typeof section.enabled !== 'boolean') throw fail(400, 'TALENT_PAGE_INVALID', `${label} must say whether it is shown`);
-    const out = { id: section.id, type: section.type, enabled: section.type === 'signup' ? true : section.enabled, title: line(section.title, `${label} heading`, LIMITS.title) };
-    if (SECTION_FIELDS[section.type].includes('body')) out.body = section.body == null ? '' : richText(section.body, `${label} text`);
-    if (SECTION_FIELDS[section.type].includes('image_file_id')) {
-      if (section.image_file_id != null && !isUUID(section.image_file_id)) throw fail(400, 'TALENT_PAGE_INVALID', `${label} has an unknown image`);
-      out.image_file_id = section.image_file_id ?? null;
-    }
-    if (section.type === 'text_image') {
-      if (!['left', 'right'].includes(section.image_side ?? 'right')) throw fail(400, 'TALENT_PAGE_INVALID', `${label} image side must be left or right`);
-      out.image_side = section.image_side ?? 'right';
-    }
-    if (SECTION_FIELDS[section.type].includes('items')) {
-      if (!Array.isArray(section.items) || section.items.length < 1 || section.items.length > LIMITS.items) throw fail(400, 'TALENT_PAGE_INVALID', `${label} has between 1 and ${LIMITS.items} items`);
-      out.items = section.items.map((item, n) => {
-        if (!item || typeof item !== 'object' || Object.keys(item).some((key) => !['title', 'text'].includes(key))) throw fail(400, 'TALENT_PAGE_INVALID', `${label} item ${n + 1} is invalid`);
-        if (typeof item.text === 'string' && item.text.length > LIMITS.itemText) throw fail(400, 'TALENT_PAGE_INVALID', `${label} item ${n + 1} text is longer than ${LIMITS.itemText} characters`);
-        return { title: line(item.title, `${label} item ${n + 1} title`, LIMITS.itemTitle), text: item.text == null ? '' : richText(item.text, `${label} item ${n + 1} text`) };
-      });
-    }
-    return out;
-  });
-  for (const type of ['hero', 'signup']) if (sections.filter((section) => section.type === type).length !== 1) throw fail(400, 'TALENT_PAGE_INVALID', `A page has exactly one ${type === 'hero' ? 'Hero' : 'Sign-up'} section`);
-  return { theme: input.theme, accent: input.accent.toLowerCase(), logo_file_id: input.logo_file_id ?? null, sections };
-}
-const fileIds = (content) => [content?.logo_file_id, ...(content?.sections || []).map((section) => section.image_file_id)].filter(Boolean);
 
 // The plan must include the talent page and HR must be on; a suspended or inactive organization has none.
 async function requireFeature(organizationId, transaction) {
