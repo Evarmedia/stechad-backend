@@ -25,6 +25,9 @@ const select = (sql, replacements, transaction) => db.query(sql, { replacements,
 
 const ITEM_KEYS = ['id', 'kind', 'label', 'amount_minor', 'taxable'];
 const TEXT = { tax_state: 60, tax_id: 40, pension_provider: 120, pension_pin: 40 };
+// Where PAYE is filed: the 36 states and the capital territory. The PAYE report groups people by it.
+const STATES = Object.freeze(['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT Abuja', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara']);
+const MAX_MINOR = 100000000000; // ₦1bn: the pay calculation's own limit, so a saved salary can always be worked out
 const FLAGS = ['included', 'paid_outside', 'nhf_enabled'];
 // The API's `setup`, always with the same keys in the same order. Postgres returns bigint as text.
 const setupView = (row) => ({
@@ -36,7 +39,7 @@ const setupView = (row) => ({
 
 const invalid = (message) => fail(400, 'PAYROLL_PERSON_INVALID', message);
 function amount(value, name, min = 0) {
-  try { return integer(value, name, { min }); } catch { throw invalid(`${name} must be a whole number of kobo from ${min}`); }
+  try { return integer(value, name, { min, max: MAX_MINOR }); } catch { throw invalid(`${name} must be a whole number of kobo from ${min} to ${MAX_MINOR}`); }
 }
 function optionalText(value, name, max) {
   if (value === null) return null;
@@ -71,6 +74,7 @@ function validate(input) {
     recurring_items: recurringItems(input.recurring_items),
     pay_from: optionalDate(input.pay_from, 'pay_from'), pay_until: optionalDate(input.pay_until, 'pay_until'),
   };
+  if (values.tax_state && !STATES.includes(values.tax_state)) throw invalid('Choose a state from the list');
   if (values.pay_from && values.pay_until && values.pay_until < values.pay_from) throw invalid('The last day of pay must be on or after the first');
   return values;
 }
@@ -125,4 +129,4 @@ async function save(actor, organizationId, userId, input) {
   });
 }
 
-module.exports = { list, payees, save };
+module.exports = { STATES, list, payees, save };
