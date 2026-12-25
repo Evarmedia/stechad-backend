@@ -2,7 +2,7 @@
 // The contract is Evarmedia/stechad-talent-hub#148. Fields added there are optional and stay absent when not sent.
 const THEMES = Object.freeze(['clean', 'editorial', 'bold', 'warm', 'dark']);
 const DEFAULT_ACCENT = Object.freeze({ clean: '#2563eb', editorial: '#b4532a', bold: '#059669', warm: '#b45309', dark: '#2dd4bf' });
-const LIMITS = Object.freeze({ sections: 30, title: 200, body: 5000, items: 12, itemTitle: 120, itemText: 600, blocks: 200, inlines: 1000, palette: 8 });
+const LIMITS = Object.freeze({ sections: 30, title: 200, body: 5000, items: 12, itemTitle: 120, itemText: 600, blocks: 200, inlines: 1000, palette: 8, rows: 6, elements: 40, elementText: 2000 });
 const COLORS = Object.freeze(['accent', 'on_accent', 'ink', 'muted', 'bg', 'surface', 'line']);
 const SIZES = Object.freeze(['s', 'm', 'l', 'xl', '2xl']);
 const ALIGNS = Object.freeze(['left', 'center', 'right']);
@@ -61,8 +61,9 @@ const text = (max) => (value, label) => {
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw invalid(`${label} contains characters that can't be shown`);
   return value;
 };
-// Links may only be web or email links.
+// Links may only be web or email links, and no longer than the text they could be typed in.
 const link = (value) => {
+  if (typeof value === 'string' && value.length > LIMITS.body) throw fail(400, 'TALENT_PAGE_LINK_INVALID', `Links can be at most ${LIMITS.body} characters`);
   if (typeof value !== 'string' || !/^(https?:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/i.test(value) || /[\u0000-\u001f]/.test(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'Links must start with https://, http:// or mailto:');
   return value;
 };
@@ -103,7 +104,8 @@ const image = (value, label) => (value == null ? null : requiredImage(value, lab
 const whole = (min, max) => (value, label) => { if (!Number.isInteger(value) || value < min || value > max) throw invalid(`${label} must be a whole number from ${min} to ${max}`); return value; };
 const shortText = (max) => (value, label) => { if (/[\t\n\r]/.test(text(max)(value, label))) throw invalid(`${label} must be one line`); return value; };
 // A shape whose every field may be left out.
-const options = (fields) => optional(shape(Object.fromEntries(Object.entries(fields).map(([key, check]) => [key, optional(check)]))));
+const allOptional = (fields) => Object.fromEntries(Object.entries(fields).map(([key, check]) => [key, optional(check)]));
+const options = (fields) => optional(shape(allOptional(fields)));
 
 // Rich text is a strict subset of Tiptap JSON. Like Tiptap's own output, no text or container is empty.
 const plainMark = shape({ type: asSent });
@@ -173,8 +175,51 @@ const signupStyle = styleWith((value, label) => { if (value !== false) throw inv
 const image_style = options({ shape: oneOf(['landscape', 'square', 'portrait', 'wide']), radius, focal, alt: shortText(200) });
 const button = { label: line(60), variant: oneOf(['filled', 'outline', 'text']), color, shape: radius };
 const buttons = options({ primary: options(button), secondary: options({ ...button, hidden: boolean }) });
-const cards = options({ background: color, text_color: color, border: oneOf(['none', 'line', 'strong']), border_color: color, shadow: oneOf(['none', 'soft', 'strong']), radius, columns: oneOf([1, 2, 3, 4]) });
+const box = { background: color, text_color: color, border: oneOf(['none', 'line', 'strong']), border_color: color, shadow: oneOf(['none', 'soft', 'strong']), radius };
+const cards = options({ ...box, columns: oneOf([1, 2, 3, 4]) });
 const form = options({ background: color, text_color: color, border_color: color, radius, button_color: color, button_shape: radius });
+
+// A blank section is built by its editor: rows of columns holding elements. Unfinished elements are kept
+// here and left out by the public page.
+const align = optional(oneOf(ALIGNS));
+const emptyLine = (max) => (value, label) => shortText(max)(value ?? '', label).trim();
+// A bare address: nothing that could add recipients, a subject or a body to a mailto link.
+const email = matching(/^(?=.{1,254}$)[\w.+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i, 'must be one email address, like hello@example.com');
+const target = variant('kind', {
+  section: shape({ kind: asSent, section_id: shortId }), url: shape({ kind: asSent, href: webLink }), email: shape({ kind: asSent, address: email }),
+});
+const ELEMENT_FIELDS = {
+  heading: { ...withRich('title', emptyLine(LIMITS.title), richText(titleDoc)), level: optional(oneOf(['large', 'small'])) },
+  text: longText('text', LIMITS.elementText),
+  picture: { image_file_id: image, image_style, align },
+  button: { ...allOptional(button), align, target: optional(target) },
+  video: { video_url: videoUrl, image_file_id: image, image_style, title: optional(line(120)) },
+  icon: { icon: shortId, ...allOptional({ size: oneOf(SIZES), color, shape: radius, background: color }), align },
+  divider: { ...allOptional({ color, weight: oneOf(['thin', 'thick']), width: oneOf(['full', 'short']) }), align },
+  spacer: { size: oneOf(['s', 'm', 'l', 'xl']) },
+};
+const byType = (types, common) => variant('type', Object.fromEntries(Object.entries(types).map(([type, fields]) => [type, shape({ ...common, type: asSent, ...fields })])));
+const element = byType(ELEMENT_FIELDS, { id: shortId, phone_hidden: optional(boolean) });
+const column = shape({ id: shortId, box: options(box), elements: list(element, 0, LIMITS.elements) });
+const LAYOUT_COLUMNS = { one: 1, two: 2, wide_narrow: 2, narrow_wide: 2, three: 3, four: 4 };
+const row = shape({
+  id: shortId, layout: oneOf(Object.keys(LAYOUT_COLUMNS)),
+  ...allOptional({ gap: oneOf(['none', 'small', 'normal', 'large']), align: oneOf(['top', 'middle', 'bottom']), phone: oneOf(['right_first', 'side_by_side']) }),
+  columns: (value, label, parent, brands) => {
+    const count = LAYOUT_COLUMNS[parent.layout];
+    if (!Array.isArray(value) || value.length !== count) throw invalid(`${label} must match its layout, which has ${count}`);
+    return list(column)(value, label, parent, brands);
+  },
+});
+const repeats = (entries) => new Set(entries.map(({ id }) => id)).size !== entries.length;
+const rows = (value, label, ...rest) => {
+  const checked = list(row, 0, LIMITS.rows)(value, label, ...rest);
+  const columns = checked.flatMap((entry) => entry.columns);
+  const elements = columns.flatMap((entry) => entry.elements);
+  if (elements.length > LIMITS.elements) throw invalid(`${label} hold more than ${LIMITS.elements} elements`);
+  if (repeats([...checked, ...columns, ...elements])) throw invalid(`${label}, columns and elements each need their own id`);
+  return checked;
+};
 
 // Which fields each section type has; hero and signup appear exactly once and signup is always shown.
 const SECTION_FIELDS = {
@@ -188,10 +233,10 @@ const SECTION_FIELDS = {
   gallery: { ...heading, items: newItems({ ...itemTitle, image_file_id: requiredImage }), cards },
   video: { ...heading, ...body, video_url: videoUrl, image_file_id: image, image_style },
   cta: { ...heading, ...body, buttons },
+  // The name is the editor's own label; publicView leaves it out.
+  blank: { name: optional(line(60)), rows },
 };
-const section = variant('type', Object.fromEntries(Object.entries(SECTION_FIELDS).map(([type, fields]) => [type, shape({
-  id: shortId, type: asSent, enabled: boolean, style, ...fields,
-})])));
+const section = byType(SECTION_FIELDS, { id: shortId, enabled: boolean, style });
 // Font keys name a role, so the family behind one can change.
 const font = oneOf(['inter', 'montserrat', 'serif', 'friendly', 'condensed', 'technical']);
 const page = shape({
@@ -199,7 +244,6 @@ const page = shape({
   palette: optional(list(shape({ id: shortId, name: line(40), color: hex }), 0, LIMITS.palette)),
   page_style: options({ heading_font: font, body_font: font, base_size: oneOf(['s', 'm', 'l']), radius, animation }),
 });
-const repeats = (rows) => new Set(rows.map(({ id }) => id)).size !== rows.length;
 
 function validateContent(input) {
   const content = page(input, 'Page', null, new Set(Array.isArray(input?.palette) ? input.palette.map((entry) => entry?.id) : []));
@@ -208,7 +252,7 @@ function validateContent(input) {
   for (const type of ['hero', 'signup']) if (content.sections.filter((entry) => entry.type === type).length !== 1) throw invalid(`A page has exactly one ${type === 'hero' ? 'Hero' : 'Sign-up'} section`);
   return content;
 }
-// Images can sit at any depth: the logo, a section, its background or an item.
+// Images can sit at any depth: the logo, a section, its background, an item or an element.
 const FILE_KEYS = Object.freeze({ logo_file_id: 'logo_url', image_file_id: 'image_url' });
 const isFileKey = (key) => Object.hasOwn(FILE_KEYS, key);
 const fileIds = (value) => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, child]) => (isFileKey(key) ? [child].filter(Boolean) : fileIds(child))) : []);

@@ -221,6 +221,34 @@ else {
     assert.equal((await request(page() + `/media/${ids.person}`, { method: 'DELETE' })).data.deleted, true);
   });
 
+  test('a blank section: pictures inside it follow the image rules, unfinished elements save, and its private name never leaves the editor', async () => {
+    const ids = {}; for (const name of ['picture', 'cover', 'hidden']) ids[name] = (await upload(png, `${name}.png`)).data.file.file_id;
+    const current = (await request(page())).data;
+    const blank = (id, name, enabled, picture) => ({ id, type: 'blank', enabled, name, rows: [{ id: 'r1', layout: 'two', columns: [
+      { id: 'c1', elements: [{ id: 'e1', type: 'heading', title: '' }, { id: 'e2', type: 'picture', image_file_id: picture }, { id: 'e3', type: 'button' }] },
+      { id: 'c2', box: { background: 'surface' }, elements: [{ id: 'e4', type: 'video', video_url: '', image_file_id: ids.cover }, { id: 'e5', type: 'picture', image_file_id: null }] },
+    ] }] });
+    const save = (sections) => request(page() + '/draft', { method: 'PUT', body: { content: { ...current.draft, sections: [...current.draft.sections, ...sections] } } });
+    assert.equal((await save([blank('built', 'Secret plan', true, randomUUID())])).code, 'TALENT_PAGE_MEDIA_UNKNOWN');
+    const saved = await save([blank('built', 'Secret plan', true, ids.picture), blank('later', 'Secret idea', false, ids.hidden)]);
+    assert.equal(saved.status, 200, JSON.stringify(saved)); assert.equal(saved.data.draft.sections.at(-2).name, 'Secret plan', 'the editor keeps the name');
+    for (const [name, id] of Object.entries(ids)) assert.equal((await request(page() + `/media/${id}`, { method: 'DELETE' })).code, 'TALENT_PAGE_MEDIA_IN_USE', name);
+    assert.equal((await request(`/public/talent-pages/kora-studio/media/${ids.picture}`, { actor: null })).status, 404, 'not public while only in the draft');
+    assert.equal((await request(page() + '/publish', { body: {} })).data.has_unpublished_changes, false);
+    const view = await request('/public/talent-pages/kora-studio', { actor: null });
+    const media = (id) => `/api/public/talent-pages/kora-studio/media/${id}`;
+    const { name, ...shown } = blank('built', 'Secret plan', true, ids.picture);
+    shown.rows[0].columns[0].elements[1] = { id: 'e2', type: 'picture', image_url: media(ids.picture) };
+    shown.rows[0].columns[1].elements = [{ id: 'e4', type: 'video', video_url: '', image_url: media(ids.cover) }, { id: 'e5', type: 'picture', image_url: null }];
+    assert.deepEqual(view.data.content.sections.at(-1), shown);
+    const sent = JSON.stringify(view); assert.doesNotMatch(sent, /Secret|file_id/); assert.ok(!sent.includes(ids.hidden));
+    for (const id of [ids.picture, ids.cover]) assert.equal((await request(`/public/talent-pages/kora-studio/media/${id}`, { actor: null })).status, 302);
+    assert.equal((await request(page() + '/draft', { method: 'PUT', body: { content: current.draft } })).status, 200);
+    assert.equal((await request(page() + `/media/${ids.picture}`, { method: 'DELETE' })).code, 'TALENT_PAGE_MEDIA_IN_USE', 'still on the published page');
+    assert.equal((await request(page() + '/publish', { body: {} })).status, 200);
+    assert.equal((await request(page() + `/media/${ids.picture}`, { method: 'DELETE' })).data.deleted, true);
+  });
+
   test('the last 10 published versions are kept and any can be restored as the draft', async () => {
     let state = (await request(page())).data;
     for (let n = 1; n <= 11; n += 1) {
