@@ -52,4 +52,38 @@ const PayrollBankAccount = sequelize.define('PayrollBankAccount', {
   decided_at: optional(DataTypes.DATE),
   decision_reason: optional(DataTypes.STRING(500)),
 }, { tableName: 'payroll_bank_accounts', ...timestamps });
-module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount };
+// One organization's pay for one month.
+const PayrollRun = sequelize.define('PayrollRun', {
+  run_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  period: { type: DataTypes.CHAR(7), allowNull: false },
+  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'draft' },
+  totals: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
+  created_by_user_id: { type: DataTypes.UUID, allowNull: false },
+  preparer_user_id: optional(DataTypes.UUID), // whoever submitted last; someone else must approve
+  submitted_at: optional(DataTypes.DATE),
+  returned_by_user_id: optional(DataTypes.UUID),
+  returned_at: optional(DataTypes.DATE),
+  return_reason: optional(DataTypes.STRING(500)),
+  approver_user_id: optional(DataTypes.UUID),
+  hold_reason: optional(DataTypes.STRING(500)),
+  revision: whole(0),
+}, { tableName: 'payroll_runs', ...timestamps });
+// One person's pay in a payroll, with a copy of everything it was worked out from (services/payroll/runs.js).
+const PayrollPayslip = sequelize.define('PayrollPayslip', {
+  payslip_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  run_id: { type: DataTypes.UUID, allowNull: false },
+  user_id: { type: DataTypes.UUID, allowNull: false },
+  person: { type: DataTypes.JSONB, allowNull: false },
+  settings: { type: DataTypes.JSONB, allowNull: false },
+  bank: optional(DataTypes.JSONB),
+  one_off_items: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
+  days_override: optional(DataTypes.SMALLINT),
+  paid_outside: flag(false),
+  calculation: { type: DataTypes.JSONB, allowNull: false },
+  ...Object.fromEntries(['gross', 'paye', 'pension_employee', 'pension_employer', 'nhf', 'net'].map((name) => [`${name}_minor`, { type: DataTypes.BIGINT, allowNull: false }])),
+  paid_at: optional(DataTypes.DATE),
+  revision: whole(0),
+}, { tableName: 'payroll_payslips', ...timestamps });
+module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount, PayrollRun, PayrollPayslip };

@@ -41,8 +41,9 @@ const PLATFORM_TENANT_TABLES = Object.freeze(['organization_join_requests', 'sup
   'ai_ask_pins',
   // Pairs of talents an admin said are not the same person (possible duplicate sign-ups).
   'talent_duplicate_dismissals',
-  // HR Payroll (docs/payroll.md): pay settings, each member's pay details and their bank accounts.
-  'payroll_organization_settings', 'payroll_people', 'payroll_bank_accounts']);
+  // HR Payroll (docs/payroll.md): pay settings, each member's pay details and their bank accounts,
+  // and each month's payroll with its payslips.
+  'payroll_organization_settings', 'payroll_people', 'payroll_bank_accounts', 'payroll_runs', 'payroll_payslips']);
 const PROFILE_FIELDS = Object.freeze([
   'role_id', 'employee_id', 'department_id', 'job_title', 'reports_to_user_id',
   'reporting_manager_mode', 'employment_type', 'hire_date', 'date_of_birth',
