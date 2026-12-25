@@ -50,8 +50,8 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_organization_settings` | 1 | split in basis points (basic 5000, housing 2000, transport 2000, other 1000; must total 10000), `pension_enabled` (true), `payday` 1-31 (28), `revision` |
 | `payroll_people` | 1 | per member: `gross_minor`, `included`, `paid_outside`, `annual_rent_minor`, `nhf_enabled`, `tax_state`, `tax_id`, `pension_provider`, `pension_pin`, `recurring_items` jsonb `[{id, kind: allowance|deduction, label, amount_minor, taxable}]`, `pay_from`, `pay_until`, `revision` |
 | `payroll_bank_accounts` | 1 | `user_id`, bank code and name, account number and name, `status` pending / active / replaced / rejected, who asked, who decided and why. One active and one pending per person (partial unique indexes) |
-| `payroll_runs` | 2 | `period`, `status`, preparer, approver, `totals`, `hold_reason`, `revision`. One non-cancelled run per organization and period |
-| `payroll_payslips` | 2 | person snapshot, earnings, deductions, tax working, totals, one-off items, bank snapshot, `paid_outside` |
+| `payroll_runs` | 2 | `period`, `status`, who created it, preparer and when submitted, who returned it, when and why, approver, `totals`, `hold_reason`, `revision`. One non-cancelled run per organization and period (partial unique index); a run past `draft` always has a preparer |
+| `payroll_payslips` | 2 | one per run and person, copied so later changes never reach it: `person` (name, job title, state, tax ID, pension provider and PIN, salary, rent, recurring items, dates), `settings` (split, pension on or off), `bank` (code, name, full account number, account name, or null), `calculation` (days, earnings, deductions, tax working with the rates' date), the totals as `*_minor` columns, and the preparer's edits `one_off_items`, `days_override`, `paid_outside`. `paid_at` is set by slice 4 when Fairsure confirms the transfer. `revision` |
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
 | `payroll_wallets` | 3 | `external_ref`, wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed |
 | `payroll_payments` | 4 | see money rules; `kind` salary / withdrawal, `attempt`, `reference`, amount, fee, status, bank snapshot. Outlives a purge (`payslip_id` ON DELETE SET NULL) |
@@ -72,6 +72,9 @@ Input: person, organization settings, period, one-off items. Output: every line 
 ## Payroll states
 
 `draft` → `submitted` → `paying` → `paid` or `part_paid`. The approver can return `submitted` to `draft` with a reason; `draft` and `submitted` can be cancelled. Submitting freezes the payslips. Nothing is editable from `paying` on; corrections go in the next month.
+
+- The preparer is whoever submitted last. They may pull their own payroll back to `draft` without a reason; anyone else needs `hr.payroll.approve` and a reason. Cancelling needs `prepare` and is final: the same month can then be started again.
+- A draft keeps the salaries, settings and bank details it was made with until someone refreshes it. It cannot be submitted while those differ from the live ones, so what is frozen is both current and what the preparer saw.
 
 - Approving needs `hr.payroll.approve`, a person other than the preparer, and an emailed six-digit code (`services/confirmationCodes.js`, purpose `payroll_approval`). Only if nobody else in the organization can approve may an organization owner approve their own.
 - Approval checks, in one transaction with the organization locked: switch on, plan includes payroll, wallet active and not restricted, everyone has an active bank account or is paid outside, nobody paid from the wallet is over ₦1,000,000, and Fairsure's live balance covers all net pay plus expected fees. Otherwise it is refused with the exact shortfall. Never pay part of a payroll because money is short.
@@ -96,10 +99,38 @@ All under `/api/payroll` with `X-Organization-ID`, answers `{ success, data }`. 
 - Platform: `GET|PUT /api/platform/payroll` → `{ enabled, updated_at, updated_by, provider: { configured, environment: 'live'|'sandbox' } }` (`updated_by` is a name or null), body `{ enabled, reason }`. Permissions `platform.payroll.read` and `platform.payroll.manage`.
 
 **Slice 2**
-- `GET /runs` ; `POST /runs { period }` creates a draft from everyone included; `GET /runs/:id` → run, totals, payslips, `problems: [{ user_id, name, code, message }]`.
-- `PUT /runs/:id/payslips/:payslipId { one_off_items, days_override, paid_outside, revision }`; `POST /runs/:id/refresh` re-reads salaries and bank details into a draft.
-- `POST /runs/:id/submit|return|cancel`.
-- `GET /payslips/:id/pdf`; `GET /me/payslips` (runs in `paid`/`part_paid` whose own payslip is paid or paid outside); `GET /me/payslips/:id/pdf`.
+
+Reading needs either permission; creating, editing, refreshing, submitting and cancelling need `prepare`. Every change sends back the `revision` it read (409 `PAYROLL_CHANGED` when stale) and is refused in the wrong state (409 `PAYROLL_WRONG_STATUS`). Unknown or another organization's IDs: 404 `PAYROLL_RUN_NOT_FOUND` or `PAYROLL_PAYSLIP_NOT_FOUND`. Checks run in the order 404, state, revision, values.
+
+- A **run** is `{ id, period, status, revision, totals, created_at, created_by, preparer, submitted_at, returned }`.
+  - `period` is `YYYY-MM`; `status` is `draft`, `submitted`, `paying`, `paid`, `part_paid` or `cancelled`. `revision` moves with every change to the run or any of its payslips.
+  - `totals` is `{ people, gross_minor, paye_minor, pension_employee_minor, pension_employer_minor, nhf_minor, net_minor, wallet_people, wallet_net_minor }`. The `wallet_*` two leave out people paid outside: `wallet_net_minor` is what the wallet must send, before fees.
+  - `created_by` and `preparer` are `{ user_id, name }`. `preparer` and `submitted_at` are the last submission, null before the first, and stay after a return.
+  - `returned` is null or `{ by: { user_id, name }, at, reason }`, kept until the next submission. `reason` is null when the preparer pulled it back without one.
+- A **payslip** is `{ id, user_id, name, employee_id, job_title, tax_state, tax_id, pension_provider, pension_pin, monthly_gross_minor, bank, paid_outside, one_off_items, days_override, days, earnings, deductions, gross_minor, paye_minor, pension_employee_minor, pension_employer_minor, nhf_minor, net_minor, tax, paid_at, revision }`.
+  - `bank` is null or `{ bank_name, last4, account_name }`. `monthly_gross_minor` is the full monthly salary; `gross_minor` is what was earned this month, with allowances. `net_minor` may be negative in a draft.
+  - `one_off_items` is `[{ id, kind: 'allowance'|'deduction', label, amount_minor, taxable }]`, as recurring items. `days_override` is null or the days to pay; `days` is `{ employed, in_month }` as used.
+  - `earnings` is `[{ key, label, amount_minor, taxable }]` (`key`: `basic`, `housing`, `transport`, `other`, `recurring`, `one_off`); `deductions` is `[{ key, label, amount_minor }]` (`key`: `paye`, `pension`, `nhf`, `recurring`, `one_off`). Lines of 0 are left out.
+  - `tax` is `{ effective_from, taxable_minor, rent_relief_minor, annual_chargeable_minor, annual_tax_minor, monthly_tax_minor, one_off_tax_minor, minimum_wage_exempt, bands: [{ rate, amount_minor, tax_minor }] }`: `rate` in percent, bands for a whole year.
+  - `paid_at` is when the transfer was confirmed, null until then and always null for people paid outside.
+- `GET /runs?page=&size=` (25 a page, at most 100) → `{ runs: [run], total }`, latest month first, cancelled ones included.
+- `POST /runs { period }` → the new draft `run`. It holds everyone on the People page with `included` true who is employed for at least one day of the month; people without a saved salary are in it and show as a problem. Allowed months: from `2026-01`, the oldest tax rates, to next month (Lagos time); anything else is 400 `PAYROLL_PERIOD_INVALID`. A month with a payroll that isn't cancelled: 409 `PAYROLL_RUN_EXISTS`. A draft may be empty.
+- `GET /runs/:id?search=&page=&size=` (25 a page, at most 100) → `{ run, payslips: [payslip], total, problems, out_of_date }`.
+  - Payslips with a problem come first, then by name. `search` matches names and employee IDs (at most 100 characters, else 400 `PAYROLL_SEARCH_INVALID`); `total` follows it.
+  - `problems` always covers the whole payroll: `[{ user_id, payslip_id, name, code, message }]`, empty once submitted. `code` is `missing_pay` (monthly gross of 0), `missing_bank` (no active account and not paid outside), `negative_net`, or `over_limit` (net over 100000000, ₦1,000,000, while paid from the wallet). One person can have several.
+  - `out_of_date` is true when a draft no longer matches the live salaries, people, settings or bank details: offer Refresh. Always false after `draft`.
+- `PUT /runs/:id/payslips/:payslipId { one_off_items, days_override, paid_outside, revision }` → `{ payslip, run }`. Send all four; `revision` is the **payslip's**, so two people can edit different people at once. At most 20 items, whole kobo from 1 to 100000000000, labels up to 80 characters, `days_override` null or 0 to the days in the month: else 400 `PAYROLL_PAYSLIP_INVALID`. An item without an `id` gets one. The salary is not re-read.
+- `POST /runs/:id/refresh { revision }` → `run`. Re-reads people, salaries, settings and bank details. One-off items, days and a changed `paid_outside` stay; people who are no longer included, employed or in the organization drop out with their edits, new ones are added.
+- `POST /runs/:id/submit { revision }` → `run`. Works everything out again on the server and freezes it. Refused, in this order: 409 `PAYROLL_OUT_OF_DATE` (refresh first), 422 `PAYROLL_EMPTY`, 422 `PAYROLL_HAS_PROBLEMS` with `problems` beside `code` and `message`.
+- `POST /runs/:id/return { reason, revision }` → `run`, from `submitted` only. For someone with `approve`, or the preparer pulling it back (else 403 `PAYROLL_FORBIDDEN`). `reason` is up to 500 characters and required unless you are the preparer: else 400 `PAYROLL_REASON_INVALID`.
+- `POST /runs/:id/cancel { revision }` → `run`, from `draft` or `submitted`.
+- `GET /payslips/:id/pdf` → `application/pdf`, any payslip of the organization. One that isn't paid yet says so on the page ("Draft", "Not paid yet" or "Cancelled").
+- `GET /me/payslips` → `[{ id, period, gross_minor, net_minor, paid_outside, paid_at }]`, latest month first, not paged: your own, from runs in `paid` or `part_paid`, that are paid (`paid_at`) or paid outside. `GET /me/payslips/:id/pdf` → the PDF of one of those; any other is 404. Both work without the plan and with the switch off.
+- In-app notifications, with no amounts or account numbers. The screens live at these paths in the customer app:
+  - a bank change is asked for → everyone who can decide it, except the person asking: `/admin/payroll/bank-changes`;
+  - a payroll is submitted → everyone with `approve`, except the preparer: `/admin/payroll/runs/:id`;
+  - a payroll is returned → its preparer, unless they pulled it back: `/admin/payroll/runs/:id`.
+  - Staff payslips are at `/dashboard/staff/payslips` (slice 4 tells people they are paid).
 
 **Slice 3**
 - `GET|PUT /application` (draft, resumable), `POST /application/documents`, `POST /application/submit`; `GET /wallet` → balance, account to fund, tier, restriction, deposit charge note, recent transactions.
