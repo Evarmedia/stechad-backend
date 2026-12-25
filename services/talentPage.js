@@ -178,7 +178,9 @@ async function publicPage(slug) {
 }
 async function publicView(slug) {
   const { organization, page } = await publicPage(slug);
-  const content = withImageUrls({ ...page.published, sections: page.published.sections.filter((section) => section.enabled) }, (id) => `/api/public/talent-pages/${organization.slug}/media/${id}`);
+  // A blank section's name is private to the editor.
+  const sections = page.published.sections.filter((section) => section.enabled).map(({ name, ...section }) => section);
+  const content = withImageUrls({ ...page.published, sections }, (id) => `/api/public/talent-pages/${organization.slug}/media/${id}`);
   const showsRoles = content.sections.some((section) => section.type === 'roles');
   const roles = showsRoles ? (await openPublicJobs(organization.organization_id, ['jobs_id', 'title', 'location', 'job_type', 'remote'], 20))
     .map((job) => ({ job_id: job.jobs_id, title: job.title, location: job.location, job_type: job.job_type, remote: Boolean(job.remote) })) : [];

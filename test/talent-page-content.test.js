@@ -222,3 +222,126 @@ test('a video link is one YouTube or Vimeo video, checked by its host', () => {
   for (const url of ['https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ', 'https://evil.test/youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/@kora', 'https://www.youtube.com/watch?v=short', 'https://www.youtube.com/playlist?list=x', 'https://youtu.be/', 'https://vimeo.com/about', 'https://constructor/1']) refused(add('video', { video_url: url }), undefined, url);
   for (const url of ['javascript:alert(1)', 'youtube.com/watch?v=dQw4w9WgXcQ', 'mailto:a@youtube.com', 7]) refused(add('video', { video_url: url }), 'TALENT_PAGE_LINK_INVALID', String(url));
 });
+
+const COLUMNS = { one: 1, two: 2, wide_narrow: 2, narrow_wide: 2, three: 3, four: 4 };
+// A blank section with one row; `elements` go in its first column. Ids are made unique unless given.
+const row = (id, layout, elements = [], values = {}) => ({ id, layout, ...values, columns: Array.from({ length: COLUMNS[layout] }, (_, index) => ({ id: `${id}-c${index}`, elements: index ? [] : elements.map((element, n) => ({ id: `${id}-e${n}`, ...element })) })) });
+const holding = (...elements) => ({ rows: [row('r', 'one', elements)] });
+const blank = (values) => ({ ...base(), sections: [...base().sections, { id: 'new', type: 'blank', enabled: true, ...values }] });
+const built = (values, page = {}) => { const once = validateContent({ ...blank(values), ...page }); assert.deepEqual(validateContent(once), once, 'validating again changes nothing'); return once.sections.at(-1); };
+const elements = (...list) => built(holding(...list)).rows[0].columns[0].elements;
+const notBuilt = (values, code, message) => refused(blank(values), code, message);
+
+test('a blank section stores every element, row and box option as sent', () => {
+  const box = { background: 'surface', text_color: 'ink', border: 'line', border_color: '#aabbcc', shadow: 'strong', radius: 'soft' };
+  const image_style = { shape: 'square', radius: 'round', focal: { x: 1, y: 2 }, alt: 'Our office' };
+  const full = [
+    { type: 'heading', title: 'Hello', title_rich: doc({ ...p(words('Hello', { type: 'bold' })), attrs: { size: 'xl', align: 'center' } }), level: 'small' },
+    { type: 'text', text: 'One\nTwo', text_rich: doc(p(words('One', { type: 'link', attrs: { href: 'https://a.test' } })), bullets('Two')) },
+    { type: 'picture', image_file_id: FILE, image_style, align: 'right' },
+    { type: 'button', ...button, align: 'center', target: { kind: 'section', section_id: 'not-on-this-page' } },
+    { type: 'button', target: { kind: 'url', href: 'http://kora.example.test/jobs?a=b' } }, { type: 'button', target: { kind: 'email', address: "Jo.o'neil+jobs@mail.kora-studio.test" } },
+    { type: 'video', video_url: 'https://youtu.be/dQw4w9WgXcQ', image_file_id: FILE, image_style, title: 'A day here' },
+    { type: 'icon', icon: 'heart-handshake', size: '2xl', color: 'accent', shape: 'round', background: '#ffffff', align: 'left' },
+    { type: 'divider', color: 'line', weight: 'thick', width: 'short', align: 'center' }, { type: 'spacer', size: 'xl' },
+  ].map((element, index) => ({ id: `e${index}`, phone_hidden: index % 2 === 0, ...element }));
+  const options = { gap: 'large', align: 'middle', phone: 'right_first' };
+  const rows = [row('a', 'two', full, options), row('b', 'wide_narrow', [], { gap: 'none', align: 'top', phone: 'side_by_side' }), row('c', 'narrow_wide'), row('d', 'three', [], { gap: 'small', align: 'bottom' }), row('e', 'four'), row('f', 'one')];
+  rows[0].columns[1].box = box; rows[1].columns[0].box = {};
+  const values = { name: 'Culture', style: { background: IMAGE, phone: { hidden: true } }, rows };
+  assert.deepEqual(built(values), { id: 'new', type: 'blank', enabled: true, ...values });
+  assert.deepEqual(built({ rows: [] }), { id: 'new', type: 'blank', enabled: true, rows: [] });
+  assert.equal(built({ name: ' Culture ', rows: [] }).name, 'Culture');
+  assert.equal(built(holding(full[0], { ...full[0], id: 'x', title: 'ignored' })).rows[0].columns[0].elements[1].title, 'Hello', 'rich text decides the plain title');
+  assert.deepEqual(fileIds(validateContent(blank(values))), [FILE, FILE, FILE]);
+  const shown = withImageUrls(validateContent(blank(values)), (id) => `/media/${id}`).sections.at(-1).rows[0].columns[0].elements;
+  assert.deepEqual([shown[2].image_url, shown[6].image_url], [`/media/${FILE}`, `/media/${FILE}`]); assert.doesNotMatch(JSON.stringify(shown), /file_id/);
+});
+
+test('unfinished elements are kept', () => {
+  const emptied = doc({ type: 'paragraph', attrs: { size: 'l' } });
+  assert.deepEqual(elements({ type: 'heading' }, { type: 'heading', title: '  ' }, { type: 'heading', title_rich: emptied }, { type: 'text' }, { type: 'text', text_rich: emptied }, { type: 'picture' }, { type: 'picture', image_file_id: null }, { type: 'button' }, { type: 'video' }, { type: 'video', video_url: '', image_file_id: null }, { type: 'divider' }), [
+    { type: 'heading', title: '' }, { type: 'heading', title: '' }, { type: 'heading', title: '', title_rich: emptied }, { type: 'text', text: '' }, { type: 'text', text: '', text_rich: emptied }, { type: 'picture', image_file_id: null }, { type: 'picture', image_file_id: null },
+    { type: 'button' }, { type: 'video', video_url: '', image_file_id: null }, { type: 'video', video_url: '', image_file_id: null }, { type: 'divider' },
+  ].map((element, index) => ({ id: `r-e${index}`, ...element })));
+  refused(edit('about', { title: '' }), undefined, 'other sections still need a heading'); refused(edit('about', { title_rich: emptied }));
+});
+
+test('blank sections outside the contract are refused', () => {
+  for (const values of [{}, { rows: null }, { rows: {} }, { rows: [null] }, { rows: [], title: 'A' }, { rows: [], title_rich: doc(p(words('A'))) }, { rows: [], body: '' }, { rows: [], items: [] }, { rows: [], cards }, { rows: [], name: '' }, { rows: [], name: 'a\nb' }, { rows: [], name: 'a'.repeat(61) }, { rows: [], name: null }]) notBuilt(values, undefined, JSON.stringify(values));
+  refused(edit('about', { name: 'About' }), undefined, 'only blank sections have a private name'); refused(edit('about', { rows: [] }));
+  const bad = {
+    heading: [{ title: 'a'.repeat(201) }, { title: 'a\nb' }, { title: 5 }, { level: 'h1' }, { title_rich: null }, { title_rich: doc(p(words('a')), p(words('b'))) }, { title_rich: doc(bullets('a')) }, { text: 'a' }],
+    text: [{ text: 'a'.repeat(2001) }, { text_rich: doc(p(words('a'.repeat(2001)))) }, { text: 5 }, { title: 'a' }],
+    picture: [{ image_file_id: 'x' }, { image_url: 'https://evil.test/x.png' }, { image_style: { shape: 'circle' } }, { align: 'justify' }, { alt: 'a' }],
+    button: [{ label: '' }, { label: 'a'.repeat(61) }, { variant: 'ghost' }, { hidden: true }, { href: 'https://a.test' }, { target: null }, { target: {} }, { target: { kind: 'constructor' } }, { target: { kind: 'phone', number: '1' } }, { target: { kind: 'section' } }, { target: { kind: 'section', section_id: '#hero' } }, { target: { kind: 'section', section_id: 'hero', href: 'https://a.test' } }, { target: { kind: 'email' } }],
+    video: [{ video_url: 'https://evil.test/watch?v=dQw4w9WgXcQ' }, { image_file_id: 'x' }, { title: '' }, { title: 'a'.repeat(121) }, { body: 'a' }],
+    icon: [{}, { icon: 'Heart' }, { icon: '' }, { icon: '<svg>' }, { icon: 'a'.repeat(41) }, { icon: 'heart', size: 'xs' }, { icon: 'heart', shape: 'circle' }, { icon: 'heart', background: { kind: 'color', color: 'bg' } }, { icon: 'heart', label: 'Love' }],
+    divider: [{ weight: 'bold' }, { width: 'wide' }, { color: 'red' }], spacer: [{}, { size: '2xl' }, { size: 's', align: 'left' }], html: [{}], constructor: [{}],
+  };
+  for (const [type, list] of Object.entries(bad)) for (const values of list) notBuilt(holding({ type, ...values }), undefined, `${type} ${JSON.stringify(values)}`);
+  for (const values of [{ id: 'No Spaces' }, { id: null }, { phone_hidden: 'yes' }, { phone_hidden: null }, { columns: 2 }]) notBuilt(holding({ type: 'button', ...values }), undefined, JSON.stringify(values));
+  for (const values of [{ layout: 'five' }, { layout: ['one'] }, { layout: 'constructor' }, { layout: undefined }, { gap: 'huge' }, { align: 'left' }, { phone: 'left_first' }, { columns: undefined }, { style: {} }]) notBuilt({ rows: [{ ...row('r', 'one'), ...values }] }, undefined, JSON.stringify(values));
+  for (const values of [{ box: null }, { box: { columns: 2 } }, { box: { background: { kind: 'color', color: 'bg' } } }, { box: { shadow: 'big' } }, { elements: undefined }, { rows: [] }]) notBuilt({ rows: [{ ...row('r', 'one'), columns: [{ id: 'c', elements: [], ...values }] }] }, undefined, JSON.stringify(values));
+});
+
+test('unknown fields are refused at every depth of a blank section, prototype keys included', () => {
+  const things = [
+    { type: 'heading', title: 'a' }, { type: 'text', text: 'a' }, { type: 'picture', image_file_id: null, image_style: {} }, { type: 'button', target: { kind: 'section', section_id: 'hero' } }, { type: 'button', target: { kind: 'url', href: 'https://a.test' } }, { type: 'button', target: { kind: 'email', address: 'a@b.test' } },
+    { type: 'video', image_style: { focal: { x: 1, y: 1 } } }, { type: 'icon', icon: 'heart' }, { type: 'divider' }, { type: 'spacer', size: 's' },
+  ];
+  const section = blank({ rows: [row('r', 'one', things)] }).sections.at(-1);
+  section.rows[0].columns[0].box = {};
+  // Every object in the section, by its path, gets each unknown key in turn.
+  const paths = (value, path = []) => (value && typeof value === 'object' ? [...(Array.isArray(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, child]) => paths(child, [...path, key]))] : []);
+  const found = paths(section);
+  assert.equal(found.length, 1 + 1 + 1 + 1 + things.length + 3 + 3, 'section, row, column, box, elements, targets, picture and video options');
+  assert.ok(validateContent({ ...base(), sections: [...base().sections, section] }));
+  for (const path of found) for (const key of ['extra', '__proto__', 'constructor', 'toString']) {
+    const changed = structuredClone(section);
+    Object.defineProperty(path.reduce((value, step) => value[step], changed), key, { value: { x: 1 }, enumerable: true, configurable: true, writable: true });
+    refused({ ...base(), sections: [...base().sections, changed] }, undefined, `${path.join('.')} ${key}`);
+  }
+});
+
+test('a blank section has as many columns as its layout, up to 6 rows and 40 elements, and its own ids', () => {
+  for (const [layout, count] of Object.entries(COLUMNS)) for (const other of [0, 1, 2, 3, 4, 5]) {
+    const value = { rows: [{ id: 'r', layout, columns: Array.from({ length: other }, (_, index) => ({ id: `c${index}`, elements: [] })) }] };
+    if (other === count) assert.equal(built(value).rows[0].columns.length, count); else notBuilt(value, undefined, `${layout} with ${other}`);
+  }
+  const rows = (count) => Array.from({ length: count }, (_, index) => row(`r${index}`, 'one'));
+  assert.equal(built({ rows: rows(6) }).rows.length, 6); notBuilt({ rows: rows(7) });
+  const spacers = (count) => Array(count).fill({ type: 'spacer', size: 's' });
+  assert.ok(built({ rows: [row('a', 'one', spacers(20)), row('b', 'one', spacers(20))] })); notBuilt({ rows: [row('a', 'one', spacers(20)), row('b', 'one', spacers(21))] }, undefined, 'elements are counted across the section');
+  assert.ok(built(holding(...spacers(40)))); notBuilt(holding(...spacers(41)));
+  notBuilt({ rows: [row('a', 'one'), row('a', 'two')] }); notBuilt({ rows: [row('a', 'one', [{ type: 'button', id: 'same' }]), row('b', 'one', [{ type: 'button', id: 'same' }])] }, undefined, 'elements in different rows');
+  notBuilt({ rows: [row('a', 'one', [{ type: 'button', id: 'a' }])] }, undefined, 'an element and its row'); notBuilt({ rows: [row('a', 'one', [{ type: 'button', id: 'a-c0' }])] }, undefined, 'an element and its column');
+  const twice = blank(holding({ type: 'button', id: 'hero' })); twice.sections.push({ ...twice.sections.at(-1), id: 'second' });
+  assert.ok(validateContent(twice), 'ids only have to be unique within their own section');
+});
+
+test('button links are web addresses or one bare email address', () => {
+  const to = (target) => holding({ type: 'button', target });
+  for (const href of ['javascript:alert(1)', 'mailto:a@b.test', '//a.test', 'https://', 'https://a b', 'https://a.test\n', '', null]) notBuilt(to({ kind: 'url', href }), 'TALENT_PAGE_LINK_INVALID', String(href));
+  for (const address of ['', null, 'a', 'a@b', '@b.test', 'mailto:a@b.test', 'a@b.test?subject=x', 'a?bcc=c@d.test', 'a@b.test&bcc=c@d.test', 'a@b.test,c@d.test', 'a@b.test;c@d.test', 'a@b.test\n', 'a@b.test\r\nBcc:c@d.test', 'a%0ABcc@b.test', 'a@b.test%3Fcc=c', 'a b@c.test', ' a@b.test', '<a@b.test>', '"a"@b.test', 'a@b.test#x', 'a@b..test', 'a@@b.test', `${'a'.repeat(250)}@b.test`]) notBuilt(to({ kind: 'email', address }), undefined, String(address));
+});
+
+test('any single link is at most 5000 characters', () => {
+  const long = (length, start = 'https://a.test/') => start + 'a'.repeat(length - start.length);
+  const linked = (href) => edit('about', { body_rich: doc(p(words('a', { type: 'link', attrs: { href } }))) });
+  const logo = (url) => add('logos', { items: [{ title: 'Kora', image_file_id: FILE, url }] });
+  const film = (video_url) => add('video', { video_url });
+  const button = (href) => blank(holding({ type: 'button', target: { kind: 'url', href } }));
+  for (const [make, start] of [[linked], [linked, 'mailto:a@b.test?subject='], [logo], [button], [film, 'https://youtu.be/dQw4w9WgXcQ?si=']]) { assert.ok(validateContent(make(long(5000, start)))); refused(make(long(5001, start)), 'TALENT_PAGE_LINK_INVALID'); }
+});
+
+test('brand colours work in elements and boxes', () => {
+  const colour = 'brand:sky';
+  const mark = { type: 'color', attrs: { color: colour } };
+  const values = holding({ type: 'heading', title: 'a', title_rich: doc(p(words('a', mark))) }, { type: 'text', text: 'a', text_rich: doc(p(words('a', mark))) }, { type: 'button', color: colour }, { type: 'icon', icon: 'heart', color: colour, background: colour }, { type: 'divider', color: colour });
+  values.rows[0].columns[0].box = { background: colour, text_color: colour, border_color: colour };
+  const section = built(values, { palette: [brand('sky')] });
+  assert.deepEqual(section.rows, values.rows);
+  notBuilt(values); refused({ ...blank(values), palette: [brand('sea')] });
+  for (const element of values.rows[0].columns[0].elements) notBuilt(holding(element), undefined, `${element.type} without the palette`);
+});
