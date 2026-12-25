@@ -2,7 +2,7 @@
 const fail = (message) => Object.assign(new Error(message), { status: 400, code: 'PAYROLL_CALCULATION_INVALID' });
 
 // Annual PAYE bands on chargeable income, newest first. `width` in kobo; null is everything above.
-// Nigeria Tax Act 2025, from PwC and Legal 500 summaries; an accountant must approve docs/payroll-examples.md.
+// Nigeria Tax Act 2025, from PwC and Legal 500 summaries; approved by the accountant 2026-12-25 (docs/payroll-examples.md).
 const NAIRA = 100;
 const RATES = Object.freeze([{
   effective_from: '2026-01',

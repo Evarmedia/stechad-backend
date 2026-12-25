@@ -1,22 +1,22 @@
-# Payroll examples for the accountant
+# Payroll rules and examples
 
-Please confirm or correct the rules and the seven examples below. STECHAD will not send real salary payments until they are approved. Each example is an automated test in `test/payroll-calculate.test.js`, so a correction here changes the product.
+**Approved 2026-12-25:** the owner's payroll accountant reviewed the rules and examples below and found them fine (reported by the owner). Any change to a rule or rate needs a new review. Each example is an automated test in `test/payroll-calculate.test.js`.
 
-## Please confirm these rules
+## Rules
 
 The tax bands and reliefs come from PwC and Legal 500 summaries of the Nigeria Tax Act 2025. We could not open the official Joint Revenue Board guideline.
 
-| # | Rule we use | Why we are asking |
+| # | Rule we use | What we could not confirm ourselves |
 | --- | --- | --- |
 | 1 | Annual bands: first ₦800,000 at 0%, next ₦2,200,000 at 15%, next ₦9,000,000 at 18%, next ₦13,000,000 at 21%, next ₦25,000,000 at 23%, the rest at 25% | Not checked against the Act |
 | 2 | Regular monthly pay is taxed as if every month of the year were the same, then divided by 12 | We found no official monthly method |
-| 3 | A bonus is charged only the extra annual tax it causes, all in the month it is paid | As above |
-| 4 | Someone who joins or leaves part-way through a month is paid by calendar days, and that month's pay is treated as a normal month for tax | As above |
+| 3 | A bonus is charged only the extra annual tax it causes, all in the month it is paid | No official method found |
+| 4 | Someone who joins or leaves part-way through a month is paid by calendar days, and that month's pay is treated as a normal month for tax | No official method found |
 | 5 | Pension: 8% from the employee and 10% from the employer, on basic, housing and transport | Sources describe the base differently |
 | 6 | National Housing Fund: 2.5% of basic salary, only when the person opts in | Sources say "monthly income" |
-| 7 | Rent relief: 20% of annual rent, up to ₦500,000 a year | Confirmed by both sources |
+| 7 | Rent relief: 20% of annual rent, up to ₦500,000 a year | Nothing: both sources agree |
 | 8 | No PAYE in a month when total taxable pay is ₦70,000 or less | Sources don't say whether this means before or after deductions |
-| 9 | Order: pension, housing fund and rent relief come off before tax; loans and other deductions after | Please confirm |
+| 9 | Order: pension, housing fund and rent relief come off before tax; loans and other deductions after | Taken from the sources' order |
 
 ## Examples
 
