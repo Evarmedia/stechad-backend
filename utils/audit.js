@@ -53,7 +53,8 @@ function installAuditing(models) {
     if (!model?.addHook || ['AuditLog', 'IdentityAuditLog'].includes(name)) continue;
     // Credential primary keys may be token/code hashes. Security services own
     // their transactions and explicit sanitized audits, never generic targets.
-    if (securityTables.has(model.tableName) || model.tableName.startsWith('billing_') || ['organization_products', 'product_assignments', 'ai_usage'].includes(model.tableName)) continue;
+    // Payroll does too: its audits name the fields that changed, never pay or bank details.
+    if (securityTables.has(model.tableName) || model.tableName.startsWith('billing_') || model.tableName.startsWith('payroll_') || ['organization_products', 'product_assignments', 'ai_usage'].includes(model.tableName)) continue;
     // Mutations and their hooks share a transaction, including legacy controllers.
     const wrap = (owner, method, optionIndex) => {
       const original = owner[method];

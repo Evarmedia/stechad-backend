@@ -43,6 +43,10 @@ const PLATFORM_STORAGE = Object.freeze([
   { table: 'confirmation_codes', columns: ['code_id', 'code_hash', 'expires_at'], migration: '20261219120000-organization-deletion.js' },
   { table: 'ai_settings', columns: ['settings_key', 'config', 'alerts'], migration: '20261220100000-ai-foundation.js' },
   { table: 'ai_usage', columns: ['usage_id', 'cost_usd', 'error_code'], migration: '20261220100000-ai-foundation.js' },
+  { table: 'payroll_settings', columns: ['settings_key', 'enabled'], migration: '20261226100000-payroll-people.js' },
+  { table: 'payroll_organization_settings', columns: ['organization_id', 'revision'], migration: '20261226100000-payroll-people.js' },
+  { table: 'payroll_people', columns: ['user_id', 'gross_minor', 'revision'], migration: '20261226100000-payroll-people.js' },
+  { table: 'payroll_bank_accounts', columns: ['account_id', 'status', 'decided_by_user_id'], migration: '20261226100000-payroll-people.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;

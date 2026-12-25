@@ -145,3 +145,31 @@ _Avoid_: Token, API call
 **AI provider**:
 An outside AI service the platform sends requests to (Gemini, Groq, Claude). Platform super admins choose the primary provider and whether to fall back to others.
 _Avoid_: Model, vendor
+
+**Payroll**:
+One organization's pay for one month, prepared, approved and paid together. It is the HR plan feature `hr.payroll`, behind a platform switch that starts off (see `docs/payroll.md`).
+_Avoid_: Pay run, salary batch
+
+**Payslip**:
+One person's pay inside a payroll: earnings, deductions, tax and net pay.
+_Avoid_: Payment, HR invoice
+
+**Payment**:
+One transfer attempt from an organization's payroll wallet, for a payslip or a withdrawal. A payslip has at most one live payment.
+_Avoid_: Subscription payment, payslip
+
+**Payroll wallet**:
+An organization's own sub-user wallet at FairsurePay. The organization funds it by bank transfer and its salaries are paid from it.
+_Avoid_: STECHAD's main wallet, balance
+
+**Wallet application**:
+The company and director details STECHAD reviews before an organization gets a payroll wallet.
+_Avoid_: Onboarding form, KYC request
+
+**Preparer / approver**:
+The person who submits a payroll, and the different person who approves it.
+_Avoid_: HR admin (that alone gives no access to pay)
+
+**Bank change**:
+A person's request to be paid into a different bank account. It waits until someone else with payroll access decides; until then the old account is paid.
+_Avoid_: Profile edit

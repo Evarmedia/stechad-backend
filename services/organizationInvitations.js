@@ -5,8 +5,9 @@ const sequelize = require('../config/database');
 const { normalizeEmail, emailWhere } = require('../utils/email');
 const { fail, uuid, requireMembership, requireHRStaffManagement, audit } = require('./organizationMembership');
 const { runWithoutTenant, isUUID } = require('./tenantContext');
+const { isProtectedRole } = require('./hrProductPermissions');
 async function requireProtectedRoleAuthority(actor, organizationId, role, transaction) {
-  if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true' || !role.permission_keys?.some((key) => ['hr.super_admin', 'hr.users.manage_protected'].includes(key))) return;
+  if (process.env.PRODUCT_ACCESS_ENFORCED !== 'true' || !isProtectedRole(role)) return;
   const { resolveTenantContext, runWithTenant, getHRIdentity } = require('./tenantContext');
   const context = await resolveTenantContext({ userId: actor.user_id, organizationId, transaction });
   if (!await runWithTenant(context, () => require('../utils/permissions').hasPermission(getHRIdentity(actor, context), 'hr.users.manage_protected', { transaction }))) throw fail('Protected HR account management is required', 403);
@@ -66,7 +67,7 @@ async function acceptInvitation({ token, input, identity }) {
     const hrIntent = process.env.PRODUCT_ACCESS_ENFORCED !== 'true' || invite.hr_access_requested;
     const role = hrIntent ? await Role.findOne({ where: { organization_id: invite.organization_id, role_id: invite.role_id }, transaction }) : null;
     if (hrIntent && (!role || role.role_key === 'super_admin')) throw fail('Invalid invitation HR role', 400);
-    if (hrIntent && process.env.PRODUCT_ACCESS_ENFORCED === 'true' && role.permission_keys?.some((key) => ['hr.super_admin', 'hr.users.manage_protected'].includes(key))) {
+    if (hrIntent && process.env.PRODUCT_ACCESS_ENFORCED === 'true' && isProtectedRole(role)) {
       // The transactional invitation audit records which server-owned adapter
       // authorized enrollment. Historical invitations without provenance cannot
       // authorize protected grants; an administrator must issue a fresh invite.

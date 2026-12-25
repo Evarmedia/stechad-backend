@@ -62,6 +62,9 @@ protectedRoute('post', '/sales/requests/:requestId/ai/triage', 'platform.sales.m
 const aiAdmin = require('../services/ai/admin');
 protectedRoute('get', '/ai', 'platform.ai.read', () => aiAdmin.platformView());
 protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);
+const payrollSettings = require('../services/payroll/settings');
+protectedRoute('get', '/payroll', 'platform.payroll.read', () => payrollSettings.platformView());
+protectedRoute('put', '/payroll', 'platform.payroll.manage', payrollSettings.platformUpdate);
 router.use(async (error, req, res, next) => {
   if (!error.status) console.error(`Platform request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message, error.original?.message || '');
   if (error.status && req.identity && !req.platformDenialAudited) {

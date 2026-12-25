@@ -162,7 +162,7 @@ async function writeUser(row, values, options, tenant) {
       const existing = await models.ProductAssignment.findOne({ where: { organization_id: tenant.organizationId, membership_id: profile.membership_id, product_key: 'hr', status: 'active' }, transaction });
       if (!existing) fail('An active product assignment is required for HR role changes', 409);
       const [beforeRole, afterRole] = await Promise.all([models.Role.findByPk(existing.role_id, { transaction }), models.Role.findByPk(employment.role_id, { transaction })]);
-      const protectedRole = (role) => role?.permission_keys?.some((key) => ['hr.super_admin', 'hr.users.manage_protected'].includes(key));
+      const protectedRole = require('./hrProductPermissions').isProtectedRole;
       if (protectedRole(beforeRole) || protectedRole(afterRole)) {
         const actor = await resolveActorForWrite(tenant, transaction);
         if (!await require('../utils/permissions').hasPermission(actor, 'hr.users.manage_protected', { transaction })) fail('Protected HR account management is required', 403);
