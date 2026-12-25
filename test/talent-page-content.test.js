@@ -345,3 +345,11 @@ test('brand colours work in elements and boxes', () => {
   notBuilt(values); refused({ ...blank(values), palette: [brand('sea')] });
   for (const element of values.rows[0].columns[0].elements) notBuilt(holding(element), undefined, `${element.type} without the palette`);
 });
+
+test('a web address with an accented domain keeps saving however many were checked before', () => {
+  const items = Array.from({ length: 12 }, (_, n) => ({ title: 'Kora', image_file_id: FILE, url: `https://café-${n}.example.test/` }));
+  // Parsed like a request body: the fault this guards against depends on how the text is held in memory.
+  const content = JSON.parse(JSON.stringify(edit('about', {})));
+  content.sections.push(JSON.parse(JSON.stringify({ id: 'logos', type: 'logos', enabled: true, title: 'Logos', items })));
+  for (let n = 0; n < 1500; n += 1) validateContent(content);
+});

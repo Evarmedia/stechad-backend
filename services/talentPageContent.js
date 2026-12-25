@@ -67,8 +67,10 @@ const link = (value) => {
   if (typeof value !== 'string' || !/^(https?:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/i.test(value) || /[\u0000-\u001f]/.test(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'Links must start with https://, http:// or mailto:');
   return value;
 };
+// Not URL.canParse: in Node 22 it starts refusing domains with accented letters once it has run a few thousand times.
+const parses = (value) => { try { return Boolean(new URL(value)); } catch { return false; } };
 const webLink = (value) => {
-  if (!/^https?:/i.test(link(value)) || !URL.canParse(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'This link must be a web address starting with https:// or http://');
+  if (!/^https?:/i.test(link(value)) || !parses(value)) throw fail(400, 'TALENT_PAGE_LINK_INVALID', 'This link must be a web address starting with https:// or http://');
   return value;
 };
 // A video is a link to one YouTube or Vimeo video, recognised by its host; a new video section has none yet.
