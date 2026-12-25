@@ -8,10 +8,11 @@ const PERMISSIONS = Object.freeze([
   'platform.support.read', 'platform.support.request',
   'platform.sales.read', 'platform.sales.manage',
   'platform.ai.read', 'platform.ai.manage',
+  'platform.payroll.read', 'platform.payroll.manage',
 ]);
 const ROLES = Object.freeze([
   { role_id: '41ad1710-482c-4000-8000-000000000001', role_key: 'platform_super_admin', name: 'Platform super admin', permission_keys: [...PERMISSIONS] },
-  { role_id: '41ad1710-482c-4000-8000-000000000002', role_key: 'platform_operator', name: 'Platform operator', permission_keys: PERMISSIONS.filter((key) => !key.startsWith('platform.grants.') && !['platform.products.manage', 'platform.billing.manage', 'platform.ai.manage'].includes(key)) },
+  { role_id: '41ad1710-482c-4000-8000-000000000002', role_key: 'platform_operator', name: 'Platform operator', permission_keys: PERMISSIONS.filter((key) => !key.startsWith('platform.grants.') && !['platform.products.manage', 'platform.billing.manage', 'platform.ai.manage', 'platform.payroll.manage'].includes(key)) },
   { role_id: '41ad1710-482c-4000-8000-000000000003', role_key: 'platform_viewer', name: 'Platform viewer', permission_keys: PERMISSIONS.filter((key) => key.endsWith('.read') && key !== 'platform.grants.read') },
 ]);
 module.exports = { PERMISSIONS, ROLES };

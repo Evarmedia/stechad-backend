@@ -121,7 +121,7 @@ else {
     const manager = await request(base() + '/roles', { name: 'Invitation manager', permission_keys: ['hr.admin', 'manage_staff'] });
     assert.equal(manager.status, 200);
     assert.equal((await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: manager.data.role.role_id, status: 'active' }, 'PUT')).status, 200);
-    for (const permission of ['hr.super_admin', 'hr.users.manage_protected']) {
+    for (const permission of ['hr.super_admin', 'hr.users.manage_protected', 'hr.payroll.approve']) {
       const protectedRole = await request(base() + '/roles', { name: 'Protected invitation ' + permission, permission_keys: ['hr.staff', permission] });
       assert.equal(protectedRole.status, 200, JSON.stringify(protectedRole));
       const denied = await request('/api/admin/workforce/invite', { email: permission.replaceAll('.', '-') + '@escalation.test', first_name: 'Controlled', role_id: protectedRole.data.role.role_id }, 'POST', staff);

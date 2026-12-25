@@ -30,8 +30,13 @@ const capabilityLabels = {
   'hr.chat.contacts_project_manager': 'Start conversations with workforce and talent members',
   'hr.talent_page.manage': 'Manage the public talent page and its sign-ups',
   'hr.recruitment.publish': 'Publish jobs publicly',
+  'hr.payroll.prepare': 'Prepare payroll: salaries, pay settings and bank changes',
+  'hr.payroll.approve': 'Approve payroll and bank changes',
 };
 const catalog = Object.freeze([...workforce.map(({ permission_key, name }) => ({ permission_key, name })), ...Object.entries(capabilityLabels).map(([permission_key, name]) => ({ permission_key, name }))]);
+// Handing out or taking away a role with one of these needs hr.users.manage_protected.
+const PROTECTED = ['hr.super_admin', 'hr.users.manage_protected', 'hr.payroll.prepare', 'hr.payroll.approve'];
+const isProtectedRole = (role) => Boolean(role?.permission_keys?.some((key) => PROTECTED.includes(key)));
 function normalizeProductPermissions(values) {
   if (!Array.isArray(values) || values.length > catalog.length || values.some((value) => typeof value !== 'string' || !catalog.some((entry) => entry.permission_key === value))) throw Object.assign(new Error('Unknown HR permission key'), { status: 400, code: 'PRODUCT_PERMISSIONS_INVALID' });
   return [...new Set(values)].sort();
@@ -47,4 +52,4 @@ function legacyRolePermissions(role, configured = [], personal = []) {
   return normalizeProductPermissions([...new Set([...(surfaces[known ? key : 'staff'] || []), ...(resources[known ? key : 'staff'] || []), ...granular, ...(!known ? role.permission_keys || [] : []), ...personal].map((value) => value === 'create_project' ? 'create_projects' : value))]);
 }
 const templateRoles = ['super_admin', 'admin', 'project_manager', 'talent', 'staff'].map((role_key) => ({ template_key: role_key, role_key, name: { super_admin: 'Super Admin', admin: 'Admin', project_manager: 'Project Manager', talent: 'Talent', staff: 'Staff' }[role_key], description: null, permission_keys: legacyRolePermissions(role_key) }));
-module.exports = { catalog, normalizeProductPermissions, legacyRolePermissions, templateRoles };
+module.exports = { catalog, isProtectedRole, normalizeProductPermissions, legacyRolePermissions, templateRoles };

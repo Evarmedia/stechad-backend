@@ -92,7 +92,7 @@ async function context(actor, organizationId, emails) {
     invited: new Set(invites.map((invite) => normalizeEmail(invite.email))), protectedAllowed: await protectedAllowed,
   };
 }
-const isProtected = (role) => process.env.PRODUCT_ACCESS_ENFORCED === 'true' && role.permission_keys?.some((key) => ['hr.super_admin', 'hr.users.manage_protected'].includes(key));
+const isProtected = (role) => process.env.PRODUCT_ACCESS_ENFORCED === 'true' && require('./hrProductPermissions').isProtectedRole(role);
 
 function checkRow(values, known, seen) {
   const out = (status, reason) => ({ status, reason, values });
