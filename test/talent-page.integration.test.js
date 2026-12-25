@@ -170,6 +170,19 @@ else {
     assert.equal(await m.StoredFile.count({ where: { file_id: unused } }), 0);
   });
 
+  test('the library lists the newest 200 images and any older one the page uses', async () => {
+    const [usedId, spareId] = [(await upload(png, 'old.png')).data.file.file_id, (await upload(png, 'old-spare.png')).data.file.file_id];
+    const current = (await request(page())).data;
+    assert.equal((await request(page() + '/draft', { method: 'PUT', body: { content: { ...current.draft, logo_file_id: usedId } } })).status, 200);
+    const later = await m.StoredFile.bulkCreate(Array.from({ length: 200 }, (_, n) => ({ organization_id: org.organization_id, owner_user_id: owner.user_id, object_name: `later-${n}.png`, purpose: 'talent-page', created_at: new Date(Date.now() + 60000 + n) })));
+    const listed = (await request(page() + '/media')).data.files.map(file => file.file_id);
+    assert.deepEqual(new Set(listed.slice(0, 200)), new Set(later.map(row => row.file_id)));
+    assert.ok(listed.includes(usedId)); assert.ok(!listed.includes(spareId)); assert.equal(new Set(listed).size, listed.length);
+    await m.StoredFile.destroy({ where: { file_id: later.map(row => row.file_id) } });
+    const saved = (await request(page())).data;
+    assert.equal((await request(page() + '/draft', { method: 'PUT', body: { content: { ...saved.draft, logo_file_id: current.draft.logo_file_id } } })).status, 200);
+  });
+
   test('a background image follows the same rules as any other image; one in a hidden section is not in the public view', async () => {
     const [fileId, hiddenId] = [(await upload(png, 'bg.png')).data.file.file_id, (await upload(png, 'hidden.png')).data.file.file_id];
     const background = (image_file_id) => ({ style: { background: { kind: 'image', image_file_id, overlay: 'ink', overlay_opacity: 40 } } });

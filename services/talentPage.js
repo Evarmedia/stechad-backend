@@ -148,9 +148,16 @@ async function uploadMedia(actor, organizationId, file) {
   return { file: await mediaView(row) };
 }
 async function listMedia(actor, organizationId) {
-  await db.transaction((transaction) => requireManager(actor, organizationId, transaction));
-  const rows = await m.StoredFile.findAll({ where: { organization_id: organizationId, purpose: MEDIA_PURPOSE }, order: [['created_at', 'DESC']], limit: 200 });
-  return { files: await Promise.all(rows.map(mediaView)) };
+  const used = await db.transaction(async (transaction) => {
+    await requireManager(actor, organizationId, transaction);
+    const page = await m.TalentPage.findByPk(organizationId, { transaction });
+    return [...fileIds(page?.draft), ...fileIds(page?.published)];
+  });
+  const find = (where, limit) => m.StoredFile.findAll({ where: { organization_id: organizationId, purpose: MEDIA_PURPOSE, ...where }, order: [['created_at', 'DESC']], limit });
+  const newest = await find({}, 200);
+  // Older images the page uses are listed too, or the editor would show them as missing.
+  const older = used.filter((id) => !newest.some((row) => row.file_id === id));
+  return { files: await Promise.all([...newest, ...(older.length ? await find({ file_id: older }) : [])].map(mediaView)) };
 }
 async function deleteMedia(actor, organizationId, fileId) {
   if (!isUUID(fileId)) throw fail(404, 'TALENT_PAGE_MEDIA_NOT_FOUND', 'Image not found');
