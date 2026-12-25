@@ -36,4 +36,4 @@ async function requirePayee(req, { on = false } = {}) {
   if (on) await requireOn();
 }
 
-module.exports = { status, requirePayroll, requirePayee };
+module.exports = { status, requireOn, requirePayroll, requirePayee };

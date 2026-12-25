@@ -25,7 +25,7 @@ else {
   stub('../config/gcpStorage', { bucket: { file: () => ({ delete: async () => {} }) }, getV4ReadSignedUrl: async (name) => `https://storage.example.test/${name}` });
   const m = require('../models');
   const root = require('node:path').resolve(__dirname, '..');
-  let server, origin, bank, operator, viewer, org, other, studio;
+  let server, origin, bank, operator, viewer, org, other, studio, duringLookup;
   const people = {};
   const names = { '0000000001': 'ADA FIRST', '0000000002': 'ADA SECOND', '0000000003': 'ADA THIRD', '0000000004': 'BOLA ONE', '0000000005': 'BOLA TWO' };
 
@@ -57,9 +57,10 @@ else {
 
   before(async () => {
     bank = http.createServer((req, res) => {
-      let body = ''; req.on('data', (part) => { body += part; }).on('end', () => {
+      let body = ''; req.on('data', (part) => { body += part; }).on('end', async () => {
         const reply = (status, data) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ data }));
         if (req.url === '/api/v1/banks') return reply(200, [{ code: '000014', name: 'Access Bank' }, { code: '000013', name: 'Guaranty Trust Bank' }]);
+        await duringLookup?.();
         const accountName = names[JSON.parse(body).accountNumber];
         return accountName ? reply(200, { accountName, valid: true }) : reply(400, null);
       });
@@ -255,6 +256,20 @@ else {
     assert.equal(await m.PayrollBankAccount.count({ where: { user_id: people.ada.user_id, status: 'pending' } }), 1);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(sent.map((mail) => [mail.to, mail.replacements.heading]), Array(2).fill([people.ada.email, 'Bank change requested']));
+  });
+
+  test('access lost while the bank is answering stops the save', async () => {
+    const member = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: people.admin.user_id } });
+    const settings = await m.PayrollSettings.findByPk('platform');
+    const save = () => payroll('/me/bank-account', { method: 'PUT', body: account('0000000001'), as: people.admin });
+    try {
+      duringLookup = () => member.update({ status: 'suspended' });
+      await refused(save(), 403, 'PAYROLL_FORBIDDEN');
+      await member.update({ status: 'active' });
+      duringLookup = () => settings.update({ enabled: false });
+      await refused(save(), 403, 'PAYROLL_OFF');
+    } finally { duringLookup = null; await member.update({ status: 'active' }); await settings.update({ enabled: true }); }
+    assert.equal(await m.PayrollBankAccount.count({ where: { user_id: people.admin.user_id } }), 0);
   });
 
   test('someone else with payroll access decides a bank change, once, and never their own', async () => {

@@ -9,6 +9,7 @@ const { isUUID } = require('../tenantContext');
 const { recordAudit } = require('../../utils/audit');
 const escapeHtml = require('../../utils/escapeHtml');
 const fairsure = require('./fairsure');
+const { requireOn } = require('./access');
 const { payees } = require('./people');
 
 const models = () => require('../../models');
@@ -34,8 +35,10 @@ async function saveMine(actor, organizationId, input) {
   const { PayrollBankAccount, OrganizationMembership } = models();
   const owner = { organization_id: organizationId, user_id: actor.user_id };
   await db.transaction(async (transaction) => {
-    // One request at a time per person.
-    await OrganizationMembership.findOne({ where: owner, transaction, lock: transaction.LOCK.UPDATE });
+    // One request at a time per person. The bank lookup can take seconds, so access is checked again here.
+    const member = await OrganizationMembership.findOne({ where: { ...owner, status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!member) throw fail(403, 'PAYROLL_FORBIDDEN', 'Payroll is for staff');
+    await requireOn();
     const active = await PayrollBankAccount.findOne({ where: { ...owner, status: 'active' }, transaction });
     if (active?.bank_code === account.bank_code && active.account_number === account.account_number) throw fail(400, 'PAYROLL_BANK_UNCHANGED', 'You are already paid into this account');
     // Asking again replaces the change that was waiting, so nobody approves an account that has moved on.

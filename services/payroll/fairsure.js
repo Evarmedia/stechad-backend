@@ -65,4 +65,4 @@ async function nameEnquiry({ bankCode, accountNumber }) {
   throw unavailable();
 }
 
-module.exports = { HOSTS, environment, host, configured, banks, nameEnquiry };
+module.exports = { environment, host, configured, banks, nameEnquiry };
