@@ -33,9 +33,9 @@ async function platformUpdate(req) {
 
 const SPLIT = ['basic', 'housing', 'transport', 'other'];
 const view = (row) => ({ split: Object.fromEntries(SPLIT.map((key) => [key, row[`${key}_bp`]])), pension_enabled: row.pension_enabled, payday: row.payday, revision: row.revision });
-async function organizationSettings(organizationId) {
+async function organizationSettings(organizationId, transaction) {
   const { PayrollOrganizationSettings } = models();
-  return view(await PayrollOrganizationSettings.findByPk(organizationId) || PayrollOrganizationSettings.build({ organization_id: organizationId }));
+  return view(await PayrollOrganizationSettings.findByPk(organizationId, { transaction }) || PayrollOrganizationSettings.build({ organization_id: organizationId }));
 }
 function validate(input) {
   const invalid = (message) => fail(400, 'PAYROLL_SETTINGS_INVALID', message);

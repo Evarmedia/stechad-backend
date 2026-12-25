@@ -25,10 +25,12 @@ async function requireOn() {
 }
 // The payroll pages. Changing pay needs `prepare`; reading it and deciding bank changes need either permission.
 async function requirePayroll(req, { prepare = false } = {}) {
-  const { can_prepare, can_approve } = await rights(req);
+  const granted = await rights(req);
+  const { can_prepare, can_approve } = granted;
   if (!can_prepare && (prepare || !can_approve)) throw fail(403, 'PAYROLL_FORBIDDEN', 'You need payroll permission to do this');
   await requireOn();
   await require('../billing/subscriptions').requireAccess(req.tenant.organizationId, 'hr', { feature: FEATURE });
+  return granted;
 }
 // A person's own pay pages, which don't depend on the plan.
 async function requirePayee(req, { on = false } = {}) {
@@ -36,4 +38,16 @@ async function requirePayee(req, { on = false } = {}) {
   if (on) await requireOn();
 }
 
-module.exports = { status, requireOn, requirePayroll, requirePayee };
+// An in-app notice to everyone holding one of these rights ('prepare', 'approve'), except the person who
+// caused it. Notices never carry amounts or account numbers.
+async function notifyHolders(organizationId, actions, exceptUserId, notice, transaction) {
+  const { select, payable, LEFT } = require('./people');
+  const keys = ['hr.super_admin', ...actions.map((action) => `hr.payroll.${action}`)];
+  const holders = await select(`SELECT u.user_id ${payable()} AND NOT ${LEFT} AND r.permissions_managed AND jsonb_exists_any(r.permission_keys, ARRAY[:keys]::text[])`, { organizationId, keys }, transaction);
+  await notify(organizationId, holders.map((row) => row.user_id).filter((userId) => userId !== exceptUserId), notice, transaction);
+}
+async function notify(organizationId, userIds, { title, message, path, kind }, transaction) {
+  await models().Notification.bulkCreate(userIds.map((user_id) => ({ organization_id: organizationId, user_id, title, message, type: 'info', action_url: path, metadata: { kind } })), { transaction });
+}
+
+module.exports = { status, requireOn, requirePayroll, requirePayee, notifyHolders, notify };
