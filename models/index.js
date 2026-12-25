@@ -394,3 +394,4 @@ module.exports.DataExport = DataExport;
 module.exports.ConfirmationCode = require('./ConfirmationCode');
 Object.assign(module.exports, require('./TalentPage'));
 Object.assign(module.exports, require('./Ai'));
+Object.assign(module.exports, require('./Payroll'));
