@@ -251,4 +251,4 @@ async function platformCatalog(options = {}) {
     return { provider_key: key, name: catalog[key].name, enabled: Boolean(row?.enabled), configuration, mode, automatic_renewal_supported: catalog[key].recurring, updated_at: row?.updated_at || null };
   });
 }
-module.exports = { get, keys, testModeAllowed, refusedTestKeys, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };
+module.exports = { get, keys, baseUrl, testModeAllowed, refusedTestKeys, available, platformCatalog, requireCheckoutProvider, encryptionKey, encryptionConfigured, encrypt, decrypt };

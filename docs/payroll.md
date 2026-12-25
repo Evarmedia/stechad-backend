@@ -17,7 +17,7 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 2. **Never call `/api/v1/payouts/bulk`.** Tested 2026-12-25: it ignores `walletId`, `sourceWalletId` and `externalUserRef` and debits STECHAD's own main wallet. Salaries and withdrawals use `/api/v1/payouts/single` **with `externalUserRef`**, one call per payment. The adapter refuses a payout without `externalUserRef`.
 3. One live payment per payslip, enforced by the database: a unique index on `payroll_payments (payslip_id) WHERE status <> 'failed'`.
 4. A payment row is committed as `sending` **before** its HTTP call. A timeout, network error or 5xx is *unknown*, not failed: look the payment up by reference, and if Fairsure has no record, send again with the **same** reference (Fairsure answers 409 to a repeat). Only a failure confirmed by Fairsure becomes `failed`, and only then may a new payment (new reference) be made.
-5. Webhooks are hints. They carry no trusted data: the handler finds the reference or wallet and asks Fairsure for the truth.
+5. Webhooks are hints. Check the `X-Paysure-Signature` header (HMAC-SHA512 of the raw body with `FAIRSURE_PRIVATE_KEY`, as `services/billing/providers.js` does), and still ask Fairsure for the real status before changing anything.
 6. Production talks only to `https://wallet.fairsurepay.com`; every other environment only to `https://staging-wallet.fairsurepay.com`. No setting can change this (loopback URLs are allowed under `NODE_ENV=test`, like `services/billing/providers.js`). Wallet keys carry no test/live marker, so the host is the guard. The shared docs key `fairsurepaymentlimited2026` is refused in production.
 7. BVN and NIN: encrypted with `encrypt()` from `services/billing/providers.js`, erased once the wallet exists, last four digits kept. Fairsure's sub-user lookup returns them in full: never log, store or forward that response. Never put salaries, account numbers, BVN or NIN in logs, audit `changes` or emails.
 
@@ -34,11 +34,11 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 
 ## Access
 
-- Permissions `hr.payroll.prepare` and `hr.payroll.approve` in `services/hrProductPermissions.js`. `hr.super_admin` implies both (saved roles in existing organizations don't have the new keys, so check through one helper in `services/payroll/access.js`). Other admins see nothing about pay.
+- Permissions `hr.payroll.prepare` and `hr.payroll.approve` in `services/hrProductPermissions.js`. `hr.super_admin` implies both (saved roles in existing organizations don't have the new keys, so check through one helper in `services/payroll/access.js`). Other admins see nothing about pay. Either permission reads pay and decides bank changes; saving salaries and settings needs `prepare`. A role holding either key is a protected HR role, so only people who manage protected HR accounts can hand it out.
 - Everyone with a staff-side HR profile (every HR role except talent) can be paid and sees only their own bank details and payslips.
 - Plans: `hr.payroll` is a later feature, on for every plan except Free. Trials can set up and preview but get no wallet.
-- Master switch: table `payroll_settings` (one row, like `ai_settings`), permission `platform.payroll.manage`, reason and MFA required. Off hides Payroll and stops new applications, wallets, payrolls and approvals. Payments already sent finish; organizations with a wallet can still see it and withdraw, and staff can still see payslips.
-- Error codes: `PAYROLL_OFF` (403), `PAYROLL_FORBIDDEN` (403), `FEATURE_NOT_ENTITLED` (403, existing).
+- Master switch: table `payroll_settings` (one row, like `ai_settings`), permission `platform.payroll.manage`, reason and MFA required. Off hides Payroll and stops new applications, wallets, payrolls and approvals. Payments already sent finish; organizations with a wallet can still see it and withdraw, and staff can still see payslips and their own bank details (not change them).
+- Error codes: `PAYROLL_OFF` (403), `PAYROLL_FORBIDDEN` (403), `FEATURE_NOT_ENTITLED` (403, existing). They are checked in this order: permission, switch, plan. Another organization's IDs answer 404.
 
 ## Tables
 
@@ -49,7 +49,7 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_settings` | 1 | `settings_key='platform'`, `enabled` (default false), who changed it |
 | `payroll_organization_settings` | 1 | split in basis points (basic 5000, housing 2000, transport 2000, other 1000; must total 10000), `pension_enabled` (true), `payday` 1-31 (28), `revision` |
 | `payroll_people` | 1 | per member: `gross_minor`, `included`, `paid_outside`, `annual_rent_minor`, `nhf_enabled`, `tax_state`, `tax_id`, `pension_provider`, `pension_pin`, `recurring_items` jsonb `[{id, kind: allowance|deduction, label, amount_minor, taxable}]`, `pay_from`, `pay_until`, `revision` |
-| `payroll_bank_accounts` | 1 | `user_id`, bank code and name, account number and name, `status` pending / active / replaced / rejected, who asked, who decided. One active and one pending per person (partial unique indexes) |
+| `payroll_bank_accounts` | 1 | `user_id`, bank code and name, account number and name, `status` pending / active / replaced / rejected, who asked, who decided and why. One active and one pending per person (partial unique indexes) |
 | `payroll_runs` | 2 | `period`, `status`, preparer, approver, `totals`, `hold_reason`, `revision`. One non-cancelled run per organization and period |
 | `payroll_payslips` | 2 | person snapshot, earnings, deductions, tax working, totals, one-off items, bank snapshot, `paid_outside` |
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
@@ -67,7 +67,7 @@ Input: person, organization settings, period, one-off items. Output: every line 
    - Month's tax = annual tax ÷ 12, plus, for taxable one-off items, the extra annual tax they cause, charged in full this month.
    - No PAYE when the month's total taxable pay is ₦70,000 or less.
 4. Net = earnings + non-taxable items − PAYE − employee pension − NHF − deductions. A negative net blocks submission and names the person.
-5. Rates live in one dated table (`effective_from: '2026-01-01'`). Sources: PwC and Legal 500, not yet checked against the Act. **A Nigerian payroll accountant must approve `docs/payroll-examples.md` before real payments** (pension base, bonuses and part months are our reading).
+5. Rates live in one dated table (`effective_from: '2026-01-01'`). Sources: PwC and Legal 500, not yet checked against the Act. A Nigerian payroll accountant approved `docs/payroll-examples.md` (approved 2026-12-25, reported by the owner); the pension base, bonuses and part months follow our reading in it.
 
 ## Payroll states
 
@@ -85,13 +85,15 @@ All under `/api/payroll` with `X-Organization-ID`, answers `{ success, data }`. 
 
 **Slice 1**
 - `GET /status` → `{ enabled, included, can_prepare, can_approve, is_payee, wallet: null | { status } }`. Never fails for an HR member; the menus use it.
-- `GET|PUT /settings` → `{ split: { basic, housing, transport, other }, pension_enabled, payday, revision }` (split in basis points).
-- `GET /people?search=&page=&size=` → `{ people: [{ user_id, name, email, employee_id, job_title, department, avatar, setup: { gross_minor, included, paid_outside, annual_rent_minor, nhf_enabled, tax_state, tax_id, pension_provider, pension_pin, recurring_items, pay_from, pay_until, revision } | null, bank: { status: 'missing'|'pending'|'active', bank_name, last4, account_name } }], total, summary: { people, ready, missing_pay, missing_bank, monthly_gross_minor } }`.
-- `PUT /people/:userId` → the whole `setup` object with `revision` (409 `PAYROLL_CHANGED` when stale).
-- `GET /banks` → `[{ code, name }]`, cached for a day. `POST /bank-lookup { bank_code, account_number }` → `{ account_name }`, 10 a minute per person.
-- `GET /me/bank-account` → `{ active, pending }`; `PUT /me/bank-account { bank_code, account_number }`: the server looks the name up itself. The first account is active at once; a change is pending until HR decides, and the person is emailed on request and decision.
-- `GET /bank-changes` → pending changes with old and new account; `POST /bank-changes/:id { action: 'approve'|'reject', reason }`. Nobody decides their own.
-- Platform: `GET|PUT /api/platform/payroll` → `{ enabled, updated_at, updated_by, provider: { configured, environment } }`, body `{ enabled, reason }`.
+- `GET|PUT /settings` → `{ split: { basic, housing, transport, other }, pension_enabled, payday, revision }` (split in basis points). `revision` is 0 until the first save; send back the one you read (409 `PAYROLL_CHANGED` when stale). Bad values: 400 `PAYROLL_SETTINGS_INVALID`.
+- `GET /people?search=&page=&size=` (25 a page, at most 100) → `{ people: [{ user_id, name, email, employee_id, job_title, department, avatar, setup: { gross_minor, included, paid_outside, annual_rent_minor, nhf_enabled, tax_state, tax_id, pension_provider, pension_pin, recurring_items, pay_from, pay_until, revision } | null, bank: { status: 'missing'|'pending'|'active', bank_name, last4, account_name } }], total, summary: { people, ready, missing_pay, missing_bank, monthly_gross_minor } }`.
+  - `department` is its name and `avatar` a URL, or null. Bank `pending` means a change waits for a decision: the details shown are still the active account, which keeps being paid.
+  - `total` follows the search; `summary` is always the whole organization. People with `included: false` count only in `people`. `missing_pay` is a monthly gross of 0 or no setup, `missing_bank` is no active account and not paid outside, `ready` is neither.
+- `PUT /people/:userId` with the whole `setup` object → the saved `setup`. `revision` is 0 (or left out) when `setup` was null (409 `PAYROLL_CHANGED` when stale). Amounts are whole kobo from 0; optional text and dates are null when empty; dates are `YYYY-MM-DD`. A recurring item without an `id` gets one. Bad values: 400 `PAYROLL_PERSON_INVALID`.
+- `GET /banks` → `[{ code, name }]`, cached for a day. `POST /bank-lookup { bank_code, account_number }` → `{ account_name }`, 10 a minute per person, shared with saving an account (429 `PAYROLL_LOOKUP_LIMITED`). Everyone who can be paid may use both. Not found: 422 `PAYROLL_ACCOUNT_NOT_FOUND`; Fairsure unreachable: 502 `PAYROLL_PROVIDER_UNAVAILABLE`.
+- `GET /me/bank-account` → `{ active, pending }`, each null or `{ bank_code, bank_name, account_number, account_name, requested_at }` (your own account, in full); `PUT /me/bank-account { bank_code, account_number }` → the same shape: the server looks the name up itself. The first account is active at once; a change is pending until HR decides, and the person is emailed on request and decision. Asking again replaces the waiting change; asking for the active account is 400 `PAYROLL_BANK_UNCHANGED`. `status` and `me/*` work without the plan.
+- `GET /bank-changes` → pending changes with old and new account: `[{ id, user_id, name, email, requested_at, can_decide, old: { bank_name, account_number, account_name }, new: { bank_name, account_number, account_name } }]`, oldest first; `POST /bank-changes/:id { action: 'approve'|'reject', reason }` → `{ id, status: 'active'|'rejected' }`. A reason is required to reject and is emailed to the person. Nobody decides their own (`can_decide: false`, 403 `PAYROLL_OWN_BANK_CHANGE`). Already decided or replaced: 409 `PAYROLL_BANK_CHANGE_CLOSED`.
+- Platform: `GET|PUT /api/platform/payroll` → `{ enabled, updated_at, updated_by, provider: { configured, environment: 'live'|'sandbox' } }` (`updated_by` is a name or null), body `{ enabled, reason }`. Permissions `platform.payroll.read` and `platform.payroll.manage`.
 
 **Slice 2**
 - `GET /runs` ; `POST /runs { period }` creates a draft from everyone included; `GET /runs/:id` → run, totals, payslips, `problems: [{ user_id, name, code, message }]`.
@@ -112,9 +114,9 @@ All under `/api/payroll` with `X-Organization-ID`, answers `{ success, data }`. 
 ## Before launch
 
 - [ ] Fairsure confirms in writing that a company's payroll money may sit in a wallet opened with a director's BVN and NIN, and who is liable.
-- [ ] Fairsure lifts the ₦300,000 TIER_1 limit (seen in sandbox; the owner is asking whether live has it) and, if needed, the ₦1,000,000 payout limit.
-- [ ] Fairsure confirms live payout and deposit fees and how wallet webhooks are signed.
-- [ ] The accountant approves `docs/payroll-examples.md`.
+- [ ] Fairsure lifts the ₦300,000 TIER_1 limit. Fairsure confirmed on 2026-12-25 that the limit also applies in production and will raise it for STECHAD; the KYC details are still to come. Confirm that the raise covers every organization's wallet, including new ones. If needed, it raises the ₦1,000,000 payout limit too.
+- [ ] Fairsure confirms live payout and deposit fees and that wallet webhooks are signed with the private key (the owner said so on 2026-12-25; it is not yet seen on a real wallet webhook).
+- [x] The accountant approves `docs/payroll-examples.md` (approved 2026-12-25, reported by the owner).
 - [ ] A lawyer approves the payroll terms and the privacy update.
-- [ ] Webhook URL set in the Fairsure dashboard: `https://<backend>/api/payroll-webhooks/fairsure`.
+- [ ] Webhook URL set in the Fairsure dashboard: `https://<backend>/api/payroll-webhooks/fairsure` (separate from the subscription payments URL).
 - [ ] A plan version with a payroll price is published, then the master switch is turned on.

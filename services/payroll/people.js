@@ -1,0 +1,128 @@
+// The people an organization can pay, and each one's pay details. Everyone with an active HR profile whose
+// role isn't talent is payable. Audits name the fields that changed, never their values.
+const { randomUUID } = require('node:crypto');
+const { QueryTypes } = require('sequelize');
+const db = require('../../config/database');
+const { fail, integer } = require('../billing/domain');
+const { isUUID } = require('../tenantContext');
+const { pagination } = require('../../utils/http');
+const { recordAudit } = require('../../utils/audit');
+const { editable } = require('./settings');
+
+const table = (tableName) => db.getQueryInterface().queryGenerator.quoteTable({ tableName, schema: db.options.schema });
+const DISPLAY_NAME = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email)";
+// Every table is joined on the organization as well as the person.
+const payable = () => `FROM ${table('hr_profiles')} p
+  JOIN ${table('organization_memberships')} member ON member.membership_id = p.membership_id AND member.organization_id = p.organization_id AND member.status = 'active'
+  JOIN ${table('users')} u ON u.user_id = p.user_id AND u.deleted_at IS NULL
+  JOIN ${table('roles')} r ON r.role_id = p.role_id AND r.organization_id = p.organization_id AND r.role_key <> 'talent'
+  LEFT JOIN ${table('departments')} d ON d.department_id = p.department_id AND d.organization_id = p.organization_id
+  LEFT JOIN ${table('payroll_people')} pay ON pay.organization_id = p.organization_id AND pay.user_id = p.user_id
+  LEFT JOIN ${table('payroll_bank_accounts')} bank ON bank.organization_id = p.organization_id AND bank.user_id = p.user_id AND bank.status = 'active'
+  LEFT JOIN ${table('payroll_bank_accounts')} change ON change.organization_id = p.organization_id AND change.user_id = p.user_id AND change.status = 'pending'
+  WHERE p.organization_id = :organizationId AND p.archived_at IS NULL AND p.deleted_at IS NULL`;
+const select = (sql, replacements, transaction) => db.query(sql, { replacements, type: QueryTypes.SELECT, transaction });
+
+const ITEM_KEYS = ['id', 'kind', 'label', 'amount_minor', 'taxable'];
+const TEXT = { tax_state: 60, tax_id: 40, pension_provider: 120, pension_pin: 40 };
+const FLAGS = ['included', 'paid_outside', 'nhf_enabled'];
+// The API's `setup`, always with the same keys in the same order. Postgres returns bigint as text.
+const setupView = (row) => ({
+  gross_minor: Number(row.gross_minor), included: row.included, paid_outside: row.paid_outside, annual_rent_minor: Number(row.annual_rent_minor), nhf_enabled: row.nhf_enabled,
+  tax_state: row.tax_state, tax_id: row.tax_id, pension_provider: row.pension_provider, pension_pin: row.pension_pin,
+  recurring_items: row.recurring_items.map((item) => Object.fromEntries(ITEM_KEYS.map((key) => [key, item[key]]))),
+  pay_from: row.pay_from, pay_until: row.pay_until, revision: row.revision,
+});
+
+const invalid = (message) => fail(400, 'PAYROLL_PERSON_INVALID', message);
+function amount(value, name, min = 0) {
+  try { return integer(value, name, { min }); } catch { throw invalid(`${name} must be a whole number of kobo from ${min}`); }
+}
+function optionalText(value, name, max) {
+  if (value === null) return null;
+  if (typeof value !== 'string' || value.trim().length > max) throw invalid(`${name} can be up to ${max} characters`);
+  return value.trim() || null;
+}
+function optionalDate(value, name) {
+  if (value === null || value === '') return null;
+  // Round-trip through Date so 2026-02-30 is refused.
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw invalid(`${name} must be a date like 2026-01-31`);
+  return value;
+}
+function recurringItems(value) {
+  if (!Array.isArray(value) || value.length > 20) throw invalid('recurring_items must list at most 20 items');
+  const items = value.map((item) => {
+    if (!item || !['allowance', 'deduction'].includes(item.kind)) throw invalid('Each recurring item must be an allowance or a deduction');
+    if (typeof item.label !== 'string' || !item.label.trim() || item.label.trim().length > 80) throw invalid('Each recurring item needs a name of up to 80 characters');
+    if (typeof item.taxable !== 'boolean') throw invalid('taxable must be true or false');
+    if (item.id != null && (typeof item.id !== 'string' || !/^[\w-]{1,64}$/.test(item.id))) throw invalid('A recurring item has an invalid id');
+    return { id: item.id ?? randomUUID(), kind: item.kind, label: item.label.trim(), amount_minor: amount(item.amount_minor, 'A recurring amount', 1), taxable: item.taxable };
+  });
+  if (new Set(items.map((item) => item.id)).size !== items.length) throw invalid('Recurring items must have different ids');
+  return items;
+}
+function validate(input) {
+  if (!input || typeof input !== 'object') throw invalid('Send the whole setup');
+  for (const key of FLAGS) if (typeof input[key] !== 'boolean') throw invalid(`${key} must be true or false`);
+  const values = {
+    gross_minor: amount(input.gross_minor, 'Monthly gross'), annual_rent_minor: amount(input.annual_rent_minor, 'Annual rent'),
+    ...Object.fromEntries(FLAGS.map((key) => [key, input[key]])),
+    ...Object.fromEntries(Object.entries(TEXT).map(([key, max]) => [key, optionalText(input[key], key, max)])),
+    recurring_items: recurringItems(input.recurring_items),
+    pay_from: optionalDate(input.pay_from, 'pay_from'), pay_until: optionalDate(input.pay_until, 'pay_until'),
+  };
+  if (values.pay_from && values.pay_until && values.pay_until < values.pay_from) throw invalid('The last day of pay must be on or after the first');
+  return values;
+}
+
+// The profile photo, if there is one and it can still be opened.
+const avatarUrl = async (name) => (name ? require('../../config/gcpStorage').getV4ReadSignedUrl(name).catch(() => null) : null);
+async function personView(row) {
+  return {
+    user_id: row.user_id, name: row.name, email: row.email, employee_id: row.employee_id, job_title: row.job_title, department: row.department, avatar: await avatarUrl(row.avatar_object_name),
+    setup: row.revision === null ? null : setupView(row),
+    bank: { status: !row.account_number ? 'missing' : row.change_waiting ? 'pending' : 'active', bank_name: row.bank_name, last4: row.account_number ? row.account_number.slice(-4) : null, account_name: row.account_name },
+  };
+}
+async function list(organizationId, query = {}) {
+  const { limit, offset } = pagination({ page: query.page, limit: query.size });
+  if (query.search !== undefined && (typeof query.search !== 'string' || query.search.length > 100)) throw fail(400, 'PAYROLL_SEARCH_INVALID', 'Search for up to 100 characters');
+  const search = (query.search || '').trim();
+  const matching = `${payable()}${search ? ` AND CONCAT_WS(' ', ${DISPLAY_NAME}, u.email, p.employee_id) ILIKE :search` : ''}`;
+  const values = { organizationId, limit, offset, search: `%${search.replace(/[\\%_]/g, '\\$&')}%` };
+  const [rows, [{ total }], [summary]] = await Promise.all([
+    select(`SELECT u.user_id, ${DISPLAY_NAME} AS name, u.email, u.avatar_object_name, p.employee_id, p.job_title, d.name AS department,
+      ${[...Object.keys(TEXT), ...FLAGS, 'gross_minor', 'annual_rent_minor', 'recurring_items', 'revision'].map((key) => `pay.${key}`).join(', ')},
+      TO_CHAR(pay.pay_from, 'YYYY-MM-DD') AS pay_from, TO_CHAR(pay.pay_until, 'YYYY-MM-DD') AS pay_until,
+      bank.bank_name, bank.account_number, bank.account_name, change.account_id IS NOT NULL AS change_waiting
+      ${matching} ORDER BY LOWER(${DISPLAY_NAME}), u.user_id LIMIT :limit OFFSET :offset`, values),
+    select(`SELECT COUNT(*) AS total ${matching}`, values),
+    select(`SELECT COUNT(*) AS people,
+      COUNT(*) FILTER (WHERE paid AND has_pay AND has_bank) AS ready,
+      COUNT(*) FILTER (WHERE paid AND NOT has_pay) AS missing_pay,
+      COUNT(*) FILTER (WHERE paid AND NOT has_bank) AS missing_bank,
+      COALESCE(SUM(gross) FILTER (WHERE paid), 0) AS monthly_gross_minor
+      FROM (SELECT COALESCE(pay.included, true) AS paid, COALESCE(pay.gross_minor, 0) AS gross, COALESCE(pay.gross_minor, 0) > 0 AS has_pay,
+        COALESCE(pay.paid_outside, false) OR bank.account_id IS NOT NULL AS has_bank ${payable()}) everyone`, values),
+  ]);
+  return { people: await Promise.all(rows.map(personView)), total: Number(total), summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value)])) };
+}
+// Names and emails of these people, if the organization can pay them.
+async function payees(organizationId, userIds, transaction) {
+  return userIds.length ? select(`SELECT u.user_id, ${DISPLAY_NAME} AS name, u.first_name, u.email ${payable()} AND p.user_id IN (:userIds)`, { organizationId, userIds }, transaction) : [];
+}
+
+async function save(actor, organizationId, userId, input) {
+  const values = validate(input);
+  return db.transaction(async (transaction) => {
+    if (!isUUID(userId) || !(await payees(organizationId, [userId], transaction)).length) throw fail(404, 'PAYROLL_PERSON_NOT_FOUND', "This person isn't on your payroll");
+    const row = await editable(require('../../models').PayrollPerson, { organization_id: organizationId, user_id: userId }, input.revision, transaction);
+    const before = setupView(row);
+    const changed = Object.keys(values).filter((key) => JSON.stringify(values[key]) !== JSON.stringify(before[key]));
+    await row.update({ ...values, revision: row.revision + 1 }, { transaction });
+    await recordAudit({ action: 'payroll.person_updated', target_type: 'PayrollPerson', target_id: userId, organizationId, actor, changes: { changed_fields: changed } }, transaction);
+    return setupView(row);
+  });
+}
+
+module.exports = { list, payees, save };
