@@ -18,7 +18,8 @@ const DISPLAY_NAME = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_n
 // revoking their HR access changes only the product assignment. Their role stays on the profile each way, so
 // talent are still left out.
 const LEFT = "(member.status <> 'active' OR p.archived_at IS NOT NULL OR p.deleted_at IS NOT NULL OR access.status IS DISTINCT FROM 'active')";
-const lastMonth = () => `${getWorkforceMoment().subtract(1, 'month').format('YYYY-MM')}-01`;
+const monthStart = (back = 0) => `${getWorkforceMoment().subtract(back, 'month').format('YYYY-MM')}-01`;
+const lastMonth = () => monthStart(1);
 // Every table is joined on the organization as well as the person. A deleted account is never payable.
 const payable = () => `FROM ${table('hr_profiles')} p
   JOIN ${table('organization_memberships')} member ON member.membership_id = p.membership_id AND member.organization_id = p.organization_id
@@ -119,12 +120,13 @@ async function list(organizationId, query = {}) {
       ${matching} ORDER BY LOWER(${DISPLAY_NAME}), u.user_id LIMIT :limit OFFSET :offset`, values),
     select(`SELECT COUNT(*) AS total ${matching}`, values),
     select(`SELECT COUNT(*) AS people,
-      COUNT(*) FILTER (WHERE paid AND has_pay AND has_bank) AS ready,
+      COUNT(*) FILTER (WHERE paid AND this_month AND has_pay AND has_bank) AS ready,
       COUNT(*) FILTER (WHERE paid AND NOT has_pay) AS missing_pay,
       COUNT(*) FILTER (WHERE paid AND NOT has_bank) AS missing_bank,
-      COALESCE(SUM(gross) FILTER (WHERE paid), 0) AS monthly_gross_minor
+      COALESCE(SUM(gross) FILTER (WHERE paid AND this_month), 0) AS monthly_gross_minor
       FROM (SELECT COALESCE(pay.included, true) AS paid, COALESCE(pay.gross_minor, 0) AS gross, COALESCE(pay.gross_minor, 0) > 0 AS has_pay,
-        COALESCE(pay.paid_outside, false) OR bank.account_id IS NOT NULL AS has_bank ${payable()}) everyone`, values),
+        COALESCE(pay.paid_outside, false) OR bank.account_id IS NOT NULL AS has_bank,
+        CASE WHEN pay.pay_until IS NULL THEN NOT ${LEFT} ELSE pay.pay_until >= '${monthStart()}' END AS this_month ${payable()}) everyone`, values),
   ]);
   return { people: await Promise.all(rows.map(personView)), total: Number(total), summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value)])) };
 }
