@@ -37,7 +37,9 @@ async function plans(transaction, internal = false) {
   const rows = await m.BillingPlan.findAll({ where: internal ? {} : { available: true, visibility: 'public' }, order: [['plan_key', 'ASC'], ['version', 'DESC']], transaction });
   const latest = new Map();
   for (const row of rows) if (internal || !latest.has(`${row.product_key}:${row.plan_key}`)) latest.set(internal ? row.plan_id : `${row.product_key}:${row.plan_key}`, planView(row));
-  return [...latest.values()];
+  if (internal || await require('../payroll/access').platformEnabled(transaction)) return [...latest.values()];
+  // Payroll isn't announced while the platform has it switched off.
+  return [...latest.values()].map(plan => ({ ...plan, features: Object.fromEntries(Object.entries(plan.features).filter(([key]) => key !== 'hr.payroll')) }));
 }
 async function publicPlan(planId, transaction) {
   product().uuid(planId);

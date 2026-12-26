@@ -46,12 +46,12 @@ const PLATFORM_STORAGE = Object.freeze([
   { table: 'payroll_settings', columns: ['settings_key', 'enabled'], migration: '20261226100000-payroll-people.js' },
   { table: 'payroll_applications', columns: ['application_id', 'director_bvn_encrypted', 'terms_version'], migration: '20261226120000-payroll-wallets.js' },
   { table: 'payroll_application_documents', columns: ['document_id', 'object_name'], migration: '20261226120000-payroll-wallets.js' },
-  { table: 'payroll_wallets', columns: ['external_ref', 'approving_until', 'provider_frozen'], migration: '20261226120000-payroll-wallets.js' },
+  { table: 'payroll_wallets', columns: ['external_ref', 'approving_until', 'provider_frozen', 'reminded_on'], migration: '20261226140000-payroll-fee.js' },
   { table: 'payroll_organization_settings', columns: ['organization_id', 'revision'], migration: '20261226100000-payroll-people.js' },
   { table: 'payroll_people', columns: ['user_id', 'gross_minor', 'revision'], migration: '20261226100000-payroll-people.js' },
   { table: 'payroll_bank_accounts', columns: ['account_id', 'status', 'decided_by_user_id'], migration: '20261226100000-payroll-people.js' },
   { table: 'payroll_runs', columns: ['run_id', 'status', 'preparer_user_id'], migration: '20261226110000-payroll-payslips.js' },
-  { table: 'payroll_payslips', columns: ['payslip_id', 'calculation', 'paid_at'], migration: '20261226110000-payroll-payslips.js' },
+  { table: 'payroll_payslips', columns: ['payslip_id', 'calculation', 'paid_at', 'fee_due_at'], migration: '20261226140000-payroll-fee.js' },
   { table: 'payroll_payments', columns: ['payment_id', 'reference', 'next_check_at'], migration: '20261226130000-payroll-payments.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {

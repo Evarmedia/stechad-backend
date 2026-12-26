@@ -179,7 +179,7 @@ async function land(run, payment, { status, fee_minor, transaction_id, said, rea
     ...(settles ? dayAfter(now) : later(payment)),
   }, { transaction });
   // The account it really went to, whatever was chosen for another try since.
-  await models().PayrollPayslip.update(status === 'succeeded' ? { paid_at: now, bank: payment.bank } : { paid_at: null, told_at: null }, { where: { organization_id: run.organization_id, payslip_id: payment.payslip_id }, transaction });
+  await models().PayrollPayslip.update({ ...(status === 'succeeded' ? { paid_at: now, bank: payment.bank } : { paid_at: null, told_at: null }), fee_due_at: now }, { where: { organization_id: run.organization_id, payslip_id: payment.payslip_id }, transaction });
   if (run.pay_again_payslips?.includes(payment.payslip_id)) await run.update({ pay_again_payslips: null }, { transaction });
   if (before === 'succeeded') await tellReturned(run, payment, transaction);
   return updateRun(run, transaction, { released, solved });
