@@ -109,4 +109,4 @@ function notify(transaction, organizationId, person, notice, reason) {
   });
 }
 
-module.exports = { lookup, mine, saveMine, changes, decide };
+module.exports = { resolve, lookup, mine, saveMine, changes, decide };

@@ -144,6 +144,7 @@ const lookupLimit = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders:
  *     security: [{ bearerAuth: [] }]
  */
 router.get('/status', handle(anyone, (req) => access.status(req)));
+require('./payrollWalletRoutes')(router, handle, lookupLimit);
 router.get('/settings', handle(hr, (req, organizationId) => settings.organizationSettings(organizationId)));
 router.put('/settings', handle(preparer, (req, organizationId) => settings.saveOrganizationSettings(req.user, organizationId, req.body)));
 router.get('/people', handle(hr, (req, organizationId) => people.list(organizationId, req.query)));

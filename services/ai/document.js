@@ -54,4 +54,4 @@ const documentRoute = (read, label) => async (req, res) => {
   }
 };
 
-module.exports = { invalid, documentFrom, optionsFrom, pick, singleFile, documentRoute };
+module.exports = { SIGNATURES, invalid, documentFrom, optionsFrom, pick, singleFile, documentRoute };
