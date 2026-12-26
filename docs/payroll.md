@@ -25,10 +25,11 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 
 - Header `X-Api-Key` (`FAIRSURE_WALLET_API_KEY`). Set a 10 s connect-attempt timeout: Node's 250 ms default fails on slow links.
 - `POST /api/v1/wallet/sub-users`: firstName, lastName, emailAddress, phoneNumber (11 digits), bvn, nin, dob `DD-MMM-YYYY`, externalUserRef, businessName, customerType `CORPORATE` (undocumented, accepted). 201 returns walletId, accountNumber, bankName, kycTier, isSpendRestricted, restrictionReason. Same ref again: 409 with the wallet ID in the message; then read it with `GET /api/v1/wallet/sub-users/{ref}`.
-- `GET /api/v1/wallet/balance?externalUserRef=`; `GET /api/v1/wallet/transactions?externalUserRef=&page=&size=` returns `data.transactions`, `totalCount`.
+- `GET /api/v1/wallet/balance?externalUserRef=` returns `data.balance` (naira). `GET /api/v1/wallet/transactions?externalUserRef=&page=&size=` (`page` from 0, `size` up to 100) returns `data.totalCount` and `data.transactions`, newest first: `transactionId`, `type` FUNDING | PAYOUT, `status` SUCCESS | PENDING | FAILED, `amount`, `fee`, `balanceBefore`, `balanceAfter`, `reference`, `narration`, `createdAt`. What a deposit was charged is only visible as `amount − (balanceAfter − balanceBefore)`.
+- Times carry no zone (`2026-12-25T09:56:31.254748`) and are Lagos time.
 - `POST /api/v1/payouts/single`: recipientAccountNumber, recipientBankCode, amount (naira), merchantReference, narration, externalUserRef. 201 returns status, fee, transactionId. Statuses: SUCCESS, PENDING, PENDING_APPROVAL, FAILED. Repeat reference: 409. `GET /api/v1/payouts/{merchantReference}`: 404 when unknown.
 - Errors: 400 validation or suspended wallet; 403 `spend-restricted` when a TIER_1 wallet holds over ₦300,000; 422 insufficient balance, or a single amount above ₦1,000,000.
-- `PATCH /api/v1/wallet/sub-users/{ref}/status` ACTIVE | SUSPENDED | TERMINATED. TERMINATED is accepted with money inside, so check the balance first.
+- `PATCH /api/v1/wallet/sub-users/{ref}/status` `{ status, reason }`, status ACTIVE | SUSPENDED | TERMINATED. Its answer also holds the director's details: drop it. Deposits still arrive in a SUSPENDED wallet. TERMINATED is accepted with money inside, so check the balance first.
 - `GET /api/v1/banks` (35 in sandbox), `POST /api/v1/payouts/name-enquiry` (sandbox accepts anything and answers "SANDBOX TEST RECIPIENT").
 - Expected fees per payout: up to ₦20,000 ₦10; above that to below ₦50,000 ₦25; ₦50,000 and above ₦50. Sandbox charges ₦25 always. Record the `fee` Fairsure returns. Deposits lose about 1%, at most ₦350, not shown in their `fee` field.
 
@@ -54,8 +55,9 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_runs` | 2 | `period`, `status`, who created it, preparer and when submitted, who returned it, when and why, approver, `totals`, `hold_reason`, `revision`. One non-cancelled run per organization and period (partial unique index); a run past `draft` always has a preparer |
 | `payroll_payslips` | 2 | one per run and person, copied so later changes never reach it: `person` (name, job title, state, tax ID, pension provider and PIN, salary, rent, recurring items, dates), `settings` (split, pension on or off), `bank` (code, name, full account number, account name, or null), `calculation` (days, earnings, deductions, tax working with the rates' date), the totals as `*_minor` columns, and the preparer's edits `one_off_items`, `days_override`, `paid_outside`. `paid_at` is set by slice 4 when Fairsure confirms the transfer. `revision` |
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
-| `payroll_wallets` | 3 | `external_ref`, wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed |
+| `payroll_wallets` | 3 | one per organization: `external_ref` (unique, ours), Fairsure's wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed, who froze it, when and why, whether Fairsure confirmed the freeze, `revision` |
 | `payroll_payments` | 4 | see money rules; `kind` salary / withdrawal, `attempt`, `reference`, amount, fee, status, bank snapshot. Outlives a purge (`payslip_id` ON DELETE SET NULL) |
+| `payroll_application_documents` | 3 | one per application and kind: type, size, `object_name` in private storage under `organizations/<id>/payroll-application/`. Not in `stored_files`, so no HR role and no data export can open them |
 
 ## Calculation (`services/payroll/calculate.js`, pure, no database)
 
@@ -134,8 +136,57 @@ Reading needs either permission; creating, editing, refreshing, submitting and c
   - Staff payslips are at `/dashboard/staff/payslips` (slice 4 tells people they are paid).
 
 **Slice 3**
-- `GET|PUT /application` (draft, resumable), `POST /application/documents`, `POST /application/submit`; `GET /wallet` → balance, account to fund, tier, restriction, deposit charge note, recent transactions.
-- Platform: `GET /api/platform/payroll/applications`, `GET .../:id`, `GET .../:id/documents/:documentId`, `POST .../:id/approve|reject`, `POST /api/platform/payroll/wallets/:organizationId/freeze|unfreeze`. Permissions `platform.payroll.read` and `platform.payroll.manage`. Approving creates the wallet; it is safe to repeat.
+
+An organization has one wallet application and, once STECHAD approves it, one wallet. The customer screens live at `/admin/payroll/wallet`, the platform ones at `/platform-admin.html?view=payroll`.
+
+*Application* (`/api/payroll/application...`). Everything needs `prepare` (403 `PAYROLL_FORBIDDEN`) and the switch on (403 `PAYROLL_OFF`), but not the plan: Free and trial organizations may fill in the draft. **Every call answers with the whole application**:
+
+`{ status, revision, company, director, withdrawal_account, documents, missing, submitted_at, submitted_by, decided_at, rejection_reason, terms_version, can_submit, paid_plan }`
+- `status` is `draft`, `submitted`, `approved` or `rejected`. Before the first save it is an empty `draft` with `revision` 0. `draft` and `rejected` can be edited; `submitted` and `approved` are locked (409 `PAYROLL_APPLICATION_LOCKED`). A rejected application stays `rejected`, with its reason, until it is submitted again.
+- `revision` moves with every change, documents and withdrawal account included, so keep the one from the latest answer.
+- `company` is `{ legal_name, rc_number, tin, address, expected_payroll_minor }`; `director` is `{ first_name, last_name, phone, email, date_of_birth, bvn: { set, last4 }, nin: { set, last4 }, consent }`. Empty values are null, `consent` is true or false. BVN and NIN are never sent back: `set` says one is stored and `last4` is its last four digits. After approval they are erased, so `set` is false and `last4` stays.
+- `withdrawal_account` is null or `{ bank_code, bank_name, account_number, account_name }`: the only account the wallet's money may ever go back to. `account_name` is the bank's own.
+- `documents` is `[{ id, kind, type, size_bytes, uploaded_at }]`, at most one of each `kind`: `cac_certificate`, `proof_of_address`, `director_id`. `type` is `application/pdf`, `image/jpeg` or `image/png`. File names aren't kept, and the organization can replace a document but not open it again.
+- `missing` lists what still stops it being submitted, in form order: `legal_name`, `rc_number`, `tin`, `address`, `expected_payroll_minor`, `first_name`, `last_name`, `phone`, `email`, `date_of_birth`, `bvn`, `nin`, `consent`, `withdrawal_account`, `cac_certificate`, `proof_of_address`, `director_id`.
+- `submitted_by` is a name or null. `rejection_reason` is null unless `rejected`.
+- `terms_version` is the version of the payroll terms the server accepts now (`services/payroll/terms.js`; the text is in the frontend). `can_submit`: this person is an organization owner or admin. `paid_plan`: the organization pays for a plan with payroll. That excludes Free and trials; the grace period after a missed renewal and the preserved legacy plan count.
+
+Calls:
+- `GET /application`.
+- `PUT /application { revision, company, director }` saves both objects whole. Every key must be there; null or `""` leaves it empty, and a value that isn't empty must be valid. `bvn` and `nin` are different: left out or null keeps the stored one, 11 digits replaces it, `""` erases it. 409 `PAYROLL_CHANGED` when stale; bad values 400 `PAYROLL_APPLICATION_INVALID`.
+  - `legal_name` up to 200 characters, `address` up to 500, `rc_number` up to 20 (letters, digits, spaces, `-` and `/`), `tin` 8 to 20 (digits and `-`), `expected_payroll_minor` whole kobo from 1 to 1000000000000. `first_name` and `last_name` up to 100, `phone` exactly 11 digits, `email` up to 254, `date_of_birth` `YYYY-MM-DD` and at least 18 years ago.
+- `PUT /application/withdrawal-account { bank_code, account_number }`: the server asks the bank for the name. Errors and the 10-a-minute limit are those of `POST /bank-lookup`, which shares the count: 400 `PAYROLL_ACCOUNT_INVALID`, 422 `PAYROLL_ACCOUNT_NOT_FOUND`, 429 `PAYROLL_LOOKUP_LIMITED`, 502 `PAYROLL_PROVIDER_UNAVAILABLE`. No `revision`.
+- `POST /application/documents`, multipart: `kind` and one `file`, PDF, JPG or PNG up to 5 MB, recognised by its content and not its name. It replaces the document of that kind. No `revision`. 400 `PAYROLL_DOCUMENT_INVALID` (no file or an unknown kind), 413 `PAYROLL_DOCUMENT_TOO_LARGE`, 415 `PAYROLL_DOCUMENT_TYPE`. `DELETE /application/documents/:id`: 404 `PAYROLL_DOCUMENT_NOT_FOUND`.
+- `POST /application/submit { revision, terms_version }`: submitting accepts the payroll terms for the company, so who, when and which version are kept. Refused, in this order: 403 `PAYROLL_SUBMIT_FORBIDDEN` (not an owner or admin), 400 `PAYROLL_TERMS_OUTDATED` (any version but the current one), 409 `PAYROLL_PAID_PLAN_REQUIRED`, 409 `PAYROLL_APPLICATION_LOCKED`, 409 `PAYROLL_CHANGED`, 422 `PAYROLL_APPLICATION_INCOMPLETE` (see `missing`).
+- `POST /application/reopen` pulls a submitted application back to `draft`, by anyone with `prepare`. Once STECHAD has started approving it: 409 `PAYROLL_APPLICATION_LOCKED`. On a draft or rejected one it changes nothing.
+
+*Wallet*
+- `GET /wallet?page=&size=` (25 a page, at most 100) needs either permission. Once the wallet is open it works with the switch off and without the plan. Before that the usual checks apply (`PAYROLL_OFF`, `FEATURE_NOT_ENTITLED`), then 404 `PAYROLL_WALLET_NOT_FOUND`. → `{ status, opened_at, frozen_at, account: { bank_name, account_number }, tier, live, balance_minor, spending: { restricted, limit_minor, explanation }, deposit_charge: { rate_bp, cap_minor }, transactions, total }`.
+  - `status` is `active`, `frozen` or `closed`. `account` is where the organization sends money to fund the wallet.
+  - `live` is false when Fairsure couldn't be reached: `balance_minor` is then null, and `tier` and `spending` are the last ones known. `transactions` and `total` are null when those couldn't be read. Never an error page.
+  - `spending.restricted` is Fairsure's own answer. `limit_minor` is 30000000 for a `TIER_1` wallet, else null. `explanation` is a sentence to show as it is, or null when there is nothing to say.
+  - `deposit_charge` is what Fairsure takes from money coming in: about `rate_bp` 100 (1%), at most `cap_minor` 35000.
+  - `transactions` is `[{ id, type: 'deposit'|'payment'|'other', status: 'successful'|'pending'|'failed', amount_minor, charge_minor, balance_after_minor, narration, created_at }]`, newest first; `total` counts them all. `charge_minor` is what Fairsure took for it, worked out from the balances for deposits. `narration` and `balance_after_minor` can be null.
+- `GET /status`: `wallet` is null or `{ status }`, `creating` included (STECHAD is opening it).
+- For slice 4: `state(organizationId)` in `services/payroll/wallets.js` → null or `{ status, external_ref, tier, restricted, balance_minor, live }`. Pay only when `status` is `active`, `live` is true, `restricted` is false and `balance_minor` covers it. It calls Fairsure, so call it before opening a transaction (the production pool has two connections), then check `status` again inside.
+
+*Platform* (`/api/platform/payroll/...`). Reading needs `platform.payroll.read`, changing needs `platform.payroll.manage`; both need MFA. Drafts are not shown (404).
+- `GET /applications?status=&page=&size=` (`status` is `submitted` by default, or `approved` or `rejected`; else 400 `PAYROLL_STATUS_INVALID`; 25 a page, at most 100) → `{ applications: [row], total, counts: { submitted, approved, rejected } }`. Submitted ones come oldest first, the others by latest decision. A `row` is `{ id, organization: { organization_id, name, slug, status }, status, legal_name, expected_payroll_minor, submitted_at, decided_at, approval_unfinished }`. `approval_unfinished` is true when an approval was started and the wallet isn't confirmed yet: approve again to finish.
+- `GET /applications/:id` → `row` plus `{ company, director, withdrawal_account, documents, submitted_by, terms: { version, accepted_at }, paid_plan, decided_by, rejection_reason, problem, wallet }`. `company`, `director` and `documents` are as above. `withdrawal_account` also has `name_differs`: the bank's name for the account isn't the legal name (case, punctuation and Ltd/Limited are ignored). `submitted_by` and `decided_by` are `{ name, email }` or null. `problem` is null or why Fairsure last refused to open the wallet. `wallet` is null or a wallet row, below. Unknown: 404 `PAYROLL_APPLICATION_NOT_FOUND`.
+- `GET /applications/:id/documents/:documentId` → `{ url, type, expires_in: 60 }`, a private link that opens the file for one minute. Each one is audited. 404 `PAYROLL_DOCUMENT_NOT_FOUND`.
+- `POST /applications/:id/approve` (no body) → the application as above. It opens the wallet at Fairsure, so it can take up to a minute. Approving again is always safe: it finishes an unfinished approval or answers with the approved application. It never opens a second wallet.
+  - 409 `PAYROLL_APPLICATION_NOT_SUBMITTED` (draft or rejected), 409 `PAYROLL_APPROVAL_RUNNING` (someone else is approving it now), 403 `PAYROLL_OFF`, 409 `PAYROLL_ORGANIZATION_INACTIVE` (deactivated, suspended or deleted), 409 `PAYROLL_PAID_PLAN_REQUIRED`.
+  - 422 `PAYROLL_WALLET_REFUSED`: Fairsure refused the details. The message says which to check, without their values; it stays in `problem` and the application stays `submitted`. Reject it with a reason so the organization can correct it.
+  - 502 `PAYROLL_WALLET_UNCONFIRMED`: no clear answer. The application stays `submitted` with `approval_unfinished`.
+  - 409 `PAYROLL_IDENTITY_UNREADABLE`: the stored BVN and NIN can't be decrypted. Reject it and ask for them again.
+- `POST /applications/:id/reject { reason }` → the application. A reason of 1 to 1000 characters is required (400 `AUDIT_REASON_REQUIRED`) and is shown and emailed to the organization, with any run of 10 or more digits hidden. 409 `PAYROLL_APPLICATION_NOT_SUBMITTED` or `PAYROLL_APPROVAL_RUNNING`. After an unfinished approval Fairsure is asked first: 409 `PAYROLL_WALLET_EXISTS` when the wallet is there (approve to finish), 502 `PAYROLL_WALLET_UNCONFIRMED` when it can't say.
+- `GET /wallets?status=&page=&size=` (`status` optional: `creating`, `active`, `frozen`, `closed`) → `{ wallets: [row], total }`, newest first. A `row` is `{ organization: { organization_id, name, slug, status }, status, external_ref, bank_name, account_last4, tier, restricted, opened_at, frozen_at, freeze_reason, bank_side_pending }`, from what we stored, without asking Fairsure.
+- `POST /wallets/:organizationId/freeze { reason }` and `/unfreeze { reason }` → the wallet `row`. No open wallet: 404 `PAYROLL_WALLET_NOT_FOUND`.
+  - Freezing stops our side first. `bank_side_pending: true` in the answer means Fairsure hasn't confirmed its side; freeze again to finish it. Deposits still arrive in a frozen wallet.
+  - Unfreezing opens Fairsure's side first. If that fails it answers 502 `PAYROLL_PROVIDER_UNAVAILABLE` and the wallet stays frozen; 409 `PAYROLL_CHANGED` when someone froze it again meanwhile.
+  - Owners are emailed when the state changes, not on repeats. The reason stays with STECHAD: the email doesn't carry it.
+
+*Notices*: a new application emails everyone who can decide it (`platform.payroll.manage`). An approval or rejection reaches the submitter and the owners by email and in the app. BVN, NIN, dates of birth and account numbers are never in them.
 
 **Slice 4**
 - `POST /runs/:id/approval-code`, `POST /runs/:id/approve { code }`, `POST /runs/:id/pay-again { payslip_ids }` then the same code and approval. `POST /api/payroll-webhooks/fairsure` (raw body, public, always answers in under 5 s).
