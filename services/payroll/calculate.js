@@ -63,7 +63,7 @@ function calculate({ person, settings, period, one_off_items: oneOffItems = [], 
   if (!Number.isInteger(days) || days < 0 || days > inMonth) throw fail(`Days must be from 0 to ${inMonth}`);
 
   const base = Math.round((minor(person.gross_minor, 'Monthly gross') * days) / inMonth);
-  const part = (key) => Math.round((base * split[key]) / 10000);
+  const part = (key) => Math.floor((base * split[key]) / 10000); // down, so basic is never below 0
   const housing = part('housing'), transport = part('transport'), other = part('other');
   const basic = base - housing - transport - other; // takes the rounding remainder
   const recurring = days ? items(person.recurring_items, 'recurring') : [];

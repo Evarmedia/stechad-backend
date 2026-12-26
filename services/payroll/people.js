@@ -14,15 +14,17 @@ const { editable } = require('./settings');
 
 const table = (tableName) => db.getQueryInterface().queryGenerator.quoteTable({ tableName, schema: db.options.schema });
 const DISPLAY_NAME = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email)";
-// Suspending or removing someone changes only the membership; removing them in HR also archives their profile.
-// Their role stays on the profile either way, so talent are still left out.
-const LEFT = "(member.status <> 'active' OR p.archived_at IS NOT NULL OR p.deleted_at IS NOT NULL)";
+// Suspending or removing someone changes only the membership; removing them in HR also archives their profile;
+// revoking their HR access changes only the product assignment. Their role stays on the profile each way, so
+// talent are still left out.
+const LEFT = "(member.status <> 'active' OR p.archived_at IS NOT NULL OR p.deleted_at IS NOT NULL OR access.status IS DISTINCT FROM 'active')";
 const lastMonth = () => `${getWorkforceMoment().subtract(1, 'month').format('YYYY-MM')}-01`;
 // Every table is joined on the organization as well as the person. A deleted account is never payable.
 const payable = () => `FROM ${table('hr_profiles')} p
   JOIN ${table('organization_memberships')} member ON member.membership_id = p.membership_id AND member.organization_id = p.organization_id
   JOIN ${table('users')} u ON u.user_id = p.user_id AND u.deleted_at IS NULL AND u.purge_after IS NULL AND u.purged_at IS NULL
   JOIN ${table('roles')} r ON r.role_id = p.role_id AND r.organization_id = p.organization_id AND r.role_key <> 'talent'
+  LEFT JOIN ${table('product_assignments')} access ON access.organization_id = p.organization_id AND access.membership_id = p.membership_id AND access.product_key = 'hr'
   LEFT JOIN ${table('departments')} d ON d.department_id = p.department_id AND d.organization_id = p.organization_id
   LEFT JOIN ${table('payroll_people')} pay ON pay.organization_id = p.organization_id AND pay.user_id = p.user_id
   LEFT JOIN ${table('payroll_bank_accounts')} bank ON bank.organization_id = p.organization_id AND bank.user_id = p.user_id AND bank.status = 'active'
@@ -51,9 +53,11 @@ const invalid = (message) => fail(400, 'PAYROLL_PERSON_INVALID', message);
 function amount(value, name, min = 0) {
   try { return integer(value, name, { min, max: MAX_MINOR }); } catch { throw invalid(`${name} must be a whole number of kobo from ${min} to ${MAX_MINOR}`); }
 }
+// The database can't store broken characters, and control characters don't belong in a name.
+const readable = (value) => typeof value === 'string' && value.isWellFormed() && !/\p{Cc}/u.test(value);
 function optionalText(value, name, max) {
   if (value === null) return null;
-  if (typeof value !== 'string' || value.trim().length > max) throw invalid(`${name} can be up to ${max} characters`);
+  if (!readable(value) || value.trim().length > max) throw invalid(`${name} can be up to ${max} plain characters`);
   return value.trim() || null;
 }
 function optionalDate(value, name) {
@@ -67,7 +71,7 @@ function payItems(value) {
   if (!Array.isArray(value) || value.length > 20) throw invalid('List at most 20 pay items');
   const items = value.map((item) => {
     if (!item || !['allowance', 'deduction'].includes(item.kind)) throw invalid('Each pay item must be an allowance or a deduction');
-    if (typeof item.label !== 'string' || !item.label.trim() || item.label.trim().length > 80) throw invalid('Each pay item needs a name of up to 80 characters');
+    if (!readable(item.label) || !item.label.trim() || item.label.trim().length > 80) throw invalid('Each pay item needs a name of up to 80 characters');
     if (typeof item.taxable !== 'boolean') throw invalid('taxable must be true or false');
     if (item.id != null && (typeof item.id !== 'string' || !/^[\w-]{1,64}$/.test(item.id))) throw invalid('A pay item has an invalid id');
     return { id: item.id ?? randomUUID(), kind: item.kind, label: item.label.trim(), amount_minor: amount(item.amount_minor, 'The amount of a pay item', 1), taxable: item.taxable };

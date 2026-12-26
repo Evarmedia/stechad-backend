@@ -7,8 +7,8 @@ const { fail } = require('../billing/domain');
 const FEATURE = 'hr.payroll';
 const models = () => require('../../models');
 
-async function platformEnabled() {
-  return Boolean((await models().PayrollSettings.findByPk('platform'))?.enabled);
+async function platformEnabled(transaction) {
+  return Boolean((await models().PayrollSettings.findByPk('platform', { transaction }))?.enabled);
 }
 async function rights(req) {
   const granted = await require('../../utils/permissions').effectivePermissions(req.user);
@@ -20,8 +20,8 @@ async function status(req) {
   const features = await require('../billing/subscriptions').enabledFeatures(req.tenant.organizationId);
   return { enabled: await platformEnabled(), included: features.includes(FEATURE), ...await rights(req), wallet: null };
 }
-async function requireOn() {
-  if (!await platformEnabled()) throw fail(403, 'PAYROLL_OFF', 'Payroll is not available right now');
+async function requireOn(transaction) {
+  if (!await platformEnabled(transaction)) throw fail(403, 'PAYROLL_OFF', 'Payroll is not available right now');
 }
 // The payroll pages. Changing pay needs `prepare`; reading it and deciding bank changes need either permission.
 async function requirePayroll(req, { prepare = false } = {}) {

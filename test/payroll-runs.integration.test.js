@@ -354,7 +354,8 @@ else {
       const user = await identity(`${first.toLowerCase()}@leavers.example.test`, first, 'Leaver');
       const membership = await hire(organization, owner, user, (await roles(organization)).staff);
       if (setup) { await pay(user, { gross_minor: 30000000, ...setup }, organization); await account(user, '5555555555', organization); }
-      if (how === 'hr') await membership.update({ status: 'removed' }).then(() => m.HRProfile.update({ archived_at: new Date(), deleted_at: new Date() }, { where: { membership_id: membership.membership_id } }));
+      if (how === 'revoked') await m.ProductAssignment.update({ status: 'revoked' }, { where: { organization_id: organization.organization_id, membership_id: membership.membership_id } });
+      else if (how === 'hr') await membership.update({ status: 'removed' }).then(() => m.HRProfile.update({ archived_at: new Date(), deleted_at: new Date() }, { where: { membership_id: membership.membership_id } }));
       else if (how) await ok(call(`/organizations/${organization.organization_id}/members/${membership.membership_id}`, { method: 'PATCH', body: { status: how }, as: owner }));
       return Object.assign(user, { membership });
     };
@@ -374,6 +375,10 @@ else {
     assert.deepEqual((await ok(payroll('/bank-changes', { as: people.approver }))).map((change) => [change.id, change.name]), [[waiting.account_id, 'Dan Leaver']]);
     await ok(payroll(`/bank-changes/${waiting.account_id}`, { body: { action: 'approve' }, as: people.approver }));
 
+    // Losing HR access is leaving too: nobody without it is paid a full month unnoticed.
+    const revoked = await leave('Musa', {}, 'revoked');
+    assert.equal((await ok(payroll('/people?search=musa', { as: people.bola }))).people[0].left, true);
+    await pay(revoked, { included: false });
     // Once left out for a month or more, they go for good.
     for (const [table, key] of [['organization_memberships', 'user_id'], ['payroll_people', 'user_id']]) await db.query(`UPDATE "${schema}".${table} SET updated_at = now() - interval '70 days' WHERE ${key} = :id`, { replacements: { id: ike.user_id } });
     assert.equal((await ok(payroll('/people?search=ike', { as: people.bola }))).total, 0);
@@ -481,8 +486,8 @@ else {
     const t = (name) => `"${schema}"."${name}"`;
     await db.query(`WITH made AS (INSERT INTO ${t('users')} (user_id, email, first_name, last_name, is_active, is_verified, created_at, updated_at) SELECT gen_random_uuid(), 'person' || n || '@big.example.test', 'Person', LPAD(n::text, 3, '0'), true, true, now(), now() FROM generate_series(1, 499) n RETURNING user_id),
       members AS (INSERT INTO ${t('organization_memberships')} (membership_id, organization_id, user_id, membership_role, status, created_at, updated_at) SELECT gen_random_uuid(), $1, user_id, 'member', 'active', now(), now() FROM made RETURNING membership_id, user_id),
-      profiles AS (INSERT INTO ${t('hr_profiles')} (hr_profile_id, organization_id, membership_id, user_id, role_id, created_at, updated_at) SELECT gen_random_uuid(), $1, membership_id, user_id, $2, now(), now() FROM members RETURNING user_id)
-      SELECT 1 FROM profiles`, inside);
+      profiles AS (INSERT INTO ${t('hr_profiles')} (hr_profile_id, organization_id, membership_id, user_id, role_id, created_at, updated_at) SELECT gen_random_uuid(), $1, membership_id, user_id, $2, now(), now() FROM members RETURNING membership_id, user_id)
+      INSERT INTO ${t('product_assignments')} (assignment_id, organization_id, product_key, activation_id, membership_id, user_id, role_id, status, created_at, updated_at) SELECT gen_random_uuid(), $1, 'hr', (SELECT activation_id FROM ${t('organization_products')} WHERE organization_id = $1 AND product_key = 'hr'), membership_id, user_id, $2, 'active', now(), now() FROM profiles`, inside);
     await db.query(`INSERT INTO ${t('payroll_people')} (organization_id, user_id, gross_minor, recurring_items) SELECT organization_id, user_id, 30000000, '[{"id":"data","kind":"allowance","label":"Data","amount_minor":500000,"taxable":true}]' FROM ${t('hr_profiles')} WHERE organization_id = $1`, { bind: [big.organization_id] });
     await db.query(`INSERT INTO ${t('payroll_bank_accounts')} (account_id, organization_id, user_id, bank_code, bank_name, account_number, account_name, status, requested_by_user_id) SELECT gen_random_uuid(), organization_id, user_id, '000014', 'Access Bank', '0123456789', 'PERSON', 'active', user_id FROM ${t('hr_profiles')} WHERE organization_id = $1`, { bind: [big.organization_id] });
     const measured = async (name, work) => {

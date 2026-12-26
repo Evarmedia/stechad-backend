@@ -5,7 +5,7 @@ const PDFDocument = require('pdfkit');
 const { daysIn } = require('./calculate');
 
 const RED = '#8b0000', DARK_RED = '#7f1d1d', GREY = '#6b7280', LEFT = 56, AMOUNT = 130, FOOT = 72;
-// Noto Sans, because the built-in PDF fonts have neither ₦ nor the marks in names like Ọlá. What it lacks prints as "?".
+// Noto Sans, because the built-in PDF fonts have neither ₦ nor the marks in names like Ọlá. Letters of other scripts print as "?".
 const font = (weight) => path.join(__dirname, '..', '..', 'assets', 'fonts', `NotoSans-${weight}.ttf`);
 const printable = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}\x20-\x7e\xa0-\xff\u2010-\u2027\u20a6\u20ac]/gu, '?');
 const money = (minor) => (minor / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

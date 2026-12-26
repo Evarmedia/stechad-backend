@@ -61,7 +61,7 @@ async function bringUpToDate(run, current, transaction) {
 const payslipsOf = (run, transaction) => models().PayrollPayslip.findAll({ where: { organization_id: run.organization_id, run_id: run.run_id }, raw: true, transaction });
 async function totalsOf(run, transaction) {
   const [row] = await people.select(`SELECT COUNT(*) AS people, ${MONEY.map((key) => `COALESCE(SUM(${key}), 0) AS ${key}`).join(', ')},
-    COUNT(*) FILTER (WHERE NOT paid_outside) AS wallet_people, COALESCE(SUM(net_minor) FILTER (WHERE NOT paid_outside), 0) AS wallet_net_minor
+    COUNT(*) FILTER (WHERE NOT paid_outside AND net_minor > 0) AS wallet_people, COALESCE(SUM(net_minor) FILTER (WHERE NOT paid_outside), 0) AS wallet_net_minor
     FROM ${people.table('payroll_payslips')} WHERE organization_id = :organizationId AND run_id = :runId`, { organizationId: run.organization_id, runId: run.run_id }, transaction);
   return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Number(value)]));
 }

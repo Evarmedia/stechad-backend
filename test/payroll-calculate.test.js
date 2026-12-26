@@ -78,6 +78,11 @@ test('every payslip adds up, whatever the amounts', () => {
     for (const value of figures(result)) assert.ok(Number.isSafeInteger(value) && value >= 0, `${gross} for ${days} days`);
   }
 });
+test('a split without basic pay never makes basic negative', () => {
+  const { earnings, nhf_minor: nhf } = calculate({ person: { gross_minor: 30000001, nhf_enabled: true }, settings: { split: { basic: 0, housing: 5000, transport: 5000, other: 0 }, pension_enabled: true }, period: '2026-12' });
+  assert.deepEqual(earnings.map((line) => [line.key, line.amount_minor]), [['basic', 1], ['housing', 15000000], ['transport', 15000000]]);
+  assert.ok(Object.is(nhf, 0));
+});
 test('refuses unusable input', () => {
   for (const bad of [{ gross_minor: 1.5 }, { gross_minor: -1 }, { gross_minor: 100000000001 }, { gross_minor: '100' }]) assert.throws(() => pay(bad), { code: 'PAYROLL_CALCULATION_INVALID' });
   assert.throws(() => pay({}, { period: '2025-12' })); assert.throws(() => pay({}, { period: '2026-13' })); assert.throws(() => pay({}, { days_override: 32 }));
