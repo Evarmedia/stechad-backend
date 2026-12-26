@@ -249,6 +249,19 @@ else {
   async function stays(c, row, label) { for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); } assert.ok(payments.UNFINISHED.includes((await paymentOf(row)).status), label); assert.equal(h.received(c.account)[0], 1, label); }
   async function foundAtLast(c, row) { h.lookups.delete(c.account); await pass(); await payments.kick(); assert.deepEqual([(await latest(c)).status, h.received(c.account)[0]], ['succeeded', 1]); assert.equal((await paymentOf(row)).problem, null); }
 
+  test('that Fairsure knows a withdrawal is remembered, also when the next lookup gets no answer', async () => {
+    const c = await h.company({ staff: 0 }), row = await h.ok(hr(c, c.preparer, '', { amount_minor: 10000000 })), told = () => mailsTo(operator, new RegExp(`^${c.organization.name}'s payroll needs you`)).length;
+    h.transfers.set(c.account, ['SUCCESS then drop']); h.lookups.set(c.account, ['none', 'none', 'none', 'drop', ...Array(200).fill('none')]); await approve(hr, c, c.approver, row); await payments.kick();
+    for (let i = 0; i < 2; i += 1) { await pass(); await payments.kick(); } assert.equal((await paymentOf(row)).problem, 'record_mismatch'); await eventually(() => told() === 1);
+    // Then Fairsure forgets it and refuses for another reason, for a day.
+    const { reference } = await paymentOf(row), record = h.records.get(reference); h.records.delete(reference); c.wallet.status = 'SUSPENDED'; await aDayOld(row);
+    for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); } assert.equal((await latest(c)).status, 'sending'); c.wallet.status = 'ACTIVE';
+    // Its record is back but never gets on: STECHAD hears that too, and people don't hear twice.
+    h.records.set(reference, { ...record, status: 'PENDING' }); h.lookups.delete(c.account); for (let i = 0; i < 2; i += 1) { await pass(); await payments.kick(); }
+    assert.deepEqual([(await latest(c)).status, (await paymentOf(row)).problem], ['sending', null]); await eventually(() => told() === 2); assert.deepEqual(await notices(c, 'unconfirmed'), ids(c.preparer, c.approver));
+    record.status = 'SUCCESS'; h.records.set(reference, record); await foundAtLast(c, row);
+  });
+
   test("one that went out is never called failed because Fairsure can't find it, whatever happens to the wallet or the organization", async () => {
     const organization = (c, status) => m.Organization.update({ status }, { where: { organization_id: c.id } }), wallet = (c, status) => m.PayrollWallet.update({ status }, { where: { organization_id: c.id } });
     const STATES = { frozen: [(c) => wallet(c, 'frozen'), (c) => wallet(c, 'active')], suspended: [(c) => organization(c, 'suspended'), (c) => organization(c, 'active')], deactivated: [(c) => organization(c, 'deactivated'), (c) => organization(c, 'active')], stopped: [(c) => { c.wallet.status = 'SUSPENDED'; }, (c) => { c.wallet.status = 'ACTIVE'; }], short: [(c) => { c.wallet.balance = 0; }, () => {}] };

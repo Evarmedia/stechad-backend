@@ -321,7 +321,8 @@ async function send(payment, externalRef, tried) {
   // A clear refusal: nothing went out, whatever the lookup says. It is tried again.
   if (record === undefined && answer.refused) return { notSent: true };
   // No record right after an unclear answer proves nothing, because the first try may still be on its way in. It is looked up again later.
-  return record === null ? { refused: answer.refused, missing: answer.repeated } : {};
+  // But a withdrawal must remember that Fairsure knows it, also when the lookup got no answer: no later refusal may call it failed.
+  return record === null ? { refused: answer.refused, missing: answer.repeated } : { missing: payment.kind === 'withdrawal' && answer.repeated };
 }
 
 // ---- The worker ----
@@ -426,7 +427,7 @@ async function work() {
   const late = await people.select(`SELECT p.kind, p.run_id, NULL::uuid AS payment_id, MIN(p.reference) AS reference FROM ${table} p JOIN ${people.table('payroll_runs')} run ON run.run_id = p.run_id AND run.organization_id = p.organization_id
     WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND run.status = 'paying' AND run.hold_code IS NULL GROUP BY p.kind, p.run_id
     UNION ALL SELECT p.kind, NULL, p.payment_id, p.reference FROM ${table} p JOIN ${people.table('payroll_withdrawals')} w ON w.payment_id = p.payment_id
-    WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND COALESCE(jsonb_array_length(w.holds_told), 0) = 0`, { unfinished: UNFINISHED, dayAgo: new Date(Date.now() - DAY) });
+    WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND (COALESCE(jsonb_array_length(w.holds_told), 0) = 0 OR (p.problem IS NULL AND NOT jsonb_exists(w.holds_told, 'unconfirmed')))`, { unfinished: UNFINISHED, dayAgo: new Date(Date.now() - DAY) });
   for (const payment of late) await holdFor(payment, { code: 'unconfirmed' }, payment.reference);
 }
 // One round at a time in this process. Asking during a round starts another when it ends.
