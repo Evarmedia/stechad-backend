@@ -550,19 +550,26 @@ else {
     await ok(approve(c, run)); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
     assert.deepEqual((await paymentsOf(run)).map((row) => [row.status, row.problem, Boolean(row.sent_at)]), Array(2).fill(['queued', 'refused', true])); assert.deepEqual([(await rowOf(run)).status, (await rowOf(run)).hold_code], ['paying', 'refused']);
     assert.equal(await finish(run), 'paid'); assert.equal(new Set(posts.map((post) => post.reference)).size, 2); await honest(c, run);
+    // Refused for the whole wallet this time: it waits, asked about in between, and isn't tried over and over.
+    const d = await company({ staff: 1 }), other = await submitted(d); transfers.set(d.staff[0].account, ['drop']); posts.length = 0;
+    await ok(approve(d, other)); await payments.kick(); await pass(); await payments.kick(); d.wallet.limit = 100; await pass(); await payments.kick();
+    const [row] = await paymentsOf(other); assert.deepEqual([posts.length, row.status, Boolean(row.sent_at), (await rowOf(other)).hold_code], [2, 'queued', true, 'wallet_restricted']); assert.ok(+row.next_check_at > Date.now() + 30000);
+    d.wallet.limit = Infinity; assert.equal(await finish(other), 'paid'); assert.equal(posts.length, 3); await honest(d, other);
   });
 
   test('a payment that may have gone out is looked up while its payroll is on hold', async () => {
     const freeze = (c, status) => m.PayrollWallet.update({ status }, { where: { organization_id: c.id } });
-    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c);
-    transfers.set(ada.account, ['SUCCESS then drop']); lookups.set(ada.account, ['none', 'none']); transfers.set(ben.account, ['drop']);
-    await ok(approve(c, run)); await payments.kick(); await pass(); await payments.kick(); assert.deepEqual((await paymentsOf(run)).map((row) => row.status), ['queued', 'queued']);
-    await freeze(c, 'frozen'); await pass(); await payments.kick();
-    assert.equal((await paymentsOf(run, ada))[0].status, 'succeeded'); assert.ok((await slipOf(run, ada)).paid_at);
-    // Ben's never arrived: it is asked about after growing gaps, and sent once the wallet is open again.
-    const checks = async () => (await paymentsOf(run, ben))[0].checks, before = await checks(); await pass(); await payments.kick();
-    const [row] = await paymentsOf(run, ben); assert.deepEqual([row.status, row.checks, posts.length], ['queued', before + 1, 2]); assert.ok(+row.next_check_at > Date.now() + 30000);
-    await freeze(c, 'active'); assert.equal(await finish(run), 'paid'); assert.equal(posts.length, 3); await honest(c, run);
+    for (const [stop, go] of [[(c) => freeze(c, 'frozen'), (c) => freeze(c, 'active')], [async (c) => { c.wallet.status = 'SUSPENDED'; }, async (c) => { c.wallet.status = 'ACTIVE'; }]]) {
+      const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c); posts.length = 0;
+      transfers.set(ada.account, ['SUCCESS then drop']); lookups.set(ada.account, ['none', 'none']); transfers.set(ben.account, ['drop']);
+      await ok(approve(c, run)); await payments.kick(); await pass(); await payments.kick(); assert.deepEqual((await paymentsOf(run)).map((row) => row.status), ['queued', 'queued']);
+      await stop(c); await pass(); await payments.kick();
+      assert.equal((await paymentsOf(run, ada))[0].status, 'succeeded'); assert.ok((await slipOf(run, ada)).paid_at);
+      // Ben's never arrived: it is asked about after growing gaps, and sent once the wallet can pay again.
+      const checks = async () => (await paymentsOf(run, ben))[0].checks, before = await checks(); await pass(); await payments.kick();
+      const [row] = await paymentsOf(run, ben); assert.deepEqual([row.status, row.checks, posts.length], ['queued', before + 1, 2]); assert.ok(+row.next_check_at > Date.now() + 30000);
+      await go(c); assert.equal(await finish(run), 'paid'); assert.equal(posts.length, 3); await honest(c, run);
+    }
     // Nor is the wallet called short by what this very payment took out of it.
     const d = await company({ staff: 1, balance: NET + FEE }), [chi] = d.staff, other = await submitted(d);
     transfers.set(chi.account, ['SUCCESS then drop']); lookups.set(chi.account, ['none', 'none']); await ok(approve(d, other)); assert.equal(await finish(other), 'paid');
