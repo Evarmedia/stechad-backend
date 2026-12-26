@@ -12,8 +12,9 @@ if (!url) test('payroll wallets HTTP/PostgreSQL integration (set BILLING_TEST_DA
 else {
   const { Sequelize } = require('sequelize');
   const schema = `payroll_wallets_${randomUUID().replaceAll('-', '')}`;
-  // Two connections, as in production: a query left out of its transaction would hang here too.
-  const db = new Sequelize(url, { schema, logging: false, pool: { max: 2, min: 0 } }); db.schema = schema;
+  // One connection (production has two): a query left out of its transaction, or a transaction held open while
+  // Fairsure, storage or email is called, hangs here.
+  const db = new Sequelize(url, { schema, logging: false, pool: { max: 1, min: 0, acquire: 15000 } }); db.schema = schema;
   db.afterDefine((model) => { model.options.schema = schema; });
   const stub = (name, exports) => { const file = require.resolve(name); require.cache[file] = { id: file, filename: file, loaded: true, exports }; };
   stub('../config/database', db);
@@ -235,12 +236,14 @@ else {
       ...[{ legal_name: 'x'.repeat(201) }, { legal_name: 7 }, { legal_name: undefined }, { rc_number: 'RC_1' }, { rc_number: '1'.repeat(21) }, { tin: '1234567' }, { tin: 'ABCDEFGHI' }, { address: 'x'.repeat(501) }, { expected_payroll_minor: 0 }, { expected_payroll_minor: 1.5 }, { expected_payroll_minor: '100' }, { expected_payroll_minor: 1000000000001 }].map((change) => ({ company: company(change) })),
       ...[{ first_name: 'x'.repeat(101) }, { phone: '0801234567' }, { phone: '+2348012345678' }, { email: 'nobody' }, { date_of_birth: '1985-02-30' }, { date_of_birth: '31/01/1985' }, { date_of_birth: young === today.toISOString().slice(0, 10) ? '2020-01-01' : young }, { bvn: '2221234567' }, { bvn: 22212345678 }, { nin: '3339876543a' }, { consent: 'yes' }].map((change) => ({ director: chief(change) })),
       { company: null }, { director: 'x' },
+      // Characters the database can't store, or that don't belong in a name.
+      ...['Kora\u0000Ltd', 'Kora\ud800', 'Kora\u0007', 'Kora\nLtd'].map((legal_name) => ({ company: company({ legal_name }) })), { company: company({ address: '1 Marina\u0000' }) }, { director: chief({ email: 'a\u0000@kora.example.test' }) }, { director: chief({ last_name: '\udc00' }) },
     ];
     for (const change of wrong) await refused(officer.put({ revision, company: company(), director: chief(), ...change }), 400, 'PAYROLL_APPLICATION_INVALID');
     assert.equal((await ok(officer.view())).revision, revision);
     const key = process.env.BILLING_PAYMENT_ENCRYPTION_KEY; delete process.env.BILLING_PAYMENT_ENCRYPTION_KEY;
     try { await refused(officer.put({ revision, company: company(), director: chief() }), 503, 'PAYROLL_ENCRYPTION_UNAVAILABLE'); } finally { process.env.BILLING_PAYMENT_ENCRYPTION_KEY = key; }
-    await ok(officer.put({ revision, company: company(), director: chief() }));
+    assert.equal((await ok(officer.put({ revision, company: company({ address: '1 Marina\nLagos' }), director: chief() }))).company.address, '1 Marina\nLagos');
   });
 
   test("the withdrawal account carries the bank's own name for it, looked up here", async () => {
@@ -348,7 +351,7 @@ else {
   test('a rejection needs a reason, reaches the submitter and owners, and can be corrected and sent again', async () => {
     const { application_id: id } = await application(org), officer = as(people.officer, org), manager = as(people.manager, org);
     await ok(officer.reopen()); await ok(manager.submit());
-    for (const reason of ['', '  ', 'x'.repeat(1001), undefined]) await refused(platform(`/applications/${id}/reject`, { body: { reason } }), 400, 'AUDIT_REASON_REQUIRED');
+    for (const reason of ['', '  ', 'x'.repeat(1001), undefined, 'No\u0000', 'No\ud800']) await refused(platform(`/applications/${id}/reject`, { body: { reason } }), 400, 'AUDIT_REASON_REQUIRED');
     const from = sent.length, done = await ok(reject(id, `The BVN ${BVN} is not the director's. <b>Check it</b>`));
     const reason = "The BVN (number hidden) is not the director's. <b>Check it</b>";
     assert.deepEqual([done.status, done.rejection_reason, done.decided_by.name], ['rejected', reason, 'Ope Rator']);

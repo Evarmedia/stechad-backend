@@ -71,6 +71,8 @@ const DIRECTOR_TEXT = {
 function text(value, [name, max, pattern, rule]) {
   if (value !== null && typeof value !== 'string') throw invalid(`Send ${name} as text, or null when it is empty`);
   const trimmed = value?.trim() || null;
+  // The database can't store broken characters. Only the address may have more than one line.
+  if (trimmed && (!trimmed.isWellFormed() || /\p{Cc}/u.test(name === 'Address' ? trimmed.replace(/\r?\n/g, ' ') : trimmed))) throw invalid(`${name} has characters that can't be read`);
   if (trimmed && trimmed.length > max) throw invalid(`${name} can be up to ${max} characters`);
   if (trimmed && pattern && !pattern.test(trimmed)) throw invalid(`${name} must be ${rule}`);
   return trimmed;
@@ -156,29 +158,32 @@ async function upload(req, organizationId) {
   if (status && !EDITABLE.includes(status)) throw lockedError();
   const object_name = `organizations/${organizationId}/payroll-application/${randomUUID()}.${EXTENSIONS[type]}`;
   await bucket().file(object_name).save(req.file.buffer, { resumable: false, contentType: type, metadata: { contentType: type, cacheControl: 'private, no-store' } });
+  let replaced;
   try {
-    await db.transaction(async (transaction) => {
+    replaced = await db.transaction(async (transaction) => {
       const row = await editable(organizationId, transaction);
       const before = await PayrollApplicationDocument.findOne({ where: { organization_id: organizationId, kind }, transaction });
       if (before) await before.destroy({ transaction });
       await PayrollApplicationDocument.create({ organization_id: organizationId, kind, object_name, type, size_bytes: req.file.buffer.length }, { transaction });
       await row.update({ revision: row.revision + 1 }, { transaction });
       await audit(req, 'document_added', { kind }, transaction);
-      if (before) transaction.afterCommit(() => removeFile(before.object_name));
+      return before;
     });
   } catch (error) { await removeFile(object_name); throw error; }
+  if (replaced) await removeFile(replaced.object_name);
   return view(req, organizationId);
 }
 async function removeDocument(req, organizationId) {
-  await db.transaction(async (transaction) => {
+  const removed = await db.transaction(async (transaction) => {
     const row = await editable(organizationId, transaction);
     const document = isUUID(req.params.id) && await models().PayrollApplicationDocument.findOne({ where: { organization_id: organizationId, document_id: req.params.id }, transaction });
     if (!document) throw fail(404, 'PAYROLL_DOCUMENT_NOT_FOUND', 'Document not found');
     await document.destroy({ transaction });
     await row.update({ revision: row.revision + 1 }, { transaction });
     await audit(req, 'document_removed', { kind: document.kind }, transaction);
-    transaction.afterCommit(() => removeFile(document.object_name));
+    return document;
   });
+  await removeFile(removed.object_name);
   return view(req, organizationId);
 }
 
