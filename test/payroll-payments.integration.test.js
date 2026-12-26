@@ -586,13 +586,43 @@ else {
     assert.equal((await rowOf(run)).hold_code, 'unconfirmed'); assert.deepEqual(await told(c, 'run_held'), ids(c.preparer, c.approver)); await eventually(async () => mailTo(operator).length - mails, 1);
     const news = await notices(c, 'run_held'); assert.deepEqual([news[0].title, news[0].message], ['Some payments are not confirmed yet', 'A day after approval, some payments in the payroll for December 2026 are still not confirmed. Nothing is stopped, and STECHAD is looking into it.']);
     // It stops nothing: the rest is sent, and one that waits for a sign-off in the dashboard keeps it, without news every time.
-    c.wallet.down = false; transfers.set(ada.account, ['PENDING_APPROVAL']); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
+    c.wallet.down = false; transfers.set(ada.account, ['PENDING_APPROVAL']); for (let round = 0; round < 6; round += 1) { await payments.kick(); await pass(); }
     assert.deepEqual([received(ben.account), received(chi.account), (await paymentsOf(run, ada))[0].status, (await rowOf(run)).hold_code], [ONCE, ONCE, 'pending', 'unconfirmed']);
     assert.equal((await told(c, 'run_held')).length, 2); assert.equal(mailTo(operator).length - mails, 1); assert.equal((await actions(c)).filter((action) => action === 'run_held').length, 1);
     become(records.get((await paymentsOf(run, ada))[0].reference), 'SUCCESS'); assert.equal(await finish(run), 'paid'); assert.deepEqual([(await rowOf(run)).hold_code, (await rowOf(run)).holds_told], [null, null]); await honest(c, run);
     // Another hold already says why.
     const d = await company({ staff: 1 }), other = await submitted(d); transfers.set(d.staff[0].account, ['puzzling', 'puzzling', 'puzzling']); await ok(approve(d, other)); await payments.kick(); await dayLater(other); await payments.kick();
     assert.equal((await rowOf(other)).hold_code, 'refused'); assert.equal(await finish(other), 'paid');
+  });
+
+  test('a hold that is over neither hides a day of silence nor turns an ordinary wait into an alarm', async () => {
+    const frozen = async () => {
+      const c = await company({ staff: 1 }), run = await submitted(c);
+      const code = await codeFor(c, run), { kick } = payments; payments.kick = async () => {}; try { await ok(c.at(`/runs/${run.id}/approve`, c.approver, { revision: run.revision, code })); } finally { payments.kick = kick; }
+      await m.PayrollWallet.update({ status: 'frozen' }, { where: { organization_id: c.id } }); await payments.kick(); assert.equal((await rowOf(run)).hold_code, 'wallet_frozen');
+      await m.PayrollPayment.update({ approved_at: new Date(Date.now() - 86400001) }, { where: { run_id: run.id } }); await m.PayrollWallet.update({ status: 'active' }, { where: { organization_id: c.id } });
+      return { c, run };
+    };
+    // Unfrozen, but now Fairsure can't be reached: the old reason goes, and the silence is news.
+    const { c, run } = await frozen(), mails = mailTo(operator).length; c.wallet.down = true; await pass(); await payments.kick();
+    assert.equal((await rowOf(run)).hold_code, 'unconfirmed'); await eventually(async () => mailTo(operator).length - mails, 1); assert.equal((await told(c, 'run_held')).length, 4);
+    c.wallet.down = false; assert.equal(await finish(run), 'paid'); await honest(c, run);
+    // Unfrozen and sent a moment ago: Fairsure gets its time before anyone is alarmed, but not for ever.
+    const { c: d, run: other } = await frozen(), before = mailTo(operator).length; transfers.set(d.staff[0].account, ['PENDING_APPROVAL']); await pass(); await payments.kick();
+    assert.deepEqual([(await paymentsOf(other))[0].status, (await rowOf(other)).hold_code], ['pending', null]);
+    for (let round = 0; round < 6; round += 1) { await pass(); await payments.kick(); }
+    assert.equal((await rowOf(other)).hold_code, 'unconfirmed'); await eventually(async () => mailTo(operator).length - before, 1);
+    become(records.get((await paymentsOf(other))[0].reference), 'SUCCESS'); assert.equal(await finish(other), 'paid');
+  });
+
+  test('when one of two refused payments is solved, the other is news', async () => {
+    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c), mails = mailTo(operator).length;
+    transfers.set(ada.account, ['puzzling']); transfers.set(ben.account, Array(4).fill('puzzling')); await ok(approve(c, run)); await payments.kick();
+    assert.deepEqual((await paymentsOf(run)).map((row) => row.problem), ['refused', 'refused']); await eventually(async () => mailTo(operator).length - mails, 1);
+    for (let round = 0; round < 3; round += 1) { await pass(); await payments.kick(); }
+    assert.ok((await slipOf(run, ada)).paid_at); assert.equal((await rowOf(run)).hold_code, 'refused'); await eventually(async () => mailTo(operator).length - mails, 2);
+    const named = sent.filter((mail) => mail.to === operator.email).slice(-2).map((mail) => JSON.stringify(mail.replacements)), [stuck] = await paymentsOf(run, ben);
+    assert.ok(named[1].includes(stuck.reference)); assert.equal(await finish(run), 'paid'); await wait(100); assert.equal(mailTo(operator).length - mails, 2); await honest(c, run);
   });
 
   test('two problems in one payroll are each told once, not at every look', async () => {

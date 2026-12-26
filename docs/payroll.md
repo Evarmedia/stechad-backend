@@ -104,7 +104,7 @@ Input: person, organization settings, period, one-off items. Output: every line 
 4. A record whose amount or wallet isn't ours (STECHAD's own wallet, another organization's, or one Fairsure doesn't name) is a hold, and STECHAD is told. Nothing more is sent for that payroll until the record matches.
 5. Before anything is sent the wallet must cover everything that is still queued, with fees. A payment that was never sent must also still be for the person's active bank account: when HR replaced it after approval, the payment becomes `failed` and Pay again uses the new one.
 6. A finished payment is looked up once more a day later, and whenever a webhook names it. If Fairsure now says a succeeded one failed or was reversed, it becomes `failed`, the payslip is unpaid again and the payroll `part_paid`. If it says a failed one went through, the payslip is paid; when a second payment was already sent by then, STECHAD is told that someone may have been paid twice.
-7. A payroll never stays `paying` in silence. When a payment is unfinished 24 hours after its approval and there is no other hold, the payroll gets the hold `unconfirmed`. It stops nothing.
+7. A payroll never stays `paying` in silence. When a payment is unfinished 24 hours after its approval and there is no other hold, the payroll gets the hold `unconfirmed`. It stops nothing. A payment sent only after a long hold first gets about a quarter of an hour. When Fairsure can't be reached, an earlier hold about the wallet or the switch no longer counts.
 
 ## API
 
