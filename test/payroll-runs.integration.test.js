@@ -359,7 +359,7 @@ else {
       else if (how) await ok(call(`/organizations/${organization.organization_id}/members/${membership.membership_id}`, { method: 'PATCH', body: { status: how }, as: owner }));
       return Object.assign(user, { membership });
     };
-    const thisMonth = month(0), lastMonth = month(-1);
+    const thisMonth = month(0), lastMonth = month(-1), earlier = (await ok(payroll('/people', { as: people.bola }))).summary;
     const done = await leave('Dan', { pay_until: `${thisMonth}-10` }); const open_ended = await leave('Femi', {}, 'hr'); await leave('Gina', { pay_until: `${lastMonth}-01` }, 'suspended');
     await leave('Hana', { pay_until: `${month(-2)}-28` }); const ike = await leave('Ike', { included: false }); await leave('Jide', null);
     const active = await leave('Kola', { pay_until: `${lastMonth}-20` }, null);
@@ -369,7 +369,8 @@ else {
     const listed = await ok(payroll('/people?search=leaver', { as: people.bola }));
     assert.deepEqual(listed.people.map((row) => [row.name, row.left]), [['Dan Leaver', true], ['Femi Leaver', true], ['Gina Leaver', true], ['Ike Leaver', true], ['Kola Leaver', false]], 'saved and not long gone; Ike is left out of payrolls, and HR can undo that');
     assert.equal((await ok(payroll('/people?search=ada', { as: people.bola }))).people[0].left, false);
-    assert.equal(listed.summary.ready, 6, 'they count like anyone else');
+    assert.equal(listed.summary.ready, earlier.ready + 1, 'only Dan can be paid this month: Femi has no last day, Gina and Kola finished last month');
+    assert.equal(listed.summary.monthly_gross_minor, earlier.monthly_gross_minor + 30000000);
     // A bank change they asked for before leaving can still be decided, and is where their last pay goes.
     const waiting = await m.PayrollBankAccount.create({ organization_id: org.organization_id, user_id: done.user_id, bank_code: '000014', bank_name: 'Access Bank', account_number: '7777777777', account_name: 'DAN LEAVER', status: 'pending', requested_by_user_id: done.user_id });
     assert.deepEqual((await ok(payroll('/bank-changes', { as: people.approver }))).map((change) => [change.id, change.name]), [[waiting.account_id, 'Dan Leaver']]);

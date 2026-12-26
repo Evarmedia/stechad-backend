@@ -17,6 +17,8 @@ async function audit(actor, action, targetType, targetId, changes = {}, transact
 }
 function reason(value) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 1000) throw fail(400, 'AUDIT_REASON_REQUIRED', 'A reason of 1–1000 characters is required');
+  // The database can't store these; lines and tabs are fine.
+  if (!value.isWellFormed() || /[^\P{Cc}\t\r\n]/u.test(value)) throw fail(400, 'AUDIT_REASON_REQUIRED', "The reason has characters that can't be read");
   return value.trim();
 }
 async function requireAccess(req, permission, transaction) {

@@ -1,16 +1,17 @@
 // Thirty days after an owner deletes an organization, its data is erased. The organization row stays,
 // so its slug and join code are never reused and billing records keep pointing at it; so do the product
-// activation, every billing table (invoices, payments and history are immutable records) and the audit
+// activation, every billing table (invoices, payments and history are immutable records), its payroll wallet
+// (money may still be in it at Fairsure, and this row is how we find it) and the audit
 // entries of its lifecycle (who deactivated and deleted it); the rest of its audit log goes. Profile photos people uploaded while in it belong to their
 // accounts and are kept.
 //
 // Every other table with an organization_id loses that organization's rows, in an order that respects
 // foreign keys: a row is deleted before anything it must not outlive. Stored files (receipts, CVs,
-// talent page images, exports) are removed from storage after the database work commits.
+// talent page images, exports, payroll application documents) are removed from storage after the database work commits.
 const { QueryTypes } = require('sequelize');
 const { runWithoutTenant } = require('./tenantContext');
 
-const KEPT = new Set(['organizations', 'organization_products', 'audit_logs', 'billing_accounts', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_payment_methods', 'billing_usage_events', 'billing_history', 'billing_plans']);
+const KEPT = new Set(['organizations', 'organization_products', 'audit_logs', 'billing_accounts', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_payment_methods', 'billing_usage_events', 'billing_history', 'billing_plans', 'payroll_wallets']);
 // Audit entries that outlive the purge: the record of the organization's own lifecycle.
 const LIFECYCLE_ACTIONS = ['organization.deactivated', 'organization.reactivated', 'organization.deletion_code_sent', 'organization.deleted'];
 const schemaOf = (sequelize) => sequelize.options.schema || sequelize.schema || 'public';
@@ -53,7 +54,7 @@ async function deletionOrder(sequelize, transaction) {
 
 // Stored files to remove, read only from columns that exist: a failed query would abort the purge's
 // transaction, so missing ones are skipped up front rather than caught.
-const FILE_COLUMNS = [['stored_files', 'object_name'], ['talents', 'cv_object_name'], ['expense_claims', 'receipt_object_name'], ['data_exports', 'object_name']];
+const FILE_COLUMNS = [['stored_files', 'object_name'], ['talents', 'cv_object_name'], ['expense_claims', 'receipt_object_name'], ['data_exports', 'object_name'], ['payroll_application_documents', 'object_name']];
 async function objectNames(sequelize, table, organizationId, kept, transaction) {
   const present = new Set((await sequelize.query('SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1', { bind: [schemaOf(sequelize)], type: QueryTypes.SELECT, transaction })).map((row) => `${row.table_name}.${row.column_name}`));
   const names = [];
@@ -89,6 +90,8 @@ async function purge(organizationId, { sequelize = require('../config/database')
     await sequelize.query(`UPDATE ${table('audit_logs')} SET actor_user_id = NULL WHERE organization_id = $1 AND action = ANY($2::text[])`, lifecycle);
     const [, audit] = await sequelize.query(`DELETE FROM ${table('audit_logs')} WHERE organization_id = $1 AND NOT (action = ANY($2::text[]))`, lifecycle);
     if (audit?.rowCount) removed.audit_logs = audit.rowCount;
+    // Of the wallet, only what finds and accounts for the money stays; why it was frozen is in the platform's audit log.
+    await sequelize.query(`UPDATE ${table('payroll_wallets')} SET freeze_reason = NULL, frozen_by_user_id = NULL WHERE organization_id = $1`, { bind: [organizationId], transaction });
     for (const group of await deletionOrder(sequelize, transaction)) {
       // One statement per group; each table reports its own count. (A kept profile photo loses its
       // stored_files row too: avatars are opened through users.avatar_object_name.)

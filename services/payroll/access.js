@@ -18,7 +18,8 @@ async function rights(req) {
 // For the menus: says what is missing instead of refusing.
 async function status(req) {
   const features = await require('../billing/subscriptions').enabledFeatures(req.tenant.organizationId);
-  return { enabled: await platformEnabled(), included: features.includes(FEATURE), ...await rights(req), wallet: null };
+  const wallet = await models().PayrollWallet.findByPk(req.tenant.organizationId, { attributes: ['status'] });
+  return { enabled: await platformEnabled(), included: features.includes(FEATURE), ...await rights(req), wallet: wallet && { status: wallet.status } };
 }
 async function requireOn(transaction) {
   if (!await platformEnabled(transaction)) throw fail(403, 'PAYROLL_OFF', 'Payroll is not available right now');

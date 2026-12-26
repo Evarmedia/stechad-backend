@@ -67,6 +67,7 @@ Codes are stored only as an HMAC (`CONFIRMATION_CODE_SECRET`, falling back to `J
   - the organization row, with `purged_at` set and its slug and join code (disabled) still reserved;
   - `organization_products`;
   - the billing tables, payment methods included;
+  - its payroll wallet, without who froze it and why, because money may still be in it at FairsurePay (see `payroll.md`);
   - the audit entries of its lifecycle (deactivated, reactivated, deletion code sent, deleted), with only the actor's name.
 - **Files:** it removes the stored files it knows about, then anything else in its `organizations/<id>/` folder. Profile photos that accounts still use are kept.
 - **Checks:** columns it reads files from are checked first, so a missing one never aborts the purge.

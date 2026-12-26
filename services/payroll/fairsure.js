@@ -1,5 +1,5 @@
-// FairsurePay's wallet API (docs/payroll.md, "Fairsure facts"). Slice 1 reads the bank list and looks up
-// account names; nothing here moves money yet.
+// FairsurePay's wallet API (docs/payroll.md, "Fairsure facts"): banks, account names, and organizations'
+// wallets. Nothing here moves money yet.
 //
 // Wallet keys carry no test/live marker, so the host is the guard: production only ever talks to the live
 // host and everything else only to the sandbox. No setting changes that; a loopback fixture is accepted
@@ -13,6 +13,7 @@ const HOSTS = Object.freeze({ live: 'https://wallet.fairsurepay.com', sandbox: '
 const DOCS_KEY = 'fairsurepaymentlimited2026'; // printed in Fairsure's public docs, shared by everyone
 const CONNECT_MS = 10000;
 const TOTAL_MS = 20000;
+const totalMs = () => (process.env.NODE_ENV === 'test' && Number(process.env.FAIRSURE_TEST_TIMEOUT_MS)) || TOTAL_MS;
 const DAY = 86400000;
 
 const environment = () => (process.env.NODE_ENV === 'production' ? 'live' : 'sandbox');
@@ -27,16 +28,15 @@ const unavailable = () => fail(502, 'PAYROLL_PROVIDER_UNAVAILABLE', "We couldn't
 // node:https rather than fetch: only it takes a per-request connect timeout, and Node's default of 250 ms
 // per address fails on slow links. Redirects are not followed, so the key never leaves the host above.
 // Errors never carry Fairsure's answer, which can hold personal details.
-async function request(path, body) {
+async function request(path, body, method = body ? 'POST' : 'GET') {
   const key = apiKey();
   if (!key) throw unavailable();
   const url = new URL(path, host());
   const data = body && JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const call = (url.protocol === 'http:' ? http : https).request(url, {
-      method: data ? 'POST' : 'GET',
-      headers: { Accept: 'application/json', 'X-Api-Key': key, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
-      autoSelectFamilyAttemptTimeout: CONNECT_MS, signal: AbortSignal.timeout(TOTAL_MS),
+      method, headers: { Accept: 'application/json', 'X-Api-Key': key, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
+      autoSelectFamilyAttemptTimeout: CONNECT_MS, signal: AbortSignal.timeout(totalMs()),
     }, (response) => {
       let text = '';
       response.setEncoding('utf8').on('data', (chunk) => { text += chunk; }).on('error', reject)
@@ -65,4 +65,84 @@ async function nameEnquiry({ bankCode, accountNumber }) {
   throw unavailable();
 }
 
-module.exports = { environment, host, configured, banks, nameEnquiry };
+// Naira to whole kobo; null when it isn't an amount.
+function toMinor(naira) {
+  const value = Math.round(Number(naira ?? NaN) * 100);
+  return Number.isSafeInteger(value) ? value : null;
+}
+const SUB_USERS = '/api/v1/wallet/sub-users';
+const statement = (path, ref, query = '') => `/api/v1/wallet/${path}?externalUserRef=${encodeURIComponent(ref)}${query}`;
+// What we keep about a wallet. Fairsure's answers also hold the director's BVN, NIN and contacts, which stop
+// here. Only its answer to opening a wallet has the tier and `isSpendRestricted`; reading one back has its status.
+function walletFacts(data, ref) {
+  if (!data?.walletId || !data.accountNumber || (data.externalUserRef && data.externalUserRef !== ref)) throw unavailable();
+  return {
+    provider_wallet_id: String(data.walletId), account_number: String(data.accountNumber), bank_name: data.bankName ? String(data.bankName).slice(0, 160) : null,
+    ...(data.kycTier ? { tier: String(data.kycTier).slice(0, 30) } : {}), spend_restricted: data.isSpendRestricted === true || (Boolean(data.status) && data.status !== 'ACTIVE'),
+  };
+}
+// Fairsure's reason can repeat the details it refused, so only the names of the fields it mentions are passed on.
+const REFUSED_FIELDS = [['BVN', /bvn/i], ['NIN', /\bnin\b|\bNIN\b|\bnin[A-Z]/], ['date of birth', /\bdob\b|birth/i], ['phone number', /phone/i], ['email address', /e-?mail/i], ['first name', /first ?name/i], ['last name', /last ?name|surname/i], ['legal name', /business ?name/i]];
+function refused(payload) {
+  const said = JSON.stringify([payload?.message, payload?.errors, payload?.error]);
+  const fields = REFUSED_FIELDS.filter(([, pattern]) => pattern.test(said)).map(([name]) => name);
+  return fail(422, 'PAYROLL_WALLET_REFUSED', fields.length ? `FairsurePay refused these details. Check the ${fields.join(', ')}.` : "FairsurePay refused these details and didn't say which. Check them all, or ask FairsurePay.");
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Opens a wallet under our reference. Null means Fairsure already knows the reference: read it with findWallet.
+// PAYROLL_WALLET_REFUSED is a clear no; PAYROLL_PROVIDER_UNAVAILABLE means the outcome is unknown.
+async function createWallet({ ref, company, firstName, lastName, email, phone, dateOfBirth, bvn, nin }) {
+  const [year, month, day] = dateOfBirth.split('-');
+  const { status, payload } = await request(SUB_USERS, { firstName, lastName, emailAddress: email, phoneNumber: phone, bvn, nin, dob: `${day}-${MONTHS[month - 1]}-${year}`, externalUserRef: ref, businessName: company, customerType: 'CORPORATE' });
+  if (status === 200 || status === 201) return walletFacts(payload?.data, ref);
+  if (status === 409) return null;
+  if (status === 400 || status === 422) throw refused(payload);
+  throw unavailable();
+}
+// The wallet under our reference, or null when Fairsure has none. Given the `director` { bvn, nin } it should be
+// for, it is only returned when Fairsure holds the same two numbers: one opened late, for details that were
+// rejected since, must not be taken for this one. No full numbers in the answer is no answer, not a match.
+async function findWallet(ref, director) {
+  const { status, payload } = await request(`${SUB_USERS}/${encodeURIComponent(ref)}`);
+  if (status === 404) return null;
+  if (status !== 200) throw unavailable();
+  const facts = walletFacts(payload?.data, ref);
+  if (director) {
+    const [bvn, nin] = [payload.data.bvn, payload.data.nin].map(String);
+    if (![bvn, nin].every((number) => /^\d{11}$/.test(number))) throw unavailable();
+    if (bvn !== director.bvn || nin !== director.nin) throw fail(409, 'PAYROLL_WALLET_MISMATCH', `FairsurePay already has a wallet for this organization (${ref}) with a different BVN or NIN, so nothing was approved. Ask the organization who its director is. If these details are right, have FairsurePay remove that wallet, then approve again. If not, reject this application so they can correct it.`);
+  }
+  return facts;
+}
+// ACTIVE or SUSPENDED. Resolves only when Fairsure answers with the status we asked for.
+async function setWalletStatus(ref, status) {
+  const answer = await request(`${SUB_USERS}/${encodeURIComponent(ref)}/status`, { status, reason: 'Changed by STECHAD' }, 'PATCH');
+  if (answer.status !== 200 || answer.payload?.data?.status !== status) throw unavailable();
+}
+async function balance(ref) {
+  const { status, payload } = await request(statement('balance', ref));
+  const amount = toMinor(payload?.data?.balance);
+  // Without a usable reference Fairsure answers with STECHAD's own main wallet, which is nobody's balance here.
+  if (status !== 200 || amount === null || payload.data.walletType === 'MERCHANT_MAIN') throw unavailable();
+  return amount;
+}
+const TYPES = { FUNDING: 'deposit', PAYOUT: 'payment' };
+const STATUSES = { SUCCESS: 'successful', FAILED: 'failed' };
+// Fairsure's times carry no zone and are Lagos time.
+const lagosTime = (value) => { const at = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${String(value).replace(/(\.\d{3})\d+$/, '$1')}+01:00`); return Number.isNaN(+at) ? null : at; };
+function transactionView(row) {
+  const amount = toMinor(row.amount), before = toMinor(row.balanceBefore), after = toMinor(row.balanceAfter);
+  const type = TYPES[row.type] || 'other', status = STATUSES[row.status] || 'pending';
+  // The charge on a deposit isn't in its fee; it only shows in the balance.
+  const charge = type === 'deposit' && status === 'successful' && before !== null && after !== null ? Math.max(0, amount - (after - before)) : toMinor(row.fee ?? 0);
+  return { id: String(row.transactionId), type, status, amount_minor: amount, charge_minor: charge, balance_after_minor: after, narration: row.narration ? String(row.narration).slice(0, 200) : null, created_at: lagosTime(row.createdAt) };
+}
+async function transactions(ref, { page, limit }) {
+  const { status, payload } = await request(statement('transactions', ref, `&page=${page - 1}&size=${limit}`));
+  const rows = payload?.data?.transactions;
+  // As with the balance: never show one organization another wallet's money.
+  if (status !== 200 || !Array.isArray(rows) || rows.some((row) => typeof row !== 'object' || !row || ('externalUserRef' in row && row.externalUserRef !== ref))) throw unavailable();
+  return { transactions: rows.map(transactionView), total: Number(payload.data.totalCount) || 0 };
+}
+
+module.exports = { environment, host, configured, banks, nameEnquiry, createWallet, findWallet, setWalletStatus, balance, transactions };

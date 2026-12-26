@@ -65,6 +65,16 @@ protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);
 const payrollSettings = require('../services/payroll/settings');
 protectedRoute('get', '/payroll', 'platform.payroll.read', () => payrollSettings.platformView());
 protectedRoute('put', '/payroll', 'platform.payroll.manage', payrollSettings.platformUpdate);
+const payrollReview = require('../services/payroll/review');
+protectedRoute('get', '/payroll/applications', 'platform.payroll.read', (req) => payrollReview.list(req.query));
+protectedRoute('get', '/payroll/applications/:id', 'platform.payroll.read', (req) => payrollReview.detail(req.params.id));
+protectedRoute('get', '/payroll/applications/:id/documents/:documentId', 'platform.payroll.manage', payrollReview.openDocument);
+protectedRoute('post', '/payroll/applications/:id/approve', 'platform.payroll.manage', payrollReview.approve);
+protectedRoute('post', '/payroll/applications/:id/reject', 'platform.payroll.manage', payrollReview.reject);
+const payrollWallets = require('../services/payroll/wallets');
+protectedRoute('get', '/payroll/wallets', 'platform.payroll.read', (req) => payrollWallets.list(req.query));
+protectedRoute('post', '/payroll/wallets/:organizationId/freeze', 'platform.payroll.manage', payrollWallets.freeze);
+protectedRoute('post', '/payroll/wallets/:organizationId/unfreeze', 'platform.payroll.manage', payrollWallets.unfreeze);
 router.use(async (error, req, res, next) => {
   if (!error.status) console.error(`Platform request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message, error.original?.message || '');
   if (error.status && req.identity && !req.platformDenialAudited) {
