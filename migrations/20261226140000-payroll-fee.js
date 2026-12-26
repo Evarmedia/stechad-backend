@@ -21,8 +21,10 @@ module.exports = {
     for (const [table, column, type] of COLUMNS) await run(`ALTER TABLE ${q(table)} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
     await run(`CREATE INDEX IF NOT EXISTS payroll_payslips_fee_due ON ${q('payroll_payslips')} (fee_due_at) WHERE fee_due_at IS NOT NULL`);
   }),
-  // Fails if hr.payroll usage was recorded: that is billing history.
+  // Fails if hr.payroll usage was recorded, or still has to be: that is billing history.
   down: change(async (q, run) => {
+    const [[{ count }]] = await run(`SELECT count(*)::int AS count FROM ${q('payroll_payslips')} WHERE fee_due_at IS NOT NULL`);
+    if (count) throw new Error(`${count} payroll fees are not recorded yet; this migration can't be reverted`);
     await usageCheck(q, run, check(FEATURES, 'quantity>0'));
     for (const [table, column] of COLUMNS) await run(`ALTER TABLE ${q(table)} DROP COLUMN IF EXISTS ${column}`);
   }),

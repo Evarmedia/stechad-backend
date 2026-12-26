@@ -18,6 +18,7 @@ else {
     await h.payOf(c, chi, { paid_outside: true });
     const run = await h.submitted(c); await h.approve(c, run); await h.finish(c);
     assert.deepEqual(await entries(c), []);
+    await assert.rejects(require('../migrations/20261226140000-payroll-fee').down(h.db.getQueryInterface()), /not recorded yet/);
     await Promise.all([fees.run(), fees.run()]); await fees.run();
     assert.deepEqual(await entries(c), [1, 1]); assert.equal(await waiting(c), 0);
     const usage = async () => (await h.ok(h.call(`/organizations/${c.id}/billing`, { as: c.owner }))).subscriptions[0].usage.quantities;
