@@ -6,7 +6,7 @@
 //
 // Every other table with an organization_id loses that organization's rows, in an order that respects
 // foreign keys: a row is deleted before anything it must not outlive. Stored files (receipts, CVs,
-// talent page images, exports) are removed from storage after the database work commits.
+// talent page images, exports, payroll application documents) are removed from storage after the database work commits.
 const { QueryTypes } = require('sequelize');
 const { runWithoutTenant } = require('./tenantContext');
 
@@ -53,7 +53,7 @@ async function deletionOrder(sequelize, transaction) {
 
 // Stored files to remove, read only from columns that exist: a failed query would abort the purge's
 // transaction, so missing ones are skipped up front rather than caught.
-const FILE_COLUMNS = [['stored_files', 'object_name'], ['talents', 'cv_object_name'], ['expense_claims', 'receipt_object_name'], ['data_exports', 'object_name']];
+const FILE_COLUMNS = [['stored_files', 'object_name'], ['talents', 'cv_object_name'], ['expense_claims', 'receipt_object_name'], ['data_exports', 'object_name'], ['payroll_application_documents', 'object_name']];
 async function objectNames(sequelize, table, organizationId, kept, transaction) {
   const present = new Set((await sequelize.query('SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1', { bind: [schemaOf(sequelize)], type: QueryTypes.SELECT, transaction })).map((row) => `${row.table_name}.${row.column_name}`));
   const names = [];

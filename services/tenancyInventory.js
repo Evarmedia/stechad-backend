@@ -39,6 +39,8 @@ const PLATFORM_TENANT_TABLES = Object.freeze(['organization_join_requests', 'sup
   'ai_ask_threads',
   // Ask your data pins: saved plans on a person's admin dashboard, private to them.
   'ai_ask_pins',
+  // Payroll wallets: the application STECHAD reviews, its documents, and the wallet it leads to.
+  'payroll_applications', 'payroll_application_documents', 'payroll_wallets',
   // Pairs of talents an admin said are not the same person (possible duplicate sign-ups).
   'talent_duplicate_dismissals',
   // HR Payroll (docs/payroll.md): pay settings, each member's pay details and their bank accounts,
