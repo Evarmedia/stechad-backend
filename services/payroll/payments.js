@@ -84,7 +84,9 @@ async function hold(run, { code, message = REFUSED[code] }, transaction, referen
   await run.update({ hold_code: code, hold_reason: message, ...(run.hold_code === code ? {} : { held_at: new Date() }), holds_told: [...new Set([...told, code])], revision: run.revision + 1 }, { transaction });
   if (told.includes(code)) return;
   await runs.audit(SYSTEM, run, 'run_held', { code }, transaction);
-  await tellManagers(run, 'Payroll on hold', `The payroll for ${runs.monthName(run.period)} is on hold. Open it to see why.`, 'run_held', transaction);
+  const month = runs.monthName(run.period);
+  if (code === 'unconfirmed') await tellManagers(run, 'Some payments are not confirmed yet', `A day after approval, some payments in the payroll for ${month} are still not confirmed. Nothing is stopped, and STECHAD is looking into it.`, 'run_held', transaction);
+  else await tellManagers(run, 'Payroll on hold', `The payroll for ${month} is on hold. Open it to see why.`, 'run_held', transaction);
   if (FOR_OPERATORS[code]) tellOperators(transaction, run, FOR_OPERATORS[code], reference);
 }
 

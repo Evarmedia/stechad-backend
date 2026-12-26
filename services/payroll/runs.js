@@ -87,8 +87,9 @@ async function paymentsOf(run, transaction) {
 async function paymentTotals(rows) {
   if (!rows.length) return new Map();
   const found = await people.select(`SELECT run_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'succeeded') AS paid, COUNT(*) FILTER (WHERE status = 'failed') AS failed,
-    COUNT(*) FILTER (WHERE status NOT IN ('succeeded', 'failed')) AS unfinished, COALESCE(SUM(fee_minor) FILTER (WHERE status = 'succeeded'), 0) AS fees_minor
-    FROM (SELECT DISTINCT ON (payslip_id) run_id, status, fee_minor FROM ${people.table('payroll_payments')} WHERE organization_id = :organizationId AND run_id IN (:runIds) ${CURRENT}) latest GROUP BY run_id`, { organizationId: rows[0].organization_id, runIds: rows.map((row) => row.run_id) });
+    COUNT(*) FILTER (WHERE status NOT IN ('succeeded', 'failed')) AS unfinished,
+    COALESCE(SUM(amount_minor) FILTER (WHERE status = 'succeeded'), 0) AS paid_minor, COALESCE(SUM(fee_minor) FILTER (WHERE status = 'succeeded'), 0) AS fees_minor
+    FROM (SELECT DISTINCT ON (payslip_id) run_id, status, amount_minor, fee_minor FROM ${people.table('payroll_payments')} WHERE organization_id = :organizationId AND run_id IN (:runIds) ${CURRENT}) latest GROUP BY run_id`, { organizationId: rows[0].organization_id, runIds: rows.map((row) => row.run_id) });
   return new Map(found.map(({ run_id, ...counts }) => [run_id, Object.fromEntries(Object.entries(counts).map(([key, value]) => [key, Number(value)]))]));
 }
 async function runViews(rows) {

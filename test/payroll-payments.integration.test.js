@@ -240,7 +240,7 @@ else {
     assert.deepEqual(posts.map((post) => [post.account, post.minor, post.repeated, post.exact, post.narration]).sort(), [ada, ben, manager].map((user) => [user.account, NET, false, true, 'Salary December 2026']).sort());
     assert.equal(c.wallet.balance, 1000000000 - 3 * (NET + FEE)); assert.deepEqual(received(chi.account), NEVER);
     const opened = await open(c, run), slip = opened.payslips.find((each) => each.user_id === ada.user_id);
-    assert.deepEqual(opened.run.payments, { total: 3, paid: 3, failed: 0, unfinished: 0, fees_minor: 3 * FEE });
+    assert.deepEqual(opened.run.payments, { total: 3, paid: 3, failed: 0, unfinished: 0, paid_minor: 3 * NET, fees_minor: 3 * FEE });
     assert.deepEqual({ ...slip.payment, sent_at: null, settled_at: null }, { status: 'succeeded', attempt: 1, fee_minor: FEE, failure_reason: null, sent_at: null, settled_at: null });
     assert.ok(slip.payment.sent_at && slip.payment.settled_at && slip.paid_at); assert.equal(opened.payslips.find((each) => each.user_id === chi.user_id).payment, null);
     const [row] = await paymentsOf(run, ada);
@@ -356,7 +356,7 @@ else {
     let answers; try { answers = await Promise.all(pairs.map(([each, as, code]) => d.at(`/runs/${each.id}/approve`, as, { revision: each.revision, code }))); } finally { payments.unfinished = unfinished; }
     assert.deepEqual(answers.map((each) => each.status).sort(), [200, 409], JSON.stringify(answers.map((each) => [each.status, each.code])));
     const winner = months[answers.findIndex((each) => each.status === 200)], loser = months[answers.findIndex((each) => each.status === 409)];
-    assert.ok((await page(d, loser)).blockers.some((each) => each.code === 'payments_unfinished'), 'the other waits while payments are unfinished');
+    assert.equal((await page(d, loser)).blockers.find((each) => each.code === 'payments_unfinished').message, `The payroll for ${winner === months[0] ? 'December' : 'November'} 2026 is still being paid. Wait until it is done, then try again.`);
     assert.equal(await finish(winner), 'paid');
     assert.deepEqual((await page(d, loser)).blockers.map((each) => each.code), ['wallet_short']); assert.equal((await paymentsOf(loser)).length, 0); assert.equal(d.wallet.balance, 0);
   });
@@ -367,7 +367,7 @@ else {
     // The second approval has just heard that the wallet is full when the first one is approved and paid completely.
     service.state = async (id) => { service.state = state; const now = await state(id); await ok(approve(c, first)); assert.equal(await finish(first), 'paid'); return now; };
     const answer = await refused(c.at(`/runs/${second.id}/approve`, other, { revision: second.revision, code }), 409, 'PAYROLL_APPROVAL_BLOCKED');
-    assert.deepEqual([answer.blockers.map((each) => each.code), (await paymentsOf(second)).length, c.wallet.balance], [['payments_unfinished'], 0, 0]);
+    assert.deepEqual([answer.blockers.map((each) => each.code), (await paymentsOf(second)).length, c.wallet.balance], [['payments_unfinished'], 0, 0]); assert.match(answer.blockers[0].message, /^Payments of this organization are still being made/, 'no payroll to name: it was paid a moment ago');
   });
 
   // [what happens to the transfer, what happens to the lookups after it, what the payroll ends as]
@@ -584,6 +584,7 @@ else {
     c.wallet.down = true; await payments.kick(); assert.deepEqual([(await rowOf(run)).hold_code, posts.length], [null, 0]);
     await dayLater(run); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
     assert.equal((await rowOf(run)).hold_code, 'unconfirmed'); assert.deepEqual(await told(c, 'run_held'), ids(c.preparer, c.approver)); await eventually(async () => mailTo(operator).length - mails, 1);
+    const news = await notices(c, 'run_held'); assert.deepEqual([news[0].title, news[0].message], ['Some payments are not confirmed yet', 'A day after approval, some payments in the payroll for December 2026 are still not confirmed. Nothing is stopped, and STECHAD is looking into it.']);
     // It stops nothing: the rest is sent, and one that waits for a sign-off in the dashboard keeps it, without news every time.
     c.wallet.down = false; transfers.set(ada.account, ['PENDING_APPROVAL']); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
     assert.deepEqual([received(ben.account), received(chi.account), (await paymentsOf(run, ada))[0].status, (await rowOf(run)).hold_code], [ONCE, ONCE, 'pending', 'unconfirmed']);
@@ -639,7 +640,7 @@ else {
     transfers.set(ada.account, ['FAILED']); transfers.set(ben.account, ['bad account']);
     assert.equal(await paidUp(c, run), 'part_paid');
     const opened = await open(c, run);
-    assert.deepEqual(opened.run.payments, { total: 3, paid: 1, failed: 2, unfinished: 0, fees_minor: FEE });
+    assert.deepEqual(opened.run.payments, { total: 3, paid: 1, failed: 2, unfinished: 0, paid_minor: NET, fees_minor: FEE });
     assert.deepEqual(opened.payslips.map((slip) => [slip.name, slip.payment.status, slip.payment.failure_reason]), [['Ada Eze', 'failed', 'The bank could not make this payment. It said: Beneficiary account (hidden) cannot receive'], ['Ben Eze', 'failed', 'FairsurePay refused these bank details. Check them with the person, then pay them again.'], ['Chi Eze', 'succeeded', null]], 'failed first');
     assert.deepEqual(await told(c, 'run_part_paid'), ids(c.preparer, c.approver)); assert.deepEqual(await told(c, 'payslip_ready'), ids(chi));
     // Asking.
@@ -745,6 +746,10 @@ else {
       codes.consume = async (...args) => { await consume(...args); await change(); };
       try { await refused(approve(c, run), status, expected); } finally { codes.consume = consume; service.state = state; await back(); }
     }
+    // Submitting refuses anyone over the limit; should one be there all the same, it says what to do.
+    const net = (value) => m.PayrollPayslip.update({ net_minor: value }, { where: { run_id: run.id, user_id: c.staff[0].user_id } });
+    await net(100000001); const [over] = (await page(c, run)).blockers; await net(NET);
+    assert.deepEqual([over.code, over.message, over.people.map((each) => each.name)], ['over_limit', 'One transfer can carry at most ₦1,000,000. Return this payroll to draft and mark these people as paid outside.', ['Ada Eze']]);
     // Neither can happen by itself: a payslip that no longer adds up to the approved total moves nothing.
     await db.query(`UPDATE "${schema}".payroll_payslips SET net_minor = net_minor + 1 WHERE run_id = '${run.id}' AND user_id = '${c.staff[0].user_id}'`);
     await refused(approve(c, run), 500, 'PAYROLL_REQUEST_FAILED'); assert.deepEqual([(await paymentsOf(run)).length, (await rowOf(run)).status, posts.length], [0, 'submitted', 0]);

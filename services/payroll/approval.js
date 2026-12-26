@@ -42,7 +42,10 @@ async function assess(run, wallet, { since, transaction } = {}) {
   const amounts = chosen.map((row) => Number(row.net_minor)), net_minor = amounts.reduce((sum, amount) => sum + amount, 0), total_minor = payments.withFees(amounts);
   const blockers = [], block = (code, message, rows = []) => blockers.push({ code, message, people: rows.map((row) => ({ user_id: row.user_id, payslip_id: row.payslip_id, name: row.person.name })) });
   if (chosen.length) {
-    if (await payments.unfinished(organization_id, transaction, since)) block('payments_unfinished', 'Payments of this organization are still being made. Wait until they are done, then try again.');
+    if (await payments.unfinished(organization_id, transaction, since)) {
+      const paying = await models().PayrollRun.findOne({ where: { organization_id, status: 'paying' }, attributes: ['period'], transaction });
+      block('payments_unfinished', `${paying ? `The payroll for ${runs.monthName(paying.period)} is still being paid. Wait until it is` : 'Payments of this organization are still being made. Wait until they are'} done, then try again.`);
+    }
     const problem = payments.walletProblem(wallet, total_minor);
     if (problem) block(problem.code, problem.message);
     // Locked, so an account can't be replaced between this check and the payment.
@@ -50,7 +53,7 @@ async function assess(run, wallet, { since, transaction } = {}) {
     const moved = chosen.filter((row) => !payments.sameAccount(row.bank, active.get(row.user_id)));
     if (moved.length) block('bank_changed', `${moved.length === 1 ? `${moved[0].person.name}'s bank account has` : `${moved.length} people's bank accounts have`} changed since this was prepared. ${again ? 'Ask to pay them again, so the new account is used.' : 'Return it to draft and refresh it.'}`, moved);
     const over = chosen.filter((row) => Number(row.net_minor) > runs.PAYOUT_LIMIT_MINOR);
-    if (over.length) block('over_limit', 'One transfer can carry at most ₦1,000,000. Mark these people as paid outside.', over);
+    if (over.length) block('over_limit', `One transfer can carry at most ₦1,000,000. ${again ? "These people can't be paid from the wallet." : 'Return this payroll to draft and mark these people as paid outside.'}`, over);
   }
   return { chosen, net_minor, total_minor, blockers };
 }
