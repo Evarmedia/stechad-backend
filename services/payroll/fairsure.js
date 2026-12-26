@@ -159,7 +159,7 @@ function payoutFacts(data, reference) {
 // The refusals we know, in Fairsure's own sentences. `account` and `amount` are about one payment, the others about the
 // whole wallet. Any other words are `unknown`: people look before anything is decided.
 const REFUSALS = [
-  ['wallet_restricted', 403, /^Wallet is spend-restricted: Balance of .+ exceeds .+ limit of /], ['wallet_suspended', 400, /^Sub-user '[^']*' is SUSPENDED\./],
+  ['wallet_restricted', 403, /^Wallet is spend-restricted: Balance of .+ exceeds .+ limit of /], ['wallet_suspended', 400, /^Sub-user '[^']*' is (SUSPENDED|TERMINATED)\./],
   ['wallet_short', 422, /^Insufficient balance in wallet /], ['amount', 422, /^Single payout amount \S+ exceeds maximum permitted limit of /],
   ['account', 400, /^Validation failed: (recipientAccountNumber recipientAccountNumber must be 10 digits|recipientBankCode recipientBankCode is required)$/],
 ];

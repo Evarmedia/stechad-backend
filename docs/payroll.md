@@ -32,7 +32,7 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 - What a refused payout says, word for word (tested 2026-12-26). Any other words are a hold:
   - 400 `Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits`
   - 400 `Validation failed: recipientBankCode recipientBankCode is required`
-  - 400 `Sub-user '…' is SUSPENDED. Outgoing payouts are suspended.`
+  - 400 `Sub-user '…' is SUSPENDED. Outgoing payouts are suspended.`, or `is TERMINATED.` for a closed wallet
   - 403 `Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.`
   - 404 `Sub-user wallet not found for externalUserRef '…' under merchant '…'` (we treat it as a hold)
   - 422 `Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00`

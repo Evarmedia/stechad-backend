@@ -168,7 +168,7 @@ test("a transfer carries the exact naira and the organization's reference, and i
 test('what Fairsure answers to a transfer: its record, a refusal that proves nothing moved, or no clear answer', async () => {
   const said = (status, message) => { answer = () => ({ status, payload: { message, data: { recipientAccountNumber: '0123456789' } } }); return fairsure.payout(ORDER); };
   for (const [status, message, refused] of [
-    [403, 'Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.', 'wallet_restricted'], [400, "Sub-user 'stechad-1' is SUSPENDED. Outgoing payouts are suspended.", 'wallet_suspended'],
+    [403, 'Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.', 'wallet_restricted'], [400, "Sub-user 'stechad-1' is SUSPENDED. Outgoing payouts are suspended.", 'wallet_suspended'], [400, "Sub-user 'stechad-1' is TERMINATED. Outgoing payouts are suspended.", 'wallet_suspended'],
     [422, 'Insufficient balance in wallet 0b9f. Available: 1980.00, Required: 50025.00 (Transfer: 50000 + Fee: 25.00)', 'wallet_short'], [422, 'Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00', 'amount'],
     [400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits', 'account'], [400, 'Validation failed: recipientBankCode recipientBankCode is required', 'account'],
     // Anything else is for people to look at, however much it looks like one of those.
