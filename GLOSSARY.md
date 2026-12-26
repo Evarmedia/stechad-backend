@@ -17,11 +17,11 @@ An organization its owners have closed for now. Nothing is deleted; members lose
 _Avoid_: Disabled, paused
 
 **Deleted organization**:
-An organization its owners have deleted (stored as status `archived`). It is gone for everyone at once, and its data is purged 30 days later; until then STECHAD support can restore it, as a deactivated organization. The organization row, its billing records and its payroll wallet outlive the purge, so its address is never reused.
+An organization its owners have deleted (stored as status `archived`). It is gone for everyone at once, and its data is purged 30 days later; until then STECHAD support can restore it, as a deactivated organization. The organization row, its billing records, and its payroll wallet and payments outlive the purge, so its address is never reused.
 _Avoid_: Archived organization (in the product), removed
 
 **Purge**:
-Erasing for good, once its 30 days are over, a deleted organization's data (every row with its `organization_id` except the organization itself, its product activations, billing records, payroll wallet and lifecycle audit entries, plus its stored files other than profile photos still in use) or a deleted account's own data (profile, CVs, chats, notifications, sign-in records; employer records stay).
+Erasing for good, once its 30 days are over, a deleted organization's data (every row with its `organization_id` except the organization itself, its product activations, billing records, payroll wallet and payments, and lifecycle audit entries, plus its stored files other than profile photos still in use) or a deleted account's own data (profile, CVs, chats, notifications, sign-in records; employer records stay).
 _Avoid_: Hard delete, cleanup
 
 **Confirmation code**:
@@ -158,6 +158,14 @@ _Avoid_: Payment, HR invoice
 One transfer attempt from an organization's payroll wallet, for a payslip or a withdrawal. A payslip has at most one live payment.
 _Avoid_: Subscription payment, payslip
 
+**Pay again**:
+A preparer's request to repeat payments that failed. It makes new payments, once someone other than the asker approves them.
+_Avoid_: Retry (a payment is only ever tried again under its own reference)
+
+**On hold**:
+A payroll being paid that is sending nothing for now, for a reason it names. It goes on by itself.
+_Avoid_: Failed, paused
+
 **Payroll wallet**:
 An organization's own sub-user wallet at FairsurePay. The organization funds it by bank transfer and its salaries are paid from it.
 _Avoid_: STECHAD's main wallet, balance
@@ -167,9 +175,9 @@ The company and director details STECHAD reviews before an organization gets a p
 _Avoid_: Onboarding form, KYC request
 
 **Preparer / approver**:
-The person who submits a payroll, and the different person who approves it.
+The person who submits a payroll, and the different person who approves it. An owner may be both only while nobody else in the organization can approve.
 _Avoid_: HR admin (that alone gives no access to pay)
 
 **Bank change**:
-A person's request to be paid into a different bank account. It waits until someone else with payroll access decides; until then the old account is paid.
+A person's request to be paid into a different bank account. It waits until someone else with payroll access decides (an owner decides their own only while nobody else can); until then the old account is paid.
 _Avoid_: Profile edit
