@@ -369,10 +369,14 @@ else {
     assert.deepEqual(listed.people.map((row) => [row.name, row.left]), [['Dan Leaver', true], ['Femi Leaver', true], ['Gina Leaver', true], ['Kola Leaver', false]], 'saved, included and not long gone');
     assert.equal((await ok(payroll('/people?search=ada', { as: people.bola }))).people[0].left, false);
     assert.equal(listed.summary.ready, 6, 'they count like anyone else');
+    // A bank change they asked for before leaving can still be decided, and is where their last pay goes.
+    const waiting = await m.PayrollBankAccount.create({ organization_id: org.organization_id, user_id: done.user_id, bank_code: '000014', bank_name: 'Access Bank', account_number: '7777777777', account_name: 'DAN LEAVER', status: 'pending', requested_by_user_id: done.user_id });
+    assert.deepEqual((await ok(payroll('/bank-changes', { as: people.approver }))).map((change) => [change.id, change.name]), [[waiting.account_id, 'Dan Leaver']]);
+    await ok(payroll(`/bank-changes/${waiting.account_id}`, { body: { action: 'approve' }, as: people.approver }));
 
     let run = await start(thisMonth), opened = await open(run.id);
     assert.deepEqual(opened.payslips.map((slip) => [slip.name, slip.left]), [['Femi Leaver', true], ['Ada Eze', false], ['Bola Ade', false], ['Dan Leaver', true]], 'Gina and Kola finished last month');
-    assert.equal(slipOf(opened, done).days.employed, 10);
+    assert.equal(slipOf(opened, done).days.employed, 10); assert.equal(slipOf(opened, done).bank.last4, '7777');
     assert.deepEqual(opened.problems.map(({ name, code, message }) => [name, code, message.includes('last day of pay')]), [['Femi Leaver', 'missing_last_day', true]]);
     await refused(act(run, 'submit'), 422, 'PAYROLL_HAS_PROBLEMS');
     if (lastMonth >= '2026-01') assert.deepEqual((await open((await start(lastMonth)).id)).payslips.map((slip) => slip.name).sort(), ['Ada Eze', 'Bola Ade', 'Dan Leaver', 'Femi Leaver', 'Gina Leaver', 'Kola Leaver']);
@@ -395,6 +399,11 @@ else {
     await pay(people.ada, { included: false });
     assert.equal((await open(next.id)).out_of_date, true);
     assert.deepEqual((await open((await ok(act(next, 'refresh'))).id)).payslips.map((slip) => slip.name), ['Bola Ade']);
+    // Leaving someone out who has left takes them off the People page.
+    const { people: [dan] } = await ok(payroll('/people?search=dan', { as: people.bola }));
+    await ok(payroll(`/people/${done.user_id}`, { method: 'PUT', body: { ...dan.setup, included: false }, as: people.bola }));
+    assert.equal((await ok(payroll('/people?search=dan', { as: people.bola }))).total, 0);
+    await refused(payroll(`/people/${done.user_id}`, { method: 'PUT', body: { ...dan.setup, revision: dan.setup.revision + 1 }, as: people.bola }), 404, 'PAYROLL_PERSON_NOT_FOUND');
     // People with a payroll role who left are told nothing.
     const theirs = await m.OrganizationMembership.findOne({ where: { organization_id: org.organization_id, user_id: people.approver.user_id } });
     await pay(people.approver, { included: true, gross_minor: 30000000, pay_until: `${thisMonth}-01` }); await theirs.update({ status: 'suspended' });
