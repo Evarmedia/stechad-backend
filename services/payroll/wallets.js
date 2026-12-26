@@ -168,4 +168,4 @@ async function unfreeze(req) {
   return platformRow(organizationId);
 }
 
-module.exports = { requireReader, view, state, list, freeze, unfreeze, platformRow, organizationsOf, requireManager, record };
+module.exports = { requireReader, view, state, spending, list, freeze, unfreeze, platformRow, organizationsOf, requireManager, record };

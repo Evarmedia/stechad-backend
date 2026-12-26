@@ -9,6 +9,7 @@ const settings = require('../services/payroll/settings');
 const people = require('../services/payroll/people');
 const bankAccounts = require('../services/payroll/bankAccounts');
 const runs = require('../services/payroll/runs');
+const approval = require('../services/payroll/approval');
 
 router.use(authenticate);
 // `allow` decides who may call; the handler gets the person, their organization and, on HR's pages, their payroll rights.
@@ -21,7 +22,7 @@ const handle = (allow, action, reply = (res, data) => res.json({ success: true, 
   } catch (error) {
     // The name and message only: a database error also carries the values it was given.
     if (!error.status) console.error('Payroll request failed:', req.method, req.route?.path, error.name, error.message);
-    res.status(error.status || 500).json({ success: false, code: error.code || 'PAYROLL_REQUEST_FAILED', message: error.status ? error.message : 'Payroll request failed. Try again.', ...(error.problems ? { problems: error.problems } : {}) });
+    res.status(error.status || 500).json({ success: false, code: error.code || 'PAYROLL_REQUEST_FAILED', message: error.status ? error.message : 'Payroll request failed. Try again.', ...Object.fromEntries(['problems', 'blockers', 'retry_at'].filter((key) => error[key]).map((key) => [key, error[key]])) });
   }
 };
 const sendPdf = (res, { file, filename }) => res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${filename}"` }).send(file);
@@ -127,6 +128,26 @@ const lookupLimit = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders:
  *     summary: Cancel a draft or submitted payroll (preparers)
  *     tags: [Payroll]
  *     security: [{ bearerAuth: [] }]
+ * /payroll/runs/{id}/approval:
+ *   get:
+ *     summary: What approving would send, with the wallet's balance now and everything in the way
+ *     tags: [Payroll]
+ *     security: [{ bearerAuth: [] }]
+ * /payroll/runs/{id}/approval-code:
+ *   post:
+ *     summary: Email the signed-in approver a code for this payroll as it is now
+ *     tags: [Payroll]
+ *     security: [{ bearerAuth: [] }]
+ * /payroll/runs/{id}/approve:
+ *   post:
+ *     summary: Approve a payroll or a Pay again with the emailed code, and start paying
+ *     tags: [Payroll]
+ *     security: [{ bearerAuth: [] }]
+ * /payroll/runs/{id}/pay-again:
+ *   post:
+ *     summary: Ask for failed payments to be made again (preparers); someone else approves
+ *     tags: [Payroll]
+ *     security: [{ bearerAuth: [] }]
  * /payroll/payslips/{id}/pdf:
  *   get:
  *     summary: Any payslip of the organization as a PDF
@@ -163,6 +184,10 @@ router.post('/runs/:id/refresh', handle(preparer, (req, organizationId) => runs.
 router.post('/runs/:id/submit', handle(preparer, (req, organizationId) => runs.submit(req.user, organizationId, req.params.id, req.body)));
 router.post('/runs/:id/return', handle(hr, (req, organizationId, rights) => runs.sendBack(req.user, organizationId, req.params.id, req.body, rights)));
 router.post('/runs/:id/cancel', handle(preparer, (req, organizationId) => runs.cancel(req.user, organizationId, req.params.id, req.body)));
+router.get('/runs/:id/approval', handle(hr, (req, organizationId) => approval.preview(req, organizationId, req.params.id)));
+router.post('/runs/:id/approval-code', handle(hr, (req, organizationId) => approval.sendCode(req, organizationId, req.params.id, req.body)));
+router.post('/runs/:id/approve', handle(hr, (req, organizationId) => approval.approve(req, organizationId, req.params.id, req.body)));
+router.post('/runs/:id/pay-again', handle(preparer, (req, organizationId) => approval.payAgain(req.user, organizationId, req.params.id, req.body)));
 router.get('/payslips/:id/pdf', handle(hr, (req, organizationId) => runs.payslipPdf(organizationId, req.params.id), sendPdf));
 router.get('/me/payslips', handle(payee, (req, organizationId) => runs.mine(organizationId, req.user.user_id)));
 router.get('/me/payslips/:id/pdf', handle(payee, (req, organizationId) => runs.minePdf(organizationId, req.user.user_id, req.params.id), sendPdf));

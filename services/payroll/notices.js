@@ -15,7 +15,7 @@ async function email(user, organizationName, { subject, heading, message, detail
   await require('../../utils/sendEmail')({
     to: user.email, subject, htmlFilePath: path.join(__dirname, '..', '..', 'templates', 'organizationStatus.html'),
     replacements: { heading, firstName: escapeHtml(user.first_name || 'there'), message: escapeHtml(message), detail: escapeHtml(detail), link: escapeHtml(`${require('../talentPreview').appOrigin() || ''}${link}`), organization: escapeHtml(organizationName) },
-  }).catch((error) => console.error('Payroll wallet email failed:', error.message));
+  }).catch((error) => console.error('Payroll email failed:', error.message));
 }
 
 const COPY = {
@@ -36,8 +36,8 @@ function tellOrganization(transaction, organizationId, notice, { reason, submitt
     for (const { user } of members) await email(user, name, copy, SCREEN);
   });
 }
-// A new application, to everyone at STECHAD who can decide it.
-function tellReviewers(transaction, organizationId, applicationId) {
+// Everyone at STECHAD who runs payroll. `copyOf` gets the organization's name.
+function tellOperators(transaction, organizationId, copyOf, link) {
   afterCommit(transaction, async () => {
     const { Organization, PlatformRole, PlatformRoleGrant, User } = models();
     const { name } = await Organization.findByPk(organizationId, { attributes: ['name'] });
@@ -45,9 +45,10 @@ function tellReviewers(transaction, organizationId, applicationId) {
     const roles = await PlatformRole.findAll({ where: { role_key: keys }, attributes: ['role_id'] });
     const grants = await PlatformRoleGrant.findAll({ where: { role_id: roles.map((role) => role.role_id), status: 'active' }, attributes: ['user_id'] });
     const users = await User.unscoped().findAll({ where: { user_id: grants.map((grant) => grant.user_id), is_active: true }, attributes: ['email', 'first_name'] });
-    const copy = { subject: `${name} applied for a payroll wallet`, heading: 'New wallet application', message: `${name} submitted a payroll wallet application.`, detail: 'Check the company, the director and the documents in platform admin, then approve or reject it.' };
-    for (const user of users) await email(user, 'the STECHAD platform team', copy, `/platform-admin.html?view=payroll&application=${applicationId}`);
+    for (const user of users) await email(user, 'the STECHAD platform team', copyOf(name), link);
   });
 }
+// A new application, to everyone who can decide it.
+const tellReviewers = (transaction, organizationId, applicationId) => tellOperators(transaction, organizationId, (name) => ({ subject: `${name} applied for a payroll wallet`, heading: 'New wallet application', message: `${name} submitted a payroll wallet application.`, detail: 'Check the company, the director and the documents in platform admin, then approve or reject it.' }), `/platform-admin.html?view=payroll&application=${applicationId}`);
 
-module.exports = { hideNumbers, tellOrganization, tellReviewers };
+module.exports = { hideNumbers, email, tellOrganization, tellOperators, tellReviewers };
