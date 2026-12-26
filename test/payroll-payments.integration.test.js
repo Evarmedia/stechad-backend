@@ -346,7 +346,9 @@ else {
     const d = await company({ balance: 3 * (NET + FEE) }), other = await identity('Sade', 'Second'); await hire(d, other, await m.Role.findOne({ where: { organization_id: d.id, role_key: 'custom_approver' } })); await payOf(d, other, { included: false });
     for (const user of d.staff) transfers.set(user.account, ['PENDING then SUCCESS']);
     const months = [await submitted(d), await submitted(d, d.preparer, '2026-11')], pairs = [[months[0], d.approver, await codeFor(d, months[0])], [months[1], other, await codeFor(d, months[1], other)]];
-    const answers = await Promise.all(pairs.map(([each, as, code]) => d.at(`/runs/${each.id}/approve`, as, { revision: each.revision, code })));
+    // Each takes a while after it saw that nothing is being paid.
+    const { unfinished } = payments; payments.unfinished = async (...args) => { const count = await unfinished(...args); await wait(300); return count; };
+    let answers; try { answers = await Promise.all(pairs.map(([each, as, code]) => d.at(`/runs/${each.id}/approve`, as, { revision: each.revision, code }))); } finally { payments.unfinished = unfinished; }
     assert.deepEqual(answers.map((each) => each.status).sort(), [200, 409], JSON.stringify(answers.map((each) => [each.status, each.code])));
     const winner = months[answers.findIndex((each) => each.status === 200)], loser = months[answers.findIndex((each) => each.status === 409)];
     assert.ok((await page(d, loser)).blockers.some((each) => each.code === 'payments_unfinished'), 'the other waits while payments are unfinished');
