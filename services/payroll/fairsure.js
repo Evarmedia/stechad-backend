@@ -1,5 +1,5 @@
-// FairsurePay's wallet API (docs/payroll.md, "Fairsure facts"): banks, account names, and organizations'
-// wallets. Nothing here moves money yet.
+// FairsurePay's wallet API (docs/payroll.md, "Fairsure facts"): banks, account names, organizations' wallets, and
+// transfers from them. Only `payout` moves money. There is no bulk call: Fairsure's debits STECHAD's own wallet.
 //
 // Wallet keys carry no test/live marker, so the host is the guard: production only ever talks to the live
 // host and everything else only to the sandbox. No setting changes that; a loopback fixture is accepted
@@ -145,4 +145,46 @@ async function transactions(ref, { page, limit }) {
   return { transactions: rows.map(transactionView), total: Number(payload.data.totalCount) || 0 };
 }
 
-module.exports = { environment, host, configured, banks, nameEnquiry, createWallet, findWallet, setWalletStatus, balance, transactions };
+
+// ---- Transfers ----
+// What Fairsure's record of a transfer says. Only these statuses end one; anything else is still moving.
+const OUTCOMES = { SUCCESS: 'succeeded', FAILED: 'failed', REVERSED: 'failed' };
+function payoutFacts(data, reference) {
+  if (!data || typeof data !== 'object' || (data.reference ?? data.merchantReference ?? reference) !== reference) throw unavailable();
+  return {
+    status: OUTCOMES[data.status] || 'pending', amount_minor: toMinor(data.amount), fee_minor: data.fee == null ? null : toMinor(data.fee), wallet_ref: data.externalUserRef ?? null,
+    transaction_id: data.transactionId ? String(data.transactionId).slice(0, 100) : null, said: data.gatewayResponse ? String(data.gatewayResponse) : null,
+  };
+}
+// Why it was refused. Everything but `account` and `amount` stops the whole wallet, and so does what we don't recognise.
+const REFUSALS = [
+  ['wallet_restricted', /spend-?restricted/i], ['wallet_suspended', /suspended|terminated/i], ['wallet_short', /insufficient/i],
+  ['amount', /single payout amount .*exceeds/i], ['account', /recipient(Account|Bank)|NUBAN|beneficiary/i],
+];
+const ONE_PAYMENT = ['amount', 'account'];
+function refusalOf(status, payload) {
+  const found = REFUSALS.find(([, pattern]) => pattern.test(String(payload?.message ?? '')))?.[0];
+  return found && (!ONE_PAYMENT.includes(found) || [400, 422].includes(status)) ? found : 'unknown';
+}
+// Sends money. → { record }, { refused: why }, or { repeated: true } when Fairsure already has the reference.
+// PAYROLL_PROVIDER_UNAVAILABLE means the money may have moved: look the reference up, never make a new one.
+async function payout({ externalUserRef, reference, amountMinor, bank, narration }) {
+  // Without the organization's reference Fairsure would take the money from STECHAD's own wallet.
+  if (typeof externalUserRef !== 'string' || !externalUserRef.trim()) throw new Error('A payout needs externalUserRef');
+  if (!reference || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) throw new Error('A payout needs a reference and whole kobo');
+  // Dividing whole kobo by 100 gives the closest number to the exact naira, which JSON writes back digit for digit.
+  const { status, payload } = await request('/api/v1/payouts/single', { recipientAccountNumber: bank.account_number, recipientBankCode: bank.bank_code, amount: amountMinor / 100, merchantReference: reference, narration, externalUserRef });
+  if (status === 200 || status === 201) return { record: payoutFacts(payload?.data, reference) };
+  if (status === 409) return { repeated: true };
+  if (status < 400 || status >= 500 || [408, 425, 429].includes(status)) throw unavailable();
+  return { refused: refusalOf(status, payload) };
+}
+// Fairsure's record under our reference, or null when it has none.
+async function findPayout(reference) {
+  const { status, payload } = await request(`/api/v1/payouts/${encodeURIComponent(reference)}`);
+  if (status === 404) return null;
+  if (status !== 200) throw unavailable();
+  return payoutFacts(payload?.data, reference);
+}
+
+module.exports = { environment, host, configured, banks, nameEnquiry, createWallet, findWallet, setWalletStatus, balance, transactions, payout, findPayout };
