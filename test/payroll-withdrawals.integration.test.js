@@ -7,6 +7,7 @@ const url = process.env.BILLING_TEST_DATABASE_URL;
 if (!url) test('payroll withdrawals HTTP/PostgreSQL integration (set BILLING_TEST_DATABASE_URL)', { skip: true }, () => {});
 else {
   const { spawn } = require('node:child_process'), { once } = require('node:events');
+  process.env.PLATFORM_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
   let h, m, payments, operator;
   before(async () => {
     h = await require('./support/payrollHarness').start(url, 'withdrawals'); ({ m } = h); payments = require('../services/payroll/payments');
@@ -39,7 +40,7 @@ else {
   const NEVER = [0, 0], ACCOUNT = (c) => ({ bank_name: 'GTBank', account_number: c.account, account_name: 'KORA FOODS LTD' });
 
   test('one person asks, another approves with a code, and the money goes to the verified account once', async () => {
-    const c = await h.company({ staff: 1, balance: 20000000 }), pat = await partner(c), { studio } = h;
+    const c = await h.company({ staff: 1, balance: 20000000 }), pat = await partner(c);
     const row = await h.ok(hr(c, c.preparer, '', { amount_minor: 10000000 })), { asked_at, ...rest } = row; assert.ok(asked_at);
     assert.deepEqual(rest, { id: row.id, status: 'waiting', amount_minor: 10000000, fee_minor: null, account: ACCOUNT(c), asked_by: { user_id: c.preparer.user_id, name: 'Bola Ade' }, approved_by: null, approved_at: null, settled_at: null, failure_reason: null, revision: 0 });
     // Everyone who may approve is told where they can open it: in the app in HR, by email when they aren't in HR.
@@ -58,11 +59,10 @@ else {
     assert.deepEqual([h.received(c.account), c.wallet.balance], [[1, 10000000], 9995000]);
     const post = h.posts.at(-1); assert.deepEqual([post.account, post.bank, post.wallet, post.narration], [c.account, '000013', c.ref, 'Payroll wallet withdrawal']); assert.match(post.reference, /^WDR-[0-9a-f]{32}$/);
     assert.deepEqual(await notices(c, 'succeeded'), ids(c.preparer, c.approver));
-    assert.deepEqual((await m.AuditLog.findAll({ where: { organization_id: c.id, target_type: 'PayrollWithdrawal' }, order: [['created_at', 'ASC']] })).map((entry) => entry.action), ['payroll.withdrawal_requested', 'payroll.withdrawal_approval_code_sent', 'payroll.withdrawal_approved', 'payroll.withdrawal_succeeded']);
+    assert.deepEqual((await m.AuditLog.findAll({ where: { organization_id: c.id, target_type: 'PayrollWithdrawal' }, order: [['occurred_at', 'ASC']] })).map((entry) => entry.action), ['payroll.withdrawal_requested', 'payroll.withdrawal_approval_code_sent', 'payroll.withdrawal_approved', 'payroll.withdrawal_succeeded']);
     // The owners' door shows the same wallet and the same withdrawals.
     const [mine, theirs] = [await h.ok(c.at('/wallet', c.preparer)), await h.ok(h.call(`/organizations/${c.id}/payroll-wallet`, { as: pat }))]; assert.deepEqual(theirs, mine); assert.deepEqual(mine.withdrawal_account, ACCOUNT(c));
     assert.deepEqual(await h.ok(own(c, pat)), await h.ok(hr(c, c.approver))); assert.equal((await h.ok(own(c, pat, '?page=2&size=1'))).withdrawals.length, 0);
-    assert.ok(studio);
   });
 
   test('how much: whole kobo up to ₦1,000,000, or everything the fee leaves, and never what is not there', async () => {
@@ -128,7 +128,7 @@ else {
 
   // What the next tries and lookups do, how the withdrawal ends, and why when it failed.
   const OUTCOMES = [
-    [['SUCCESS'], [], 'succeeded'], [['PENDING then SUCCESS'], [], 'succeeded'], [['PENDING then FAILED'], [], 'failed', /could not make this payment.*Beneficiary|Approved/],
+    [['SUCCESS'], [], 'succeeded'], [['PENDING then SUCCESS'], [], 'succeeded'], [['PENDING then FAILED'], [], 'failed', /could not make this payment/],
     [['FAILED'], [], 'failed', /could not make this payment/], [['drop'], [], 'succeeded'], [['silent'], [], 'succeeded'], [['500'], [], 'succeeded'], [['429'], [], 'succeeded'],
     [['SUCCESS then drop'], [], 'succeeded'], [['SUCCESS then silent'], [], 'succeeded'], [['SUCCESS then 500'], [], 'succeeded'], [['FAILED then drop'], [], 'failed', /could not make/],
     [['drop', '500', 'SUCCESS then silent'], [], 'succeeded'], [['SUCCESS then drop'], ['drop', '500'], 'succeeded'],
@@ -202,7 +202,7 @@ else {
     assert.equal((await latest(c)).status, 'sending'); assert.deepEqual(await notices(c, 'unconfirmed'), ids(c.preparer, c.approver)); await eventually(() => told().length === 1); assert.match(told()[0], /a day after approval/);
     // Fairsure now names another wallet, then another amount: never a success.
     const record = h.records.get((await paymentOf(row)).reference), { minor } = record; h.become(record, 'SUCCESS'); record.minor = 100; for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); }
-    assert.equal((await latest(c)).status, 'sending'); await eventually(() => told().length === 2); assert.match(told()[1], /doesn't match ours/); assert.equal((await paymentOf(row)).problem, 'record_mismatch');
+    assert.equal((await latest(c)).status, 'sending'); await eventually(() => told().length === 2); assert.match(told()[1], /match ours, or is gone/); assert.equal((await paymentOf(row)).problem, 'record_mismatch');
     record.minor = minor; await pass(); await payments.kick(); assert.equal((await latest(c)).status, 'succeeded'); assert.equal((await notices(c, 'unconfirmed')).length, 4);
   });
 
@@ -248,7 +248,7 @@ else {
     const c = await h.company({ staff: 0 }), out = async (door, asker, approver) => { const row = await h.ok(door(c, asker, '', { amount_minor: 1000 })); await approve(door, c, approver, row); await h.finish(c); assert.equal((await latest2()).status, 'succeeded'); }, latest2 = async () => (await h.ok(own(c, c.owner))).withdrawals[0];
     await h.switchTo(false); try { await out(hr, c.preparer, c.approver); await out(own, c.owner, c.owner); } finally { await h.switchTo(true); }
     // The plan ends: HR is closed to everyone, and the owner is told by email where to look instead.
-    await m.BillingSubscription.update({ status: 'suspended', period_end: new Date(Date.now() - 90 * 86400000) }, { where: { organization_id: c.id } }); const told = await notices(c, 'succeeded');
+    await m.BillingSubscription.update({ status: 'suspended' }, { where: { organization_id: c.id } }); const told = await notices(c, 'succeeded');
     assert.equal((await hr(c, c.preparer)).status, 403); await out(own, c.owner, c.owner); await eventually(() => mailsTo(c.owner, /Withdrawal paid/).length === 1); assert.deepEqual(await notices(c, 'succeeded'), told);
     assert.equal(mailsTo(c.preparer, /Withdrawal/).length, 0, 'someone who can open it nowhere is not sent there');
     // Money that arrives after the organization was deactivated.
@@ -261,9 +261,12 @@ else {
 
   test('a withdrawal the bank returns has failed, counts for no payroll fee, and can be asked for again', async () => {
     const c = await h.company({ staff: 1, on: await h.plan({ price: 50000 }) }), fees = require('../services/payroll/fees'), units = () => m.BillingUsageEvent.sum('quantity', { where: { organization_id: c.id, feature_key: 'hr.payroll' } });
-    const run = await h.submitted(c); await h.approve(c, run); await h.finish(c); await fees.kick(); assert.equal(await units(), 1);
-    const row = await approved(c); await h.finish(c); await fees.kick(); assert.equal(await units(), 1, 'a withdrawal is not a person paid');
-    const payment = await paymentOf(row), balance = c.wallet.balance; h.become(h.records.get(payment.reference), 'REVERSED'); await payment.update({ next_check_at: new Date() }); await payments.kick(); await fees.kick();
+    const run = await h.submitted(c); await h.approve(c, run); await h.finish(c); await fees.run(); assert.equal(await units(), 1);
+    const row = await approved(c); await h.finish(c); await fees.run(); assert.equal(await units(), 1, 'a withdrawal is not a person paid');
+    const payment = await paymentOf(row), balance = c.wallet.balance; h.become(h.records.get(payment.reference), 'REVERSED');
+    // Fairsure's webhook only says where to look; the record decides, as for salaries.
+    const raw = Buffer.from(JSON.stringify({ event: 'payout.reversed', data: { merchantReference: payment.reference } })); await payments.webhook(raw, { 'x-paysure-signature': require('node:crypto').createHmac('sha512', process.env.FAIRSURE_PRIVATE_KEY).update(raw).digest('hex') });
+    await payments.kick(); await fees.run();
     const back = await latest(c); assert.equal(back.status, 'failed'); assert.match(back.failure_reason, /^The bank returned this payment/); assert.deepEqual([h.received(c.account), c.wallet.balance], [NEVER, balance + 10005000]);
     assert.equal(await units(), 1, 'nor is its return a person given back'); assert.equal(await m.BillingUsageEvent.count({ where: { organization_id: c.id, feature_key: 'hr.payroll' } }), 1);
     assert.deepEqual(await notices(c, 'returned'), ids(c.preparer, c.approver)); assert.ok((await h.slipOf(run, c.staff[0])).paid_at);
@@ -273,7 +276,7 @@ else {
   test('only STECHAD changes the company account, with a reason, and never under a withdrawal', async () => {
     const c = await h.company({ staff: 0 }), change = (body, as) => platform(`/wallets/${c.id}/withdrawal-account`, body, 'PUT', as), account = { bank_code: '000014', account_number: '7000000001', reason: 'They moved to Access Bank, seen on their letter' };
     await h.refused(change(account, c.owner), 403, 'PLATFORM_ACCESS_DENIED'); for (const [path, body] of [['/banks'], ['/bank-lookup', account]]) await h.refused(platform(path, body, undefined, c.owner), 403, 'PLATFORM_ACCESS_DENIED');
-    assert.equal((await change(account)).status, 403, 'MFA first');
+    await h.refused(change(account), 403, 'MFA_SETUP_REQUIRED');
     const { secret } = await h.ok(h.call('/platform/mfa/enroll', { method: 'POST', body: {}, as: operator })); await h.ok(h.call('/platform/mfa/confirm', { body: { code: require('./support/platformAuthenticator')(secret) }, as: operator }));
     assert.deepEqual(await h.ok(platform('/banks')), [{ code: '000014', name: 'Access Bank' }, { code: '000013', name: 'GTBank' }]);
     // Limited and trading differ only in how they are written; another name is pointed out.
@@ -282,7 +285,7 @@ else {
     await h.refused(change({ ...account, reason: ' ' }), 400, 'AUDIT_REASON_REQUIRED'); await h.refused(change({ ...account, account_number: '123' }), 400, 'PAYROLL_ACCOUNT_INVALID'); await h.refused(platform(`/wallets/${require('node:crypto').randomUUID()}/withdrawal-account`, account, 'PUT'), 404, 'PAYROLL_WALLET_NOT_FOUND');
     // While one waits, and while one is being sent.
     const row = await h.ok(hr(c, c.preparer, '', { amount_minor: 1000 })); await h.refused(change(account), 409, 'PAYROLL_WITHDRAWAL_UNFINISHED'); await h.ok(hr(c, c.preparer, `/${row.id}/cancel`, { revision: 0 }));
-    h.transfers.set(c.account, ['PENDING']); const sent = await approved(c); await payments.kick(); await h.db.query('SELECT 1'); require('../middleware/accountLookupLimit').resetKey(operator.user_id);
+    h.transfers.set(c.account, ['PENDING']); const sent = await approved(c); await payments.kick(); require('../middleware/accountLookupLimit').resetKey(operator.user_id);
     await h.refused(change(account), 409, 'PAYROLL_WITHDRAWAL_UNFINISHED'); h.become(h.records.get((await paymentOf(sent)).reference), 'SUCCESS'); await h.finish(c);
     const changed = await h.ok(change(account)); assert.deepEqual([changed.legal_name, changed.withdrawal_account], ['Kora Foods Ltd', { bank_name: 'Access Bank', account_number: '7000000001', account_name: 'KORA FOODS LIMITED', name_differs: false }]);
     assert.deepEqual((await h.ok(platform('/wallets?size=100'))).wallets.find((each) => each.organization.organization_id === c.id).withdrawal_account, changed.withdrawal_account);
@@ -309,5 +312,6 @@ else {
     const sql = (text) => h.db.query(text.replaceAll('$T', `"${h.schema}".payroll_withdrawals`).replaceAll('$O', `'${c.id}'`).replaceAll('$U', `'${c.preparer.user_id}'`)), insert = (columns, values) => sql(`INSERT INTO $T (withdrawal_id, organization_id, asked_by_user_id, asked_at, ${columns}) VALUES (gen_random_uuid(), $O, $U, now(), ${values})`);
     await insert('amount_minor', '100'); for (const [columns, values] of [['amount_minor', '100'], ['amount_minor, status', "99, 'cancelled'"], ['amount_minor, status', "100000001, 'cancelled'"], ['amount_minor, status', "100, 'approved'"]]) await assert.rejects(insert(columns, values), columns);
     await assert.rejects((await paymentOf(row)).update({ bank: { bank_code: '000014', account_number: '7000000001' } }), /keeps its amount, account and reference/);
+    await assert.rejects(require('../migrations/20261226150000-payroll-withdrawals').down(h.db.getQueryInterface()), /can't be reverted/);
   });
 }

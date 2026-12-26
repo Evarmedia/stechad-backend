@@ -44,9 +44,10 @@ module.exports = {
       await run(`ALTER TABLE ${q('payroll_withdrawals')} ADD CONSTRAINT ${key} FOREIGN KEY (organization_id, ${column}) REFERENCES ${q('organization_memberships')} (organization_id, user_id)`);
     }
   }),
-  // The payments stay, as they always do, and with them what was sent.
   down: change(async (q, run) => {
-    await run(`DROP TABLE IF EXISTS ${q('payroll_withdrawals')}`);
+    const [[{ count }]] = await run(`SELECT count(*)::int AS count FROM ${q('payroll_withdrawals')}`);
+    if (count) throw new Error(`${count} payroll withdrawals are recorded; this migration can't be reverted`);
+    await run(`DROP TABLE ${q('payroll_withdrawals')}`);
     await run(`DELETE FROM ${q('confirmation_codes')} WHERE purpose = 'payroll_withdrawal'`);
     await allowPurposes(q, run, PURPOSES);
   }),
