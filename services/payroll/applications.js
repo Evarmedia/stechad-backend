@@ -127,7 +127,9 @@ async function save(req, organizationId) {
   await db.transaction(async (transaction) => {
     const row = await editable(organizationId, transaction);
     current(row, req.body.revision);
-    values.director_consented_at = consent ? row.director_consented_at || new Date() : null;
+    // Other numbers are another director's, who has only just agreed.
+    const renumbered = values.director_bvn_encrypted || values.director_nin_encrypted;
+    values.director_consented_at = consent ? (!renumbered && row.director_consented_at) || new Date() : null;
     const same = (key) => String(values[key] ?? '') === String(row[key] ?? '');
     const changed = Object.keys(values).filter((key) => !key.endsWith('_last4') && !same(key)).map((key) => key.replace(/_encrypted$/, ''));
     await row.update({ ...values, revision: row.revision + 1 }, { transaction });

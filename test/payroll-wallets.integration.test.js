@@ -231,6 +231,12 @@ else {
     const erased = await ok(officer.put({ revision: 2, company: company(), director: chief({ bvn: null, nin: '' }) }));
     assert.deepEqual([erased.director.bvn.set, erased.director.nin], [true, none]); assert.ok(erased.missing.includes('nin'));
     assert.deepEqual((await m.AuditLog.findAll({ where: { action: 'payroll.application_saved' }, order: [['occurred_at', 'ASC']] })).map((entry) => entry.changes.changed_fields).at(-1), ['director_nin']);
+    // Consent belongs to the person the numbers belong to: other numbers start it again, other edits don't.
+    const long_ago = new Date('2026-01-05T09:00:00Z'); await (await application(org)).update({ director_consented_at: long_ago });
+    await ok(officer.put({ revision: 3, company: company(), director: chief({ bvn: undefined, nin: undefined, phone: '08099999999' }) }));
+    assert.equal(+(await application(org)).director_consented_at, +long_ago);
+    await ok(officer.put({ revision: 4, company: company(), director: chief({ nin: undefined }) }));
+    assert.ok(+(await application(org)).director_consented_at > +long_ago);
   });
 
   test('bad values are refused and never repeated', async () => {
@@ -626,6 +632,7 @@ else {
     intercept = () => 'drop'; await refused(unfreeze(), 502, 'PAYROLL_PROVIDER_UNAVAILABLE'); intercept = null;
     const mails = sent.length, open = await ok(unfreeze()); assert.deepEqual([open.status, open.restricted, wallets.get(ref).status], ['active', false, 'ACTIVE']);
     const patches = calls.filter((one) => one.method === 'PATCH').length; await ok(unfreeze()); assert.equal(calls.filter((one) => one.method === 'PATCH').length, patches);
+    await (await walletOf(organization)).update({ spend_restricted: true }); assert.equal((await ok(unfreeze())).restricted, false, 'what we stored is out of date');
     assert.equal(sent.length, mails, 'owners already know it works');
     assert.equal(await m.IdentityAuditLog.count({ where: { target_id: id, action: 'platform.payroll.wallet_unfreeze_retried' } }), 1);
   });

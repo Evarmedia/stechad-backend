@@ -146,7 +146,10 @@ async function unfreeze(req) {
     return row;
   });
   // Reading a wallet back says it is restricted only when Fairsure's status isn't ACTIVE.
-  if (wallet.status === 'active' && !(await fairsure.findWallet(wallet.external_ref))?.spend_restricted) return platformRow(organizationId);
+  if (wallet.status === 'active' && !(await fairsure.findWallet(wallet.external_ref))?.spend_restricted) {
+    await refresh(wallet); // what we stored may be older
+    return platformRow(organizationId);
+  }
   const problem = await fairsure.setWalletStatus(wallet.external_ref, 'ACTIVE').then(() => null, (error) => error);
   const row = await db.transaction(async (transaction) => {
     const now = await lockOpen(organizationId, transaction);
