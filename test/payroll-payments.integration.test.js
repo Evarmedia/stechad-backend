@@ -655,8 +655,10 @@ else {
     const { payment_id, reference, ...copy } = row.get(); await assert.rejects(m.PayrollPayment.create({ ...copy, attempt: 2, reference: 'SAL-second' }), { name: 'SequelizeUniqueConstraintError' });
     await assert.rejects(require('../migrations/20261226130000-payroll-payments').down(db.getQueryInterface(), Sequelize), /can't be reverted/);
     become(records.get(row.reference), 'SUCCESS'); assert.equal(await finish(run), 'paid');
-    // Erasing the payroll leaves the payments standing alone, and the worker leaves them alone.
-    await db.query(`UPDATE "${schema}".payroll_payments SET next_check_at = now()`); await m.PayrollPayslip.destroy({ where: { run_id: run.id } }); await m.PayrollRun.destroy({ where: { run_id: run.id } });
+    // Erasing the organization leaves its payments standing alone, and the worker leaves them alone.
+    await m.Organization.update({ status: 'archived', archived_at: new Date(), purge_after: new Date(Date.now() - 1000) }, { where: { organization_id: c.id } });
+    await db.query(`UPDATE "${schema}".payroll_payments SET next_check_at = now()`); await require('../services/organizationPurge').purge(c.id);
+    assert.deepEqual([await m.PayrollRun.count({ where: { organization_id: c.id } }), await m.PayrollPayslip.count({ where: { organization_id: c.id } }), await m.PayrollPayment.count({ where: { organization_id: c.id } })], [0, 0, 2]);
     const kept = await m.PayrollPayment.findByPk(row.payment_id); assert.deepEqual([kept.run_id, kept.payslip_id, kept.organization_id, Number(kept.amount_minor), kept.reference, kept.status], [null, null, c.id, NET, row.reference, 'succeeded']); await payments.kick();
   });
 
