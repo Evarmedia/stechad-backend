@@ -31,7 +31,7 @@ else {
   const latest = async (c) => (await h.ok(hr(c, c.preparer))).withdrawals[0];
   const paymentOf = async (row) => m.PayrollPayment.findByPk((await m.PayrollWithdrawal.findByPk(row.id)).payment_id);
   const pass = (died) => h.db.query(`UPDATE "${h.schema}".payroll_payments SET next_check_at = now() - interval '1 second'${died ? ", claimed_until = now() - interval '1 second'" : ''} WHERE status IN ('queued', 'sending', 'pending')`);
-  const aDayOld = async (row) => (await paymentOf(row)).update({ approved_at: new Date(Date.now() - 86400000 - 1000) });
+  const aDayOld = async (row, checks = 5) => (await paymentOf(row)).update({ approved_at: new Date(Date.now() - 86400000 - 1000), checks });
   const notices = async (c, kind) => (await m.Notification.findAll({ where: { organization_id: c.id } })).filter((row) => row.metadata.kind === `payroll.withdrawal_${kind}`).map((row) => row.user_id).sort();
   const ids = (...users) => users.map((user) => user.user_id).sort();
   const mailsTo = (user, subject) => h.sent.filter((mail) => mail.to === user.email && subject.test(mail.subject));
@@ -203,6 +203,20 @@ else {
     // Should Fairsure have it after all, its record counts.
     const payment = await paymentOf(second); h.records.set(payment.reference, { id: 'T-late', reference: payment.reference, wallet: c.ref, account: c.account, minor: 10000000, fee: 5000, status: 'SUCCESS', said: 'Approved' });
     await payment.update({ next_check_at: new Date() }); await payments.kick(); assert.deepEqual([(await latest(c)).status, (await latest(c)).failure_reason], ['succeeded', null]); assert.deepEqual(await notices(c, 'succeeded'), ids(c.preparer, c.approver));
+  });
+
+  test('one that could only be sent after waiting a day is not given up, or called late, a minute later', async () => {
+    const c = await h.company({ staff: 0, balance: 10005000 }), { feeOf } = h.fairsure, row = await approved(c);
+    c.wallet.down = true; await payments.kick(); await aDayOld(row, 0); c.wallet.down = false; h.transfers.set(c.account, ['drop']); h.fairsure.feeOf = () => 7500;
+    try {
+      // Sent for the first time only now, without an answer; then refused.
+      await pass(); await payments.kick(); await pass(); await payments.kick(); await pass(); await payments.kick();
+      assert.equal((await latest(c)).status, 'sending'); assert.deepEqual(await notices(c, 'unconfirmed'), []);
+      for (let i = 0; i < 6; i += 1) { await pass(); await payments.kick(); } assert.equal((await latest(c)).status, 'failed'); assert.deepEqual(h.received(c.account), NEVER);
+    } finally { h.fairsure.feeOf = feeOf; }
+    // One that was never sent at all is heard of after the day.
+    const heard = (await notices(c, 'unconfirmed')).length, waiting = await approved(c); c.wallet.down = true; await aDayOld(waiting, 0); await payments.kick(); assert.equal((await latest(c)).status, 'sending'); assert.equal((await notices(c, 'unconfirmed')).length, heard + 2); c.wallet.down = false;
+    await h.finish(c); assert.deepEqual([(await latest(c)).status, h.received(c.account)[0]], ['succeeded', 1]);
   });
 
   test('still unfinished after a day, or a record that is not ours: the people and STECHAD hear it once each', async () => {

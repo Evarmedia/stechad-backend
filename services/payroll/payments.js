@@ -241,8 +241,9 @@ async function apply(claimed, externalRef, outcome) {
     const unsent = { status: 'queued', sent_at: tried ? payment.sent_at : null };
     const stuck = async (code, values = {}) => { await save({ ...values, ...later(payment), problem: code }); await hold(run, { code }, transaction, payment.reference); };
     // When a withdrawal has failed: refused before anything can have gone out, or a day after its approval when Fairsure
-    // still has no record of it and refuses it or it can't be sent. A record that turns up later still counts.
-    const back = payment.kind === 'withdrawal', dayOld = +payment.approved_at <= Date.now() - DAY;
+    // still has no record of it and refuses it or it can't be sent. A record that turns up later still counts. One that
+    // waited for a day may have been sent only just now, so it also gets five looks, as in `work`.
+    const back = payment.kind === 'withdrawal', dayOld = +payment.approved_at <= Date.now() - DAY && payment.checks >= 5;
     const lost = back && (outcome.moved ? 'moved' : refused && (!tried || dayOld) ? refused : outcome.absent && payment.status === 'queued' && dayOld ? 'absent' : null);
 
     if (record && !isOurs(payment, record, externalRef)) {
