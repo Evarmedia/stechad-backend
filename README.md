@@ -85,7 +85,7 @@ For a detailed code-level architecture, data model, startup sequence, and permis
 
 - Node.js 18 or newer
 - npm
-- PostgreSQL 13 or newer
+- PostgreSQL 15 or newer
 - A Google Cloud Storage bucket and credentials for file features
 - SMTP or Mailjet credentials for email features
 - Optional: Google OAuth credentials, Zoho Books OAuth credentials, and a Geoapify API key

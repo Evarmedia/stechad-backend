@@ -23,11 +23,12 @@ async function waiting(organizationId, id, revision, options) {
   if (revision !== undefined && run.revision !== revision) throw runs.stale();
   return run;
 }
+const askerOf = (run) => (run.status === 'part_paid' ? run.pay_again_by_user_id : run.preparer_user_id);
 // Why this person may not approve it, or null: a second person has to, unless an owner is alone with it.
 async function whyNot(req, run, transaction) {
   if (!(await access.rights(req, transaction)).can_approve) return { code: 'PAYROLL_FORBIDDEN', message: 'You need permission to approve payroll' };
-  const again = run.status === 'part_paid', asker = again ? run.pay_again_by_user_id : run.preparer_user_id;
-  if (asker !== req.user.user_id || await access.ownerAlone(run.organization_id, req.user.user_id, ['approve'], transaction)) return null;
+  const again = run.status === 'part_paid';
+  if (askerOf(run) !== req.user.user_id || await access.ownerAlone(run.organization_id, req.user.user_id, ['approve'], transaction)) return null;
   return { code: 'PAYROLL_OWN_RUN', message: again ? 'You asked to pay these people again, so someone else must approve it' : 'You submitted this payroll, so someone else must approve it' };
 }
 async function requireApprover(req, run, transaction) {
@@ -46,7 +47,7 @@ async function assess(run, wallet, { since, transaction } = {}) {
     if (problem) block(problem.code, problem.message);
     // Locked, so an account can't be replaced between this check and the payment.
     const active = new Map((await models().PayrollBankAccount.findAll({ where: { organization_id, user_id: chosen.map((row) => row.user_id), status: 'active' }, transaction, ...(transaction ? { lock: transaction.LOCK.SHARE } : {}) })).map((row) => [row.user_id, row]));
-    const moved = chosen.filter((row) => ['bank_code', 'account_number'].some((key) => !row.bank?.[key] || row.bank[key] !== active.get(row.user_id)?.[key]));
+    const moved = chosen.filter((row) => !payments.sameAccount(row.bank, active.get(row.user_id)));
     if (moved.length) block('bank_changed', `${moved.length === 1 ? `${moved[0].person.name}'s bank account has` : `${moved.length} people's bank accounts have`} changed since this was prepared. ${again ? 'Ask to pay them again, so the new account is used.' : 'Return it to draft and refresh it.'}`, moved);
     const over = chosen.filter((row) => Number(row.net_minor) > runs.PAYOUT_LIMIT_MINOR);
     if (over.length) block('over_limit', 'One transfer can carry at most ₦1,000,000. Mark these people as paid outside.', over);
@@ -120,7 +121,7 @@ async function approve(req, organizationId, id, input) {
     const checked = await assess(run, wallet && { ...wallet, status: now.status, restricted: now.spend_restricted }, { since, transaction });
     if (checked.blockers.length) throw blocked(checked);
     await createPayments(run, checked.chosen, user, transaction);
-    await runs.audit(user, run, 'run_approved', { pay_again: run.status === 'part_paid' }, transaction);
+    await runs.audit(user, run, 'run_approved', { pay_again: run.status === 'part_paid', ...(askerOf(run) === user.user_id ? { alone: true } : {}) }, transaction);
     await run.update({ status: 'paying', approver_user_id: user.user_id, approved_at: new Date(), pay_again_payslips: null, revision: run.revision + 1 }, { transaction });
     if (!checked.chosen.length) await payments.updateRun(run, transaction);
     // Not waited for: paying a whole payroll takes minutes.

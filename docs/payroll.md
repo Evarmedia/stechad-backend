@@ -27,7 +27,17 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 - `POST /api/v1/wallet/sub-users`: firstName, lastName, emailAddress, phoneNumber (11 digits), bvn, nin, dob `DD-MMM-YYYY`, externalUserRef, businessName, customerType `CORPORATE` (undocumented, accepted). 201 returns walletId, accountNumber, bankName, kycTier, isSpendRestricted, restrictionReason. Same ref again: 409 with the wallet ID in the message; then read it with `GET /api/v1/wallet/sub-users/{ref}`.
 - `GET /api/v1/wallet/balance?externalUserRef=` returns `data.balance` (naira). `GET /api/v1/wallet/transactions?externalUserRef=&page=&size=` (`page` from 0, `size` up to 100) returns `data.totalCount` and `data.transactions`, newest first: `transactionId`, `type` FUNDING | PAYOUT, `status` SUCCESS | PENDING | FAILED, `amount`, `fee`, `balanceBefore`, `balanceAfter`, `reference`, `narration`, `createdAt`. What a deposit was charged is only visible as `amount − (balanceAfter − balanceBefore)`.
 - Times carry no zone (`2026-12-25T09:56:31.254748`) and are Lagos time.
-- `POST /api/v1/payouts/single`: recipientAccountNumber, recipientBankCode, amount (naira), merchantReference, narration, externalUserRef. 201 returns status, fee, transactionId. Statuses: SUCCESS, PENDING, PENDING_APPROVAL, FAILED. Repeat reference: 409. `GET /api/v1/payouts/{merchantReference}`: 404 when unknown.
+- `POST /api/v1/payouts/single`: recipientAccountNumber, recipientBankCode, amount (naira), merchantReference, narration, externalUserRef. 201 returns status, fee, transactionId. Statuses: SUCCESS, PENDING, PENDING_APPROVAL, FAILED. `GET /api/v1/payouts/{merchantReference}`: 404 when unknown. Records carry `walletType` (`MERCHANT_SUB_USER`, or `MERCHANT_MAIN` for STECHAD's own wallet) and `externalUserRef`.
+- A repeated reference answers 409 `Transaction with reference '…' already processed.` before the amount limit, the balance, the wallet and its state are looked at, also when it comes from another wallet or twice at the same instant (tested 2026-12-26). Only the request's format is checked before it.
+- What a refused payout says, word for word (tested 2026-12-26). Any other words are a hold:
+  - 400 `Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits`
+  - 400 `Validation failed: recipientBankCode recipientBankCode is required`
+  - 400 `Sub-user '…' is SUSPENDED. Outgoing payouts are suspended.`
+  - 403 `Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.`
+  - 404 `Sub-user wallet not found for externalUserRef '…' under merchant '…'` (we treat it as a hold)
+  - 422 `Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00`
+  - 422 `Insufficient balance in wallet <id>. Available: 1980.00, Required: 50025.00 (Transfer: 50000 + Fee: 25.00)`
+- It accepts an account number of ten letters and a bank code nobody has, so our own checks when an account is saved are what stops them.
 - The restriction shows nowhere until a payment is refused: reading a wallet or its balance returns neither `kycTier` nor `isSpendRestricted`, only `status` (tested 2026-12-26). So we compare the balance with `FAIRSURE_WALLET_LIMIT_NAIRA`. The sandbox accepts a 3-digit BVN, so our own checks are the only ones we know of.
 - Errors: 400 validation or suspended wallet; 403 `spend-restricted` when a TIER_1 wallet holds over ₦300,000; 422 insufficient balance, or a single amount above ₦1,000,000.
 - `PATCH /api/v1/wallet/sub-users/{ref}/status` `{ status, reason }`, status ACTIVE | SUSPENDED | TERMINATED. Its answer also holds the director's details: drop it. Deposits still arrive in a SUSPENDED wallet. TERMINATED is accepted with money inside, so check the balance first.
@@ -53,7 +63,7 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_organization_settings` | 1 | split in basis points (basic 5000, housing 2000, transport 2000, other 1000; must total 10000), `pension_enabled` (true), `payday` 1-31 (28), `revision` |
 | `payroll_people` | 1 | per member: `gross_minor`, `included`, `paid_outside`, `annual_rent_minor`, `nhf_enabled`, `tax_state`, `tax_id`, `pension_provider`, `pension_pin`, `recurring_items` jsonb `[{id, kind: allowance|deduction, label, amount_minor, taxable}]`, `pay_from`, `pay_until`, `revision` |
 | `payroll_bank_accounts` | 1 | `user_id`, bank code and name, account number and name, `status` pending / active / replaced / rejected, who asked, who decided and why. One active and one pending per person (partial unique indexes) |
-| `payroll_runs` | 2 | `period`, `status`, who created it, preparer and when submitted, who returned it, when and why, approver and when, `totals`, the hold (`hold_code`, `hold_reason`, `held_at`), the waiting Pay again (who asked, when, which payslips), `revision`. One non-cancelled run per organization and period (partial unique index); a run past `draft` always has a preparer |
+| `payroll_runs` | 2 | `period`, `status`, who created it, preparer and when submitted, who returned it, when and why, approver and when, `totals`, the hold (`hold_code`, `hold_reason`, `held_at`, and `holds_told`, the ones people heard about), the waiting Pay again (who asked, when, which payslips), `revision`. One non-cancelled run per organization and period (partial unique index); a run past `draft` always has a preparer |
 | `payroll_payslips` | 2 | one per run and person, copied so later changes never reach it: `person` (name, job title, state, tax ID, pension provider and PIN, salary, rent, recurring items, dates), `settings` (split, pension on or off), `bank` (code, name, full account number, account name, or null), `calculation` (days, earnings, deductions, tax working with the rates' date), the totals as `*_minor` columns, and the preparer's edits `one_off_items`, `days_override`, `paid_outside`. `paid_at` is set by slice 4 when Fairsure confirms the transfer, `told_at` when the person is told their payslip is ready. `revision` |
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
 | `payroll_wallets` | 3 | one per organization: `external_ref` (ours, made from the organization ID so an organization can never get two), Fairsure's wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed, who froze it, when and why, whether Fairsure confirmed the freeze, `revision`. Outlives a purge, without who froze it and why: money may still be in it |
@@ -89,11 +99,12 @@ Input: person, organization settings, period, one-off items. Output: every line 
 **Paying**
 
 1. Each payment is claimed by one worker, committed as `sending`, then sent. Statuses: `queued` (not sent) → `sending` (sent, no clear answer yet) → `pending` (Fairsure is working on it) → `succeeded` or `failed`.
-2. After an unknown outcome the payment is looked up at once, then after 30 seconds, 1 minute, 2 minutes and so on up to an hour, for as long as it takes. It is sent again, with the same reference, only when a later look finds no record. A payment Fairsure accepted is never sent again.
-3. `failed` needs Fairsure's own record saying FAILED or REVERSED, or a refusal of the person's bank details or amount with no record of the reference. Any other refusal is a hold.
-4. A record whose amount or wallet isn't ours is a hold, and STECHAD is told. Nothing more is sent for that payroll until the record matches.
-5. Before anything is sent the wallet must cover everything that is still queued, with fees.
+2. After an unknown outcome the payment is looked up at once, then after 30 seconds, 1 minute, 2 minutes and so on up to an hour, for as long as it takes. When a later look finds no record it is `queued` again and keeps its `sent_at`: it may have gone out. Such a payment is looked up before anything else is done with it, also while its payroll is on hold, and is sent again with the same reference. A payment Fairsure accepted is never sent again.
+3. `failed` needs Fairsure's own record saying FAILED or REVERSED, or a clear refusal of the person's bank details or amount on a payment that can't have gone out before, with no record of the reference. Any other refusal is a hold.
+4. A record whose amount or wallet isn't ours (STECHAD's own wallet, another organization's, or one Fairsure doesn't name) is a hold, and STECHAD is told. Nothing more is sent for that payroll until the record matches.
+5. Before anything is sent the wallet must cover everything that is still queued, with fees. A payment that was never sent must also still be for the person's active bank account: when HR replaced it after approval, the payment becomes `failed` and Pay again uses the new one.
 6. A finished payment is looked up once more a day later, and whenever a webhook names it. If Fairsure now says a succeeded one failed or was reversed, it becomes `failed`, the payslip is unpaid again and the payroll `part_paid`. If it says a failed one went through, the payslip is paid; when a second payment was already sent by then, STECHAD is told that someone may have been paid twice.
+7. A payroll never stays `paying` in silence. When a payment is unfinished 24 hours after its approval and there is no other hold, the payroll gets the hold `unconfirmed`. It stops nothing.
 
 ## API
 
@@ -203,10 +214,10 @@ Calls:
 
 *What slice 2's shapes gain*
 - A **run** also has `approver` (`{ user_id, name }` or null, the latest approval), `approved_at`, `hold`, `payments` and `pay_again`.
-  - `hold` is null or `{ code, reason, since }`: why nothing is being sent right now. `reason` is a sentence to show as it is. `code` is `payroll_off`, `organization_inactive`, `wallet_frozen`, `wallet_closed`, `wallet_restricted`, `wallet_short`, `refused` (Fairsure refused and we can't tell why) or `record_mismatch` (its record isn't ours). It clears by itself. Only a `paying` payroll has one.
+  - `hold` is null or `{ code, reason, since }`: why the payroll isn't getting on right now. `reason` is a sentence to show as it is. `code` is `payroll_off`, `organization_inactive`, `wallet_frozen`, `wallet_closed`, `wallet_restricted`, `wallet_short`, `refused` (Fairsure refused and we can't tell why), `record_mismatch` (its record isn't ours) or `unconfirmed` (a day after approval a payment still isn't confirmed; unlike the others it stops nothing). It clears by itself. Only a `paying` payroll has one.
   - `payments` is null until something is sent from the wallet, then `{ total, paid, failed, unfinished, fees_minor }`: people by their latest payment, and what Fairsure charged for the ones that succeeded.
   - `pay_again` is null or `{ by: { user_id, name }, at, payslip_ids }`: a Pay again that waits for approval.
-- A **payslip** also has `payment`: null, or its latest one `{ status, attempt, fee_minor, failure_reason, sent_at, settled_at }`. `status` is `queued`, `sending`, `pending`, `succeeded` or `failed`. `fee_minor` is null until Fairsure says. `failure_reason` is a sentence, null unless `failed`.
+- A **payslip** also has `payment`: null, or its latest one `{ status, attempt, fee_minor, failure_reason, sent_at, settled_at }`. `status` is `queued`, `sending`, `pending`, `succeeded` or `failed`. `fee_minor` is null until Fairsure says. `failure_reason` is a sentence, null unless `failed`. `sent_at` is null while it certainly never left; a `queued` payment that has one may have gone out.
 - `GET /runs/:id` lists failed payments first.
 
 *Approving*. Every POST sends the `revision` it read, and 409 `PAYROLL_CHANGED` means what the person looked at has moved: load it again before anything else. A payroll waits for approval when it is `submitted`, or `part_paid` with a `pay_again`; otherwise 409 `PAYROLL_WRONG_STATUS`.
@@ -227,9 +238,9 @@ Calls:
 
 *Notices* in the app, without amounts or account numbers, at `/admin/payroll/runs/:id` unless said otherwise:
 - a Pay again is asked for → everyone with `approve`, except the person asking;
-- a payroll finished, was partly paid, went on hold, or a paid transfer came back → its preparer, its approver and whoever asked for the last Pay again. A hold is told once, not each time we try;
+- a payroll finished, was partly paid, went on hold, or a paid transfer came back → its preparer, its approver and whoever asked for the last Pay again. Each reason for a hold is told once until the hold is over, not each time we try;
 - a payslip is ready, when the payroll finishes → everyone paid by it or paid outside, by email too, at `/admin/payslips` (HR admins and super admins), `/dashboard/pm/payslips` (project managers) or `/dashboard/staff/payslips` (everyone else). People who left aren't told: they can't open it. Someone whose transfer came back is told that too;
-- `wallet_restricted`, `refused` and `record_mismatch` also email everyone at STECHAD with `platform.payroll.manage`.
+- `wallet_restricted`, `refused`, `record_mismatch` and `unconfirmed` also email everyone at STECHAD with `platform.payroll.manage`.
 
 *For slice 5*: `unfinished(organizationId, transaction)` in `services/payroll/payments.js` counts an organization's unfinished payments; `kind` `withdrawal` is allowed by the table and nothing makes one yet.
 

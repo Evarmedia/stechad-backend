@@ -152,20 +152,18 @@ const OUTCOMES = { SUCCESS: 'succeeded', FAILED: 'failed', REVERSED: 'failed' };
 function payoutFacts(data, reference) {
   if (!data || typeof data !== 'object' || (data.reference ?? data.merchantReference ?? reference) !== reference) throw unavailable();
   return {
-    status: OUTCOMES[data.status] || 'pending', amount_minor: toMinor(data.amount), fee_minor: data.fee == null ? null : toMinor(data.fee), wallet_ref: data.externalUserRef ?? null,
+    status: OUTCOMES[data.status] || 'pending', amount_minor: toMinor(data.amount), fee_minor: data.fee == null ? null : toMinor(data.fee), wallet_ref: data.externalUserRef ?? null, wallet_type: data.walletType ?? null,
     transaction_id: data.transactionId ? String(data.transactionId).slice(0, 100) : null, said: data.gatewayResponse ? String(data.gatewayResponse) : null,
   };
 }
-// Why it was refused. Everything but `account` and `amount` stops the whole wallet, and so does what we don't recognise.
+// The refusals we know, in Fairsure's own sentences. `account` and `amount` are about one payment, the others about the
+// whole wallet. Any other words are `unknown`: people look before anything is decided.
 const REFUSALS = [
-  ['wallet_restricted', /spend-?restricted/i], ['wallet_suspended', /suspended|terminated/i], ['wallet_short', /insufficient/i],
-  ['amount', /single payout amount .*exceeds/i], ['account', /recipient(Account|Bank)|NUBAN|beneficiary/i],
+  ['wallet_restricted', 403, /^Wallet is spend-restricted: Balance of .+ exceeds .+ limit of /], ['wallet_suspended', 400, /^Sub-user '[^']*' is SUSPENDED\./],
+  ['wallet_short', 422, /^Insufficient balance in wallet /], ['amount', 422, /^Single payout amount \S+ exceeds maximum permitted limit of /],
+  ['account', 400, /^Validation failed: (recipientAccountNumber recipientAccountNumber must be 10 digits|recipientBankCode recipientBankCode is required)$/],
 ];
-const ONE_PAYMENT = ['amount', 'account'];
-function refusalOf(status, payload) {
-  const found = REFUSALS.find(([, pattern]) => pattern.test(String(payload?.message ?? '')))?.[0];
-  return found && (!ONE_PAYMENT.includes(found) || [400, 422].includes(status)) ? found : 'unknown';
-}
+const refusalOf = (status, payload) => REFUSALS.find(([, code, sentence]) => code === status && sentence.test(payload?.message))?.[0] ?? 'unknown';
 // Sends money. → { record }, { refused: why }, or { repeated: true } when Fairsure already has the reference.
 // PAYROLL_PROVIDER_UNAVAILABLE means the money may have moved: look the reference up, never make a new one.
 async function payout({ externalUserRef, reference, amountMinor, bank, narration }) {

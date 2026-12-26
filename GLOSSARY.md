@@ -163,7 +163,7 @@ A preparer's request to repeat payments that failed. It makes new payments, once
 _Avoid_: Retry (a payment is only ever tried again under its own reference)
 
 **On hold**:
-A payroll being paid that is sending nothing for now, for a reason it names. It goes on by itself.
+A payroll being paid that isn't getting on, for a reason it names. It goes on by itself. Most reasons stop anything more from being sent; `unconfirmed`, a payment still not confirmed a day after approval, stops nothing.
 _Avoid_: Failed, paused
 
 **Payroll wallet**:

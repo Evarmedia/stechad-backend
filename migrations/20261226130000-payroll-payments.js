@@ -30,7 +30,7 @@ module.exports = {
       await run(`ALTER TABLE ${q('confirmation_codes')} ADD COLUMN IF NOT EXISTS subject varchar(120) NULL`);
       await allowPurposes(at, [...PURPOSES, 'payroll_approval']);
 
-      for (const column of ['approved_at timestamptz NULL', 'hold_code varchar(40) NULL', 'held_at timestamptz NULL', 'pay_again_by_user_id uuid NULL', 'pay_again_at timestamptz NULL', 'pay_again_payslips jsonb NULL']) await run(`ALTER TABLE ${q('payroll_runs')} ADD COLUMN IF NOT EXISTS ${column}`);
+      for (const column of ['approved_at timestamptz NULL', 'hold_code varchar(40) NULL', 'held_at timestamptz NULL', 'holds_told jsonb NULL', 'pay_again_by_user_id uuid NULL', 'pay_again_at timestamptz NULL', 'pay_again_payslips jsonb NULL']) await run(`ALTER TABLE ${q('payroll_runs')} ADD COLUMN IF NOT EXISTS ${column}`);
       await run(`ALTER TABLE ${q('payroll_payslips')} ADD COLUMN IF NOT EXISTS told_at timestamptz NULL`);
       const key = constraintName('payroll_runs:pay_again_by_user_id:users', 'same_org');
       await run(`CREATE INDEX IF NOT EXISTS ${constraintName('payroll_runs', 'pay_again_by_user_id', 'fk_index')} ON ${q('payroll_runs')} (organization_id, pay_again_by_user_id)`);
@@ -88,7 +88,7 @@ module.exports = {
       if (count) throw new Error(`${count} payroll payments are recorded; this migration can't be reverted`);
       await run(`DROP TABLE ${q('payroll_payments')}`);
       await run(`DROP FUNCTION IF EXISTS ${quoted}.payroll_payment_fixed()`);
-      for (const column of ['approved_at', 'hold_code', 'held_at', 'pay_again_by_user_id', 'pay_again_at', 'pay_again_payslips']) await run(`ALTER TABLE ${q('payroll_runs')} DROP COLUMN IF EXISTS ${column}`);
+      for (const column of ['approved_at', 'hold_code', 'held_at', 'holds_told', 'pay_again_by_user_id', 'pay_again_at', 'pay_again_payslips']) await run(`ALTER TABLE ${q('payroll_runs')} DROP COLUMN IF EXISTS ${column}`);
       await run(`ALTER TABLE ${q('payroll_payslips')} DROP COLUMN IF EXISTS told_at`);
       await run(`DELETE FROM ${q('confirmation_codes')} WHERE purpose = 'payroll_approval'`);
       await allowPurposes(at, PURPOSES);

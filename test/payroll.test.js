@@ -148,8 +148,8 @@ test('a status change counts only when Fairsure confirms it', async () => {
 });
 
 const ORDER = { externalUserRef: 'stechad-1', reference: 'SAL-1', amountMinor: 24578800, bank: { bank_code: '000014', account_number: '0123456789' }, narration: 'Salary December 2026' };
-const RECORD = { transactionId: 'T-1', status: 'SUCCESS', amount: 245788, fee: 50, reference: 'SAL-1', gatewayResponse: 'Approved', externalUserRef: 'stechad-1' };
-const PAID = { status: 'succeeded', amount_minor: 24578800, fee_minor: 5000, wallet_ref: 'stechad-1', transaction_id: 'T-1', said: 'Approved' };
+const RECORD = { transactionId: 'T-1', status: 'SUCCESS', amount: 245788, fee: 50, reference: 'SAL-1', gatewayResponse: 'Approved', walletType: 'MERCHANT_SUB_USER', externalUserRef: 'stechad-1' };
+const PAID = { status: 'succeeded', amount_minor: 24578800, fee_minor: 5000, wallet_ref: 'stechad-1', wallet_type: 'MERCHANT_SUB_USER', transaction_id: 'T-1', said: 'Approved' };
 test("a transfer carries the exact naira and the organization's reference, and is never sent without one", async () => {
   answer = () => ({ status: 201, payload: { data: RECORD } });
   assert.deepEqual(await fairsure.payout(ORDER), { record: PAID });
@@ -168,9 +168,14 @@ test("a transfer carries the exact naira and the organization's reference, and i
 test('what Fairsure answers to a transfer: its record, a refusal that proves nothing moved, or no clear answer', async () => {
   const said = (status, message) => { answer = () => ({ status, payload: { message, data: { recipientAccountNumber: '0123456789' } } }); return fairsure.payout(ORDER); };
   for (const [status, message, refused] of [
-    [403, 'Wallet is spend-restricted: Balance of 400000 exceeds TIER_1 limit of 300000', 'wallet_restricted'], [400, "Sub-user 'stechad-1' is SUSPENDED. Outgoing payouts are suspended.", 'wallet_suspended'], [422, 'Insufficient balance', 'wallet_short'],
-    [422, 'Single payout amount 2000000 exceeds maximum permitted limit of 1000000.00', 'amount'], [400, 'Validation failed: items[0].recipientAccountNumber must be 10 digits', 'account'],
-    [401, 'Invalid API key', 'unknown'], [403, 'recipientAccountNumber', 'unknown'], [404, 'Not found', 'unknown'], [400, undefined, 'unknown'],
+    [403, 'Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.', 'wallet_restricted'], [400, "Sub-user 'stechad-1' is SUSPENDED. Outgoing payouts are suspended.", 'wallet_suspended'],
+    [422, 'Insufficient balance in wallet 0b9f. Available: 1980.00, Required: 50025.00 (Transfer: 50000 + Fee: 25.00)', 'wallet_short'], [422, 'Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00', 'amount'],
+    [400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits', 'account'], [400, 'Validation failed: recipientBankCode recipientBankCode is required', 'account'],
+    // Anything else is for people to look at, however much it looks like one of those.
+    [404, "Sub-user wallet not found for externalUserRef 'stechad-1' under merchant 'M-1'", 'unknown'], [401, 'Invalid API key', 'unknown'], [404, 'Not found', 'unknown'], [400, undefined, 'unknown'],
+    [400, 'Beneficiary bank is unavailable, try again', 'unknown'], [400, 'recipientAccountNumber must be 10 digits', 'unknown'], [400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits, amount amount is required', 'unknown'],
+    [400, 'Validation failed: narration narration is too long for recipientBankCode', 'unknown'], [403, 'Validation failed: recipientBankCode recipientBankCode is required', 'unknown'], [422, 'Merchant has insufficient permissions', 'unknown'],
+    [422, 'Daily limit: Single payout amount 5 exceeds maximum permitted limit of 4', 'unknown'], [400, 'Merchant is suspended', 'unknown'],
   ]) assert.deepEqual(await said(status, message), { refused }, `${status} ${message}`);
   assert.deepEqual(await said(409, "Transaction with reference 'SAL-1' already processed."), { repeated: true });
   const unclear = [{ status: 408 }, { status: 425 }, { status: 429 }, { status: 500 }, { status: 503 }, { raw: '<html>' }, { status: 302 }, { payload: { data: null } }, { payload: { data: { ...RECORD, reference: 'SAL-2' } } }];

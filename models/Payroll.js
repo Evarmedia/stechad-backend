@@ -71,6 +71,7 @@ const PayrollRun = sequelize.define('PayrollRun', {
   hold_code: optional(DataTypes.STRING(40)),
   hold_reason: optional(DataTypes.STRING(500)),
   held_at: optional(DataTypes.DATE),
+  holds_told: optional(DataTypes.JSONB), // the holds people already heard about, until they are over
   // The last Pay again: who asked and when, and its payslips while it waits for approval.
   pay_again_by_user_id: optional(DataTypes.UUID),
   pay_again_at: optional(DataTypes.DATE),

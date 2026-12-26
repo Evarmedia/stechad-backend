@@ -36,11 +36,13 @@ else {
   // Each account number can be given what happens to its next transfers and lookups; the rest go through.
   const wallets = new Map(), records = new Map(), posts = [], transfers = new Map(), lookups = new Map();
   let onLookup = null;
+  // Records that aren't ours.
+  const LIES = { 'wrong amount': { amount: 1 }, 'wrong wallet': { externalUserRef: 'stechad-someone-else' }, 'main wallet': { walletType: 'MERCHANT_MAIN' }, 'main wallet, no name': { walletType: 'MERCHANT_MAIN', externalUserRef: null }, 'no wallet': { walletType: undefined, externalUserRef: undefined } };
   const BROKEN = ['drop', 'silent', '500', '429', 'garbage'];
   const failure = (status, message) => ({ status, payload: { success: false, message } });
   const success = (data, status = 200) => ({ status, payload: { success: true, message: 'ok', data } });
   const broken = (how) => (['drop', 'silent'].includes(how) ? how : how === 'garbage' ? { status: 200, text: '<html>' } : failure(Number(how), 'Something went wrong'));
-  const facts = (record) => success({ transactionId: record.id, type: 'PAYOUT', status: record.status, amount: record.shown ?? record.minor / 100, fee: record.fee / 100, reference: record.reference, gatewayResponse: record.said, walletType: 'MERCHANT_SUB_USER', externalUserRef: record.owner ?? record.wallet });
+  const facts = (record) => success({ transactionId: record.id, type: 'PAYOUT', status: record.status, amount: record.minor / 100, fee: record.fee / 100, reference: record.reference, gatewayResponse: record.said, walletType: 'MERCHANT_SUB_USER', externalUserRef: record.wallet, ...record.lies });
   // Money leaves with the record and comes back when it fails.
   function become(record, status) {
     const moving = (each) => each !== 'FAILED' && each !== 'REVERSED', wallet = wallets.get(record.wallet);
@@ -52,19 +54,20 @@ else {
     const how = transfers.get(account)?.shift() || 'SUCCESS', [first, then] = how.split(' then '), minor = Math.round(body.amount * 100);
     posts.push({ reference: body.merchantReference, account, minor, repeated: Boolean(known), narration: body.narration, exact: body.amount === minor / 100 });
     if (BROKEN.includes(how)) return broken(how);
+    // In the order and the words of the real one: only the request's format comes before a repeated reference.
+    if (how === 'bad account') return failure(400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits');
     if (known) return failure(409, `Transaction with reference '${body.merchantReference}' already processed.`);
-    if (how === 'bad account') return failure(400, 'Validation failed: items[0].recipientAccountNumber Recipient account number must be 10 digits');
     if (how === 'puzzling') return failure(400, 'Compliance review required');
-    if (!wallet) return failure(404, 'Sub-user not found');
+    if (how === 'too much') return failure(422, 'Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00');
+    if (!wallet) return failure(404, `Sub-user wallet not found for externalUserRef '${body.externalUserRef}' under merchant 'M-1'`);
     const fee = body.amount <= 20000 ? 1000 : body.amount < 50000 ? 2500 : 5000;
     if (wallet.status !== 'ACTIVE') return failure(400, `Sub-user '${body.externalUserRef}' is SUSPENDED. Outgoing payouts are suspended.`);
-    if (wallet.balance > wallet.limit) return failure(403, `Wallet is spend-restricted: Balance of ${wallet.balance / 100} exceeds TIER_1 limit of ${wallet.limit / 100}`);
-    if (wallet.balance < minor + fee) return failure(422, 'Insufficient balance');
-    const status = first === 'FAILED' ? 'FAILED' : first === 'PENDING' ? 'PENDING' : 'SUCCESS';
-    const record = { id: `T-${records.size + 1}`, reference: body.merchantReference, wallet: body.externalUserRef, account, minor, fee, status: 'FAILED', said: status === 'FAILED' ? '57 | Beneficiary account 7012345601 cannot receive' : 'Approved', turnsInto: first === 'PENDING' && then };
+    if (wallet.balance > wallet.limit) return failure(403, `Wallet is spend-restricted: Balance of ₦${wallet.balance / 100}.00 exceeds TIER_1 limit of ₦${wallet.limit / 100}.00. Upgrade KYC to unlock spend.`);
+    if (wallet.balance < minor + fee) return failure(422, `Insufficient balance in wallet W-1. Available: ${wallet.balance / 100}, Required: ${(minor + fee) / 100} (Transfer: ${minor / 100} + Fee: ${fee / 100})`);
+    const status = ['FAILED', 'PENDING', 'PENDING_APPROVAL'].includes(first) ? first : 'SUCCESS';
+    const record = { id: `T-${records.size + 1}`, reference: body.merchantReference, wallet: body.externalUserRef, account, minor, fee, status: 'FAILED', said: status === 'FAILED' ? '57 | Beneficiary account 7012345601 cannot receive' : 'Approved', turnsInto: status === 'PENDING' && then };
     records.set(record.reference, record); become(record, status);
-    if (first === 'wrong amount') record.shown = record.minor / 100 + 1;
-    if (first === 'wrong wallet') record.owner = 'stechad-someone-else';
+    record.lies = LIES[first];
     return BROKEN.includes(then) ? broken(then) : { ...facts(record), status: 201 };
   }
   function answer({ method, path, query, body }) {
@@ -249,6 +252,7 @@ else {
     assert.deepEqual(await told(c, 'run_paid'), ids(c.preparer, c.approver));
     assert.equal((await ok(c.at('/me/payslips', ada))).length, 1);
     assert.deepEqual((await actions(c)).filter((action) => action.startsWith('run_') || action.startsWith('approval')), ['run_created', 'run_submitted', 'approval_code_sent', 'run_approved', 'run_paid']);
+    assert.equal('alone' in (await m.AuditLog.findOne({ where: { organization_id: c.id, action: 'payroll.run_approved' } })).changes, false);
     // Nothing more happens, however often the worker runs.
     await payments.kick(); assert.equal(await finish(run), 'paid'); assert.equal(posts.length, 3); await honest(c, run);
   });
@@ -305,6 +309,7 @@ else {
     await (await m.Role.findOne({ where: { organization_id: c.id, role_key: 'custom_approver' } })).update({ permission_keys: ['hr.staff'] });
     assert.equal((await page(c, run, c.owner)).may_approve, true);
     assert.equal(await finish((await ok(approve(c, run, c.owner)), run)), 'paid'); await honest(c, run);
+    assert.deepEqual((await m.AuditLog.findOne({ where: { organization_id: c.id, action: 'payroll.run_approved' } })).changes, { period: PERIOD, pay_again: false, alone: true });
     // Alone but not an owner: still someone else's to approve.
     const lone = await company({ staff: 1, managers: false }), chief = await identity('Cy', 'Chief');
     await hire(lone, chief, lone.roles.super_admin, 'admin'); await payOf(lone, chief, { included: false });
@@ -369,9 +374,9 @@ else {
   const OUTCOMES = [
     ...BROKEN.map((how) => [[how], [], 'paid']), ...BROKEN.map((how) => [[`SUCCESS then ${how}`], [], 'paid']),
     [['drop', 'silent', '500', '429', 'garbage'], [], 'paid'], [['SUCCESS then silent'], BROKEN, 'paid'], [['500'], ['500', 'drop'], 'paid'],
-    [['SUCCESS then drop'], ['none'], 'paid'], [['SUCCESS then drop'], ['none', 'none'], 'paid'], // its record shows up late, so it is even asked for again
+    [['SUCCESS then drop'], ['none'], 'paid'], [['SUCCESS then drop'], ['none', 'none'], 'paid'], [['SUCCESS then drop'], ['none', 'none', 'none'], 'paid'], // its record shows up late, in the end so late that it is asked for again
     [['PENDING then SUCCESS'], [], 'paid'], [['PENDING then FAILED'], [], 'part_paid'], [['PENDING then SUCCESS'], ['500', 'silent', 'garbage'], 'paid'],
-    [['FAILED'], [], 'part_paid'], [['FAILED then silent'], [], 'part_paid'], [['bad account'], [], 'part_paid'], [['drop', 'bad account'], [], 'part_paid'],
+    [['FAILED'], [], 'part_paid'], [['FAILED then silent'], [], 'part_paid'], [['bad account'], [], 'part_paid'], [['bad account', 'bad account'], ['500'], 'part_paid'], [['too much'], [], 'part_paid'],
   ];
   test('whatever goes wrong with a transfer, its money moves once or not at all and the payroll ends right', async () => {
     const c = await company({ staff: 12, balance: 10000000000 });
@@ -387,7 +392,7 @@ else {
         assert.equal(more.length, 0, label);
         assert.deepEqual([payment.status, received(user.account)[0] - before[i], Boolean((await slipOf(run, user)).paid_at)], right === 'paid' ? ['succeeded', 1, true] : ['failed', 0, false], label);
         // Fairsure is only asked again for a transfer it said it doesn't have.
-        const lied = group[i]?.[1].filter((look) => look === 'none').length === 2;
+        const lied = group[i]?.[1].filter((look) => look === 'none').length === 3;
         assert.equal(posts.some((post) => post.reference === payment.reference && post.repeated), lied, label);
       }
       assert.equal(new Set(posts.map((post) => post.reference)).size, 12, 'one reference each, whatever happened'); posts.length = 0;
@@ -499,12 +504,12 @@ else {
   });
 
   test("a record that isn't ours is never a success: the payroll stops and STECHAD hears about it", async () => {
-    for (const how of ['wrong amount', 'wrong wallet']) {
+    for (const how of Object.keys(LIES)) {
       const c = await company({ staff: 5 }), [ada] = c.staff, run = await submitted(c), mails = mailTo(operator).length;
       transfers.set(ada.account, [how]); await ok(approve(c, run)); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
       const [row] = await paymentsOf(run, ada); assert.deepEqual([row.status, row.problem, (await rowOf(run)).status, (await slipOf(run, ada)).paid_at], ['sending', 'record_mismatch', 'paying', null], how);
       assert.equal((await rowOf(run)).hold_code, 'record_mismatch'); await eventually(async () => mailTo(operator).length - mails, 1);
-      const record = records.get(row.reference), { length } = posts; delete record.shown; delete record.owner;
+      const record = records.get(row.reference), { length } = posts; delete record.lies;
       assert.equal(await finish(run), 'paid', how); assert.ok(posts.length >= length); assert.equal(posts.filter((post) => post.account === ada.account).length, 1); await honest(c, run);
     }
     // Accepted, then unknown: never sent again.
@@ -515,9 +520,101 @@ else {
     [...records.values()].at(-1).turnsInto = 'SUCCESS'; assert.equal(await finish(run), 'paid'); assert.equal(posts.length, 1); await honest(c, run);
     // Fairsure says it already has the reference, and then that it doesn't.
     const d = await company({ staff: 1 }), [ben] = d.staff, other = await submitted(d);
-    transfers.set(ben.account, ['SUCCESS then drop']); lookups.set(ben.account, Array(3).fill('none')); await ok(approve(d, other));
+    transfers.set(ben.account, ['SUCCESS then drop']); lookups.set(ben.account, Array(4).fill('none')); await ok(approve(d, other));
     for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
     assert.equal((await rowOf(other)).hold_code, 'record_mismatch'); assert.equal(await finish(other), 'paid'); await honest(d, other);
+  });
+
+  test('a payment that may have gone out decides by its own record, before anything about an earlier one', async () => {
+    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c), mails = mailTo(operator).length;
+    for (const user of c.staff) transfers.set(user.account, ['FAILED']); assert.equal(await paidUp(c, run), 'part_paid');
+    const old = [ada.account, ben.account]; for (const user of c.staff) await account(c, user);
+    // Both second payments really go through, and the answers are lost. Ada's record shows up in time; Ben's doesn't.
+    for (const user of c.staff) transfers.set(user.account, ['SUCCESS then drop']); lookups.set(ada.account, ['none', 'none']); lookups.set(ben.account, ['none', 'none', 'none']);
+    await ok(approve(c, await ok(again(c, run, c.staff)))); await payments.kick(); await pass(); await payments.kick();
+    assert.deepEqual((await paymentsOf(run)).filter((row) => row.attempt === 2).map((row) => [row.status, Boolean(row.sent_at)]), [['queued', true], ['queued', true]]);
+    // Then someone presses Retry on both first payments.
+    const firsts = await m.PayrollPayment.findAll({ where: { run_id: run.id, attempt: 1 } }); for (const row of firsts) become(records.get(row.reference), 'SUCCESS');
+    assert.equal(await finish(run), 'paid');
+    assert.deepEqual((await paymentsOf(run, ada)).map((row) => row.status), ['failed', 'succeeded'], 'hers went out');
+    const [first, second] = await paymentsOf(run, ben); assert.deepEqual([first.status, second.status], ['succeeded', 'failed']);
+    // His is looked at again like any other finished payment, and then STECHAD hears that both went through.
+    assert.ok(Math.abs(+second.next_check_at - Date.now() - 86400000) < 60000); assert.ok(!(await actions(c)).includes('payment_doubled'));
+    await m.PayrollPayment.update({ next_check_at: new Date() }, { where: { payment_id: second.payment_id } }); await payments.kick();
+    assert.equal((await actions(c)).filter((action) => action === 'payment_doubled').length, 1); await eventually(async () => mailTo(operator).length - mails, 1);
+    assert.deepEqual([...old, ada.account, ben.account].map((number) => received(number)[0]), [1, 1, 1, 1]);
+  });
+
+  test('a refusal says nothing about an earlier try that got no answer, so it is a hold', async () => {
+    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c); transfers.set(ada.account, ['drop', 'bad account']); transfers.set(ben.account, ['500', 'too much']);
+    await ok(approve(c, run)); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
+    assert.deepEqual((await paymentsOf(run)).map((row) => [row.status, row.problem, Boolean(row.sent_at)]), Array(2).fill(['queued', 'refused', true])); assert.deepEqual([(await rowOf(run)).status, (await rowOf(run)).hold_code], ['paying', 'refused']);
+    assert.equal(await finish(run), 'paid'); assert.equal(new Set(posts.map((post) => post.reference)).size, 2); await honest(c, run);
+  });
+
+  test('a payment that may have gone out is looked up while its payroll is on hold', async () => {
+    const freeze = (c, status) => m.PayrollWallet.update({ status }, { where: { organization_id: c.id } });
+    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c);
+    transfers.set(ada.account, ['SUCCESS then drop']); lookups.set(ada.account, ['none', 'none']); transfers.set(ben.account, ['drop']);
+    await ok(approve(c, run)); await payments.kick(); await pass(); await payments.kick(); assert.deepEqual((await paymentsOf(run)).map((row) => row.status), ['queued', 'queued']);
+    await freeze(c, 'frozen'); await pass(); await payments.kick();
+    assert.equal((await paymentsOf(run, ada))[0].status, 'succeeded'); assert.ok((await slipOf(run, ada)).paid_at);
+    // Ben's never arrived: it is asked about after growing gaps, and sent once the wallet is open again.
+    const checks = async () => (await paymentsOf(run, ben))[0].checks, before = await checks(); await pass(); await payments.kick();
+    const [row] = await paymentsOf(run, ben); assert.deepEqual([row.status, row.checks, posts.length], ['queued', before + 1, 2]); assert.ok(+row.next_check_at > Date.now() + 30000);
+    await freeze(c, 'active'); assert.equal(await finish(run), 'paid'); assert.equal(posts.length, 3); await honest(c, run);
+    // Nor is the wallet called short by what this very payment took out of it.
+    const d = await company({ staff: 1, balance: NET + FEE }), [chi] = d.staff, other = await submitted(d);
+    transfers.set(chi.account, ['SUCCESS then drop']); lookups.set(chi.account, ['none', 'none']); await ok(approve(d, other)); assert.equal(await finish(other), 'paid');
+    assert.deepEqual(await told(d, 'run_held'), []); await honest(d, other);
+  });
+
+  test('a payroll still unfinished a day after approval is never silent, whatever the reason', async () => {
+    const dayLater = (run) => m.PayrollPayment.update({ approved_at: new Date(Date.now() - 86400001) }, { where: { run_id: run.id } });
+    const c = await company({ staff: 3 }), [ada, ben, chi] = c.staff, run = await submitted(c), code = await codeFor(c, run), { kick } = payments, mails = mailTo(operator).length;
+    payments.kick = async () => {}; try { await ok(c.at(`/runs/${run.id}/approve`, c.approver, { revision: run.revision, code })); } finally { payments.kick = kick; }
+    // Fairsure can't be reached, so nothing is sent and there is no other reason to give.
+    c.wallet.down = true; await payments.kick(); assert.deepEqual([(await rowOf(run)).hold_code, posts.length], [null, 0]);
+    await dayLater(run); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
+    assert.equal((await rowOf(run)).hold_code, 'unconfirmed'); assert.deepEqual(await told(c, 'run_held'), ids(c.preparer, c.approver)); await eventually(async () => mailTo(operator).length - mails, 1);
+    // It stops nothing: the rest is sent, and one that waits for a sign-off in the dashboard keeps it, without news every time.
+    c.wallet.down = false; transfers.set(ada.account, ['PENDING_APPROVAL']); for (let round = 0; round < 3; round += 1) { await payments.kick(); await pass(); }
+    assert.deepEqual([received(ben.account), received(chi.account), (await paymentsOf(run, ada))[0].status, (await rowOf(run)).hold_code], [ONCE, ONCE, 'pending', 'unconfirmed']);
+    assert.equal((await told(c, 'run_held')).length, 2); assert.equal(mailTo(operator).length - mails, 1); assert.equal((await actions(c)).filter((action) => action === 'run_held').length, 1);
+    become(records.get((await paymentsOf(run, ada))[0].reference), 'SUCCESS'); assert.equal(await finish(run), 'paid'); assert.deepEqual([(await rowOf(run)).hold_code, (await rowOf(run)).holds_told], [null, null]); await honest(c, run);
+    // Another hold already says why.
+    const d = await company({ staff: 1 }), other = await submitted(d); transfers.set(d.staff[0].account, ['puzzling', 'puzzling', 'puzzling']); await ok(approve(d, other)); await payments.kick(); await dayLater(other); await payments.kick();
+    assert.equal((await rowOf(other)).hold_code, 'refused'); assert.equal(await finish(other), 'paid');
+  });
+
+  test('two problems in one payroll are each told once, not at every look', async () => {
+    const c = await company({ staff: 2 }), [ada, ben] = c.staff, run = await submitted(c), mails = mailTo(operator).length;
+    transfers.set(ada.account, Array(9).fill('puzzling')); transfers.set(ben.account, ['wrong amount']); await ok(approve(c, run));
+    for (let round = 0; round < 4; round += 1) { await payments.kick(); await pass(); }
+    await m.PayrollWallet.update({ status: 'frozen' }, { where: { organization_id: c.id } }); for (let round = 0; round < 4; round += 1) { await payments.kick(); await pass(); }
+    assert.deepEqual((await m.AuditLog.findAll({ where: { organization_id: c.id, action: 'payroll.run_held' } })).map((row) => row.changes.code).sort(), ['record_mismatch', 'refused', 'wallet_frozen']);
+    assert.equal((await told(c, 'run_held')).length, 6); await wait(100); assert.equal(mailTo(operator).length - mails, 2);
+    await m.PayrollWallet.update({ status: 'active' }, { where: { organization_id: c.id } }); transfers.clear(); delete records.get((await paymentsOf(run, ben))[0].reference).lies; assert.equal(await finish(run), 'paid'); await honest(c, run);
+  });
+
+  test('nothing is sent for the first time to an account HR has replaced since approval', async () => {
+    const c = await company({ staff: 4 }), [ada, ben, chi, dan] = c.staff, run = await submitted(c), { kick } = payments, old = c.staff.map((user) => user.account);
+    transfers.set(dan.account, ['drop']);
+    // Dan's goes out and gets no answer; the others are still waiting when the accounts change.
+    const code = await codeFor(c, run); payments.kick = async () => {}; try { await ok(c.at(`/runs/${run.id}/approve`, c.approver, { revision: run.revision, code })); } finally { payments.kick = kick; }
+    const later = (users, at) => m.PayrollPayment.update({ next_check_at: at }, { where: { run_id: run.id, user_id: ids(...users) } });
+    await later([ada, ben, chi], new Date(Date.now() + 60000)); await payments.kick(); await account(c, ada); await account(c, dan);
+    await m.PayrollBankAccount.update({ status: 'replaced' }, { where: { organization_id: c.id, user_id: ben.user_id } });
+    // Chi's is being replaced at this very moment: the payment waits for that, and nobody waits for ever.
+    const deciding = await db.transaction(); await m.PayrollBankAccount.update({ status: 'replaced' }, { where: { organization_id: c.id, user_id: chi.user_id }, transaction: deciding });
+    await later([ada, ben, chi], new Date()); const paying = payments.kick(); await wait(300); await deciding.commit(); await paying;
+    assert.equal(await finish(run), 'part_paid');
+    for (const user of [ada, ben, chi]) { const [row] = await paymentsOf(run, user); assert.deepEqual([row.status, row.sent_at, row.failure_reason], ['failed', null, 'The bank account changed after this was approved. Pay them again to use the new one.'], user.first_name); }
+    assert.deepEqual([...old, ada.account, dan.account].map((number) => received(number)[0]), [0, 0, 0, 1, 0, 0], "Dan's keeps its account");
+    assert.deepEqual(posts.map((post) => [post.account, post.reference === posts[0].reference]), Array(2).fill([old[3], true])); await honest(c, run);
+    // Pay again takes the new accounts, with a second approval.
+    await account(c, ben); await account(c, chi); assert.equal(await finish((await ok(approve(c, await ok(again(c, run, [ada, ben, chi])))), run)), 'paid');
+    assert.deepEqual([ada, ben, chi].map((user) => received(user.account)), [ONCE, ONCE, ONCE]); await honest(c, run);
   });
 
   test('unfinished payments are looked at after growing gaps, up to an hour, and never given up', async () => {
