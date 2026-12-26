@@ -33,7 +33,9 @@ function addSheet(workbook, name, columns, rows) {
 function grouped(rows, key, sums, none) {
   const groups = new Map();
   for (const row of rows) { const id = row[key]?.toLowerCase() ?? ''; groups.set(id, [...groups.get(id) || [], row]); }
-  return [...groups].sort(([a], [b]) => !a - !b || a.localeCompare(b)).map(([, members]) => ({ group: members[0][key] ?? none, members: [...members].sort(byName), people: members.length, ...Object.fromEntries(sums.map((sum) => [sum, total(members, sum)])) }));
+  // Sorted first: a group is called what its first person by name wrote, whatever order the database answers in.
+  for (const members of groups.values()) members.sort(byName);
+  return [...groups].sort(([a], [b]) => !a - !b || a.localeCompare(b)).map(([, members]) => ({ group: members[0][key] ?? none, members, people: members.length, ...Object.fromEntries(sums.map((sum) => [sum, total(members, sum)])) }));
 }
 const REPORTS = {
   paye(workbook, rows) {
