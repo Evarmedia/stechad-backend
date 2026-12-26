@@ -542,7 +542,7 @@ else {
     Object.assign(wallets.get(ref), { balance: 98650.55, transactions: [row({ type: 'PAYOUT', status: 'PENDING', amount: 1000, fee: 25, balanceBefore: 99650, balanceAfter: null, narration: null }), row()] });
     const seen = await ok(client.wallet());
     const { transactions, opened_at, ...rest } = seen; assert.ok(opened_at);
-    assert.deepEqual(rest, { status: 'active', frozen_at: null, account: { bank_name: 'Fairsure MFB', account_number: wallets.get(ref).accountNumber }, tier: 'TIER_1', live: true, balance_minor: 9865055, spending: { restricted: false, limit_minor: 30000000, explanation: 'Keep no more than ₦300,000 in this wallet. Above that, FairsurePay stops payments from it.' }, deposit_charge: { rate_bp: 100, cap_minor: 35000 }, total: 2 });
+    assert.deepEqual(rest, { status: 'active', frozen_at: null, account: { bank_name: 'Fairsure MFB', account_number: wallets.get(ref).accountNumber }, withdrawal_account: { bank_name: 'Access Bank', account_number: ACCOUNT, account_name: 'KORA STUDIO & CO. LTD' }, tier: 'TIER_1', live: true, balance_minor: 9865055, spending: { restricted: false, limit_minor: 30000000, explanation: 'Keep no more than ₦300,000 in this wallet. Above that, FairsurePay stops payments from it.' }, deposit_charge: { rate_bp: 100, cap_minor: 35000 }, total: 2 });
     assert.deepEqual(transactions.map(({ id, ...each }) => each), [
       { type: 'payment', status: 'pending', amount_minor: 100000, charge_minor: 2500, balance_after_minor: null, narration: null, created_at: '2026-12-20T09:00:00.123Z' },
       { type: 'deposit', status: 'successful', amount_minor: 10000000, charge_minor: 35000, balance_after_minor: 9965000, narration: 'From Kora', created_at: '2026-12-20T09:00:00.123Z' }]);
@@ -641,7 +641,7 @@ else {
   test('STECHAD lists wallets by status from what is stored', async () => {
     const asked = calls.length, all = await ok(platform('/wallets?size=2', { as: viewer }));
     assert.equal(all.total, await m.PayrollWallet.count()); assert.equal(all.wallets.length, 2);
-    assert.deepEqual(Object.keys(all.wallets[0]).sort(), ['account_last4', 'bank_name', 'bank_side_pending', 'external_ref', 'freeze_reason', 'frozen_at', 'opened_at', 'organization', 'restricted', 'status', 'tier']);
+    assert.deepEqual(Object.keys(all.wallets[0]).sort(), ['account_last4', 'bank_name', 'bank_side_pending', 'external_ref', 'freeze_reason', 'frozen_at', 'legal_name', 'opened_at', 'organization', 'restricted', 'status', 'tier', 'withdrawal_account']);
     assert.equal((await ok(platform('/wallets?status=creating'))).total, 0); await refused(platform('/wallets?status=open'), 400, 'PAYROLL_STATUS_INVALID');
     assert.equal(calls.length, asked);
   });

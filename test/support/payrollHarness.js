@@ -27,7 +27,7 @@ async function start(url, name) {
   // ---- Fairsure ----
   // Each account number can be given what happens to its next transfers and lookups; the rest go through.
   const wallets = new Map(), records = new Map(), posts = [], transfers = new Map(), lookups = new Map();
-  const fairsure = { feeOf: (naira) => (naira <= 20000 ? 1000 : naira < 50000 ? 2500 : 5000) };
+  const fairsure = { name: 'KORA FOODS LIMITED', feeOf: (naira) => (naira <= 20000 ? 1000 : naira < 50000 ? 2500 : 5000) };
   const failure = (status, message) => ({ status, payload: { success: false, message } });
   const success = (data, status = 200) => ({ status, payload: { success: true, message: 'ok', data } });
   const broken = (how) => (['drop', 'silent'].includes(how) ? how : /^\d+$/.test(how) ? failure(Number(how), 'Something went wrong') : null);
@@ -56,7 +56,7 @@ async function start(url, name) {
   }
   function answer({ method, path, query, body }) {
     if (method === 'POST' && path === '/api/v1/payouts/single') return transfer(body);
-    if (path === '/api/v1/payouts/name-enquiry') return success({ valid: true, accountName: 'KORA FOODS LIMITED' });
+    if (path === '/api/v1/payouts/name-enquiry') return success({ valid: true, accountName: fairsure.name });
     if (path === '/api/v1/banks') return success([{ code: '000014', name: 'Access Bank' }, { code: '000013', name: 'GTBank' }]);
     if (path.startsWith('/api/v1/payouts/')) {
       const reference = path.split('/')[4], record = records.get(reference), account = record?.account ?? posts.find((post) => post.reference === reference)?.account, how = lookups.get(account)?.shift();
