@@ -1,16 +1,20 @@
 // /api/payroll/application and /api/payroll/wallet (docs/payroll.md, slice 3), added to the payroll router,
 // which signs people in and answers errors.
 const multer = require('multer');
+const { fail } = require('../services/billing/domain');
 const applications = require('../services/payroll/applications');
 const wallets = require('../services/payroll/wallets');
 
 // One file, held in memory; the service checks its real type from its first bytes.
 const file = multer({ storage: multer.memoryStorage(), limits: { fileSize: applications.MAX_FILE_BYTES, files: 1, fields: 5 } }).single('file');
-const receive = (req, res, next) => file(req, res, (error) => {
-  if (!error) return next();
-  const tooLarge = error.code === 'LIMIT_FILE_SIZE';
-  return res.status(tooLarge ? 413 : 400).json({ success: false, code: tooLarge ? 'PAYROLL_DOCUMENT_TOO_LARGE' : 'PAYROLL_DOCUMENT_INVALID', message: tooLarge ? 'Documents can be up to 5 MB' : 'Send one document in the "file" field' });
-});
+// Read inside the handler, so only people who may add a document can make the server hold one.
+async function upload(req, organizationId) {
+  await new Promise((resolve, reject) => { file(req, req.res, (error) => {
+    if (!error) return resolve();
+    return reject(error.code === 'LIMIT_FILE_SIZE' ? fail(413, 'PAYROLL_DOCUMENT_TOO_LARGE', 'Documents can be up to 5 MB') : fail(400, 'PAYROLL_DOCUMENT_INVALID', 'Send one document in the "file" field'));
+  }); });
+  return applications.upload(req, organizationId);
+}
 
 /**
  * @swagger
@@ -59,7 +63,7 @@ module.exports = (router, handle, lookupLimit) => {
   router.get('/application', handle(applicant, applications.view));
   router.put('/application', handle(applicant, applications.save));
   router.put('/application/withdrawal-account', lookupLimit, handle(applicant, applications.saveWithdrawalAccount));
-  router.post('/application/documents', receive, handle(applicant, applications.upload));
+  router.post('/application/documents', handle(applicant, upload));
   router.delete('/application/documents/:id', handle(applicant, applications.removeDocument));
   router.post('/application/submit', handle(applicant, applications.submit));
   router.post('/application/reopen', handle(applicant, applications.reopen));

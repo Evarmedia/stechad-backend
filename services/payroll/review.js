@@ -1,10 +1,10 @@
 // STECHAD's review of wallet applications (docs/payroll.md, slice 3). Approving opens the wallet at Fairsure,
 // and must survive a crash, a timeout and two people pressing it at once with one wallet as the result:
-//   1. commit a `creating` wallet row holding our own unique reference, claimed by this approval;
+//   1. commit a `creating` wallet row holding our own reference, claimed by this approval. The reference is made
+//      from the organization's ID, so even a wallet we lost track of answers to it and no second one can open;
 //   2. ask Fairsure, outside any transaction. A repeated reference or no clear answer: read it back by reference;
 //   3. commit the outcome. Open: approved, BVN and NIN erased. Refused: the row goes and the application
 //      stays submitted. Unclear: the row stays, and approving again starts by reading it back.
-const { randomUUID } = require('node:crypto');
 const db = require('../../config/database');
 const { fail } = require('../billing/domain');
 const { isUUID } = require('../tenantContext');
@@ -72,7 +72,7 @@ async function openDocument(req) {
 async function requireEligible(organizationId, transaction) {
   const { PayrollSettings, Organization } = models();
   if (!(await PayrollSettings.findByPk('platform', { transaction }))?.enabled) throw fail(403, 'PAYROLL_OFF', 'Payroll is off, so no wallets can be opened');
-  const organization = await Organization.findByPk(organizationId, { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) });
+  const organization = await Organization.findByPk(organizationId, { transaction });
   if (organization?.status !== 'active') throw fail(409, 'PAYROLL_ORGANIZATION_INACTIVE', 'This organization is not active, so it cannot get a wallet');
   if (!await applications.paidPlan(organizationId, transaction)) throw applications.paidPlanRequired();
 }
@@ -99,11 +99,16 @@ async function openWallet(application, reference, retry) {
     if (found) return found;
     await requireEligible(application.organization_id);
   }
-  let opened = null;
+  let opened = null, refusal = null;
   try {
     opened = await fairsure.createWallet({ ref: reference, company: application.legal_name, firstName: application.director_first_name, lastName: application.director_last_name, email: application.director_email, phone: application.director_phone, dateOfBirth: application.director_date_of_birth, ...identityOf(application) });
-  } catch (error) { if (error.code !== 'PAYROLL_PROVIDER_UNAVAILABLE') throw error; }
-  return opened || readBack();
+  } catch (error) {
+    // On a retry Fairsure may refuse because the first attempt got through, so a refusal is read back too.
+    if (error.code !== 'PAYROLL_PROVIDER_UNAVAILABLE') { if (!retry) throw error; refusal = error; }
+  }
+  const wallet = opened || await readBack();
+  if (!wallet && refusal) throw refusal;
+  return wallet;
 }
 async function approve(req) {
   const { id } = req.params, claim = new Date(Date.now() + CLAIM_MS);
@@ -117,7 +122,7 @@ async function approve(req) {
       await requireEligible(application.organization_id, transaction);
       identityOf(application);
     }
-    const row = wallet || await models().PayrollWallet.create({ organization_id: application.organization_id, external_ref: `stechad-${randomUUID()}`, approving_until: claim }, { transaction });
+    const row = wallet || await models().PayrollWallet.create({ organization_id: application.organization_id, external_ref: `stechad-${application.organization_id}`, approving_until: claim }, { transaction });
     await authorization.audit(req.identity, 'platform.payroll.application_approval_started', 'Organization', application.organization_id, { application_id: id, external_ref: row.external_ref }, transaction);
     return { application, reference: row.external_ref, retry: Boolean(wallet) };
   });

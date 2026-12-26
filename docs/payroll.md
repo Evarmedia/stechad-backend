@@ -55,7 +55,7 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_runs` | 2 | `period`, `status`, who created it, preparer and when submitted, who returned it, when and why, approver, `totals`, `hold_reason`, `revision`. One non-cancelled run per organization and period (partial unique index); a run past `draft` always has a preparer |
 | `payroll_payslips` | 2 | one per run and person, copied so later changes never reach it: `person` (name, job title, state, tax ID, pension provider and PIN, salary, rent, recurring items, dates), `settings` (split, pension on or off), `bank` (code, name, full account number, account name, or null), `calculation` (days, earnings, deductions, tax working with the rates' date), the totals as `*_minor` columns, and the preparer's edits `one_off_items`, `days_override`, `paid_outside`. `paid_at` is set by slice 4 when Fairsure confirms the transfer. `revision` |
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
-| `payroll_wallets` | 3 | one per organization: `external_ref` (unique, ours), Fairsure's wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed, who froze it, when and why, whether Fairsure confirmed the freeze, `revision` |
+| `payroll_wallets` | 3 | one per organization: `external_ref` (ours, made from the organization ID so an organization can never get two), Fairsure's wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed, who froze it, when and why, whether Fairsure confirmed the freeze, `revision` |
 | `payroll_payments` | 4 | see money rules; `kind` salary / withdrawal, `attempt`, `reference`, amount, fee, status, bank snapshot. Outlives a purge (`payslip_id` ON DELETE SET NULL) |
 | `payroll_application_documents` | 3 | one per application and kind: type, size, `object_name` in private storage under `organizations/<id>/payroll-application/`. Not in `stored_files`, so no HR role and no data export can open them |
 
@@ -184,7 +184,7 @@ Calls:
 - `POST /wallets/:organizationId/freeze { reason }` and `/unfreeze { reason }` → the wallet `row`. No open wallet: 404 `PAYROLL_WALLET_NOT_FOUND`.
   - Freezing stops our side first. `bank_side_pending: true` in the answer means Fairsure hasn't confirmed its side; freeze again to finish it. Deposits still arrive in a frozen wallet.
   - Unfreezing opens Fairsure's side first. If that fails it answers 502 `PAYROLL_PROVIDER_UNAVAILABLE` and the wallet stays frozen; 409 `PAYROLL_CHANGED` when someone froze it again meanwhile.
-  - Owners are emailed when the state changes, not on repeats. The reason stays with STECHAD: the email doesn't carry it.
+  - Owners are told by email and in the app when the state changes, not on repeats. The reason stays with STECHAD: the notice doesn't carry it.
 
 *Notices*: a new application emails everyone who can decide it (`platform.payroll.manage`). An approval or rejection reaches the submitter and the owners by email and in the app. BVN, NIN, dates of birth and account numbers are never in them.
 
