@@ -101,7 +101,7 @@ async function tell(organizationId, userIds, notice, transaction) {
   const owners = (await ownersOf(organizationId, transaction)).filter(({ user_id }) => userIds.includes(user_id) && !inApp.includes(user_id));
   if (owners.length) afterCommit(transaction, async () => {
     const { name } = await models().Organization.findByPk(organizationId, { attributes: ['name'] });
-    for (const owner of owners) await notices.email(owner, name, { subject: `${title}: ${name}`, heading: title, message, detail: 'Open the payroll wallet in your organization settings to see it.' }, notices.OWNERS_SCREEN);
+    for (const owner of owners) await notices.email(owner, name, { subject: `${title}: ${name}`, heading: title, message, detail: 'Open the payroll wallet in your organization settings to see it.' }, notices.ownersScreen(organizationId));
   });
 }
 const tellManagers = (row, notice, transaction) => tell(row.organization_id, [...new Set([row.asked_by_user_id, row.approved_by_user_id])], notice, transaction);

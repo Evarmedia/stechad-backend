@@ -29,7 +29,7 @@ Organizations pay their staff from a wallet at FairsurePay. STECHAD is the Fairs
 - Times carry no zone (`2026-12-25T09:56:31.254748`) and are Lagos time.
 - `POST /api/v1/payouts/single`: recipientAccountNumber, recipientBankCode, amount (naira), merchantReference, narration, externalUserRef. 201 returns status, fee, transactionId. Statuses: SUCCESS, PENDING, PENDING_APPROVAL, FAILED. `GET /api/v1/payouts/{merchantReference}`: 404 when unknown. Records carry `walletType` (`MERCHANT_SUB_USER`, or `MERCHANT_MAIN` for STECHAD's own wallet) and `externalUserRef`.
 - A repeated reference answers 409 `Transaction with reference '…' already processed.` before the amount limit, the balance, the wallet and its state are looked at, also when it comes from another wallet or twice at the same instant (tested 2026-12-26). Only the request's format is checked before it.
-- What a refused payout says, word for word (tested 2026-12-26). Any other words are a hold:
+- What a refused payout says, word for word (tested 2026-12-26). Any other words are a hold for a payroll; a withdrawal has failed on any refusal, and other words are STECHAD's to look at:
   - 400 `Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits`
   - 400 `Validation failed: recipientBankCode recipientBankCode is required`
   - 400 `Sub-user '…' is SUSPENDED. Outgoing payouts are suspended.`, or `is TERMINATED.` for a closed wallet
@@ -68,7 +68,7 @@ All carry `organization_id` and composite same-organization keys where they poin
 | `payroll_applications` | 3 | company, director, documents, encrypted identity, withdrawal account, consent, status, review |
 | `payroll_wallets` | 3 | one per organization: `external_ref` (ours, made from the organization ID so an organization can never get two), Fairsure's wallet ID, account number, bank, tier, restriction, `status` creating / active / frozen / closed, who froze it, when and why, whether Fairsure confirmed the freeze, `revision`. Outlives a purge, without who froze it and why: money may still be in it |
 | `payroll_payments` | 4 | see money rules; `kind` salary / withdrawal, `attempt`, `reference`, amount, fee, status, bank snapshot, Fairsure's transaction ID, failure reason, who approved, and when it was approved, sent and settled. The database refuses any change to the amount, the reference, the account or whose payment it is. Outlives a purge on its own (`run_id` and `payslip_id` ON DELETE SET NULL) |
-| `payroll_withdrawals` | 5 | one per withdrawal asked for: amount, `status` waiting / cancelled / approved, who asked and who approved, the payment that carries it out, `revision`. At most one unfinished per organization. The account isn't here while it waits: it is always the verified one of the application, copied to the payment on approval |
+| `payroll_withdrawals` | 5 | one per withdrawal asked for: amount, `status` waiting / cancelled / approved, who asked and who approved, the payment that carries it out, the problems people were told about (`holds_told`), `revision`. At most one unfinished per organization: one waiting by a partial unique index, one being sent by a check with the organization locked. The account isn't here while it waits: it is always the verified one of the application, copied to the payment on approval |
 | `payroll_application_documents` | 3 | one per application and kind: type, size, `object_name` in private storage under `organizations/<id>/payroll-application/`. Not in `stored_files`, so no HR role and no data export can open them |
 
 ## Calculation (`services/payroll/calculate.js`, pure, no database)
@@ -298,7 +298,7 @@ An organization without an open wallet is never asked about it. Payments that we
 
 *Payday reminder*: three days before payday and on the day, from 08:00 Lagos time, once each, in the app and by email to everyone with `prepare`, without amounts, at `/admin/payroll/runs`. Only while the switch is on, the plan includes payroll, the wallet is `active` and payday's month has no payroll that is submitted or further. Payday 31 (or 29, 30) is the last day of a shorter month.
 
-*Notices* about withdrawals, without amounts: one is asked for → everyone who may approve it, through either door, except the person asking; it is paid, failed, came back or is still not confirmed after a day → whoever asked and whoever approved. Each goes where that person can open it: with a payroll permission, while HR is open to them, in the app at `/admin/payroll/wallet`; an owner without that by email, with a link to `/organization/settings#payroll-wallet`. Nobody else is told.
+*Notices* about withdrawals, without amounts: one is asked for → everyone who may approve it, through either door, except the person asking; it is paid, failed, came back or is still not confirmed after a day → whoever asked and whoever approved. Each goes where that person can open it: with a payroll permission, while HR is open to them, in the app at `/admin/payroll/wallet`; an owner without that by email, with a link to `/organization/settings?organization=<organization id>#payroll-wallet`, which selects that organization first. The notice that STECHAD changed the company account links there too. Nobody else is told.
 
 ## Before launch
 

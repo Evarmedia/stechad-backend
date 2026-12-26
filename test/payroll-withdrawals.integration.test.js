@@ -37,6 +37,8 @@ else {
   const mailsTo = (user, subject) => h.sent.filter((mail) => mail.to === user.email && subject.test(mail.subject));
   async function eventually(check) { for (let i = 0; i < 100; i += 1) { if (check()) return; await new Promise((resolve) => { setTimeout(resolve, 20); }); } assert.ok(check()); }
   const worker = (die) => once(spawn(process.execPath, ['test/support/payrollWorker.js', url, h.schema, ...(die ? [die] : [])], { cwd: require('node:path').resolve(__dirname, '..'), stdio: ['ignore', 'ignore', 'inherit'] }), 'exit');
+  // It names the organization: the owner may have another one selected.
+  const ownersPage = (c) => `/organization/settings?organization=${c.id}#payroll-wallet`;
   const NEVER = [0, 0], ACCOUNT = (c) => ({ bank_name: 'GTBank', account_number: c.account, account_name: 'KORA FOODS LTD' });
 
   test('one person asks, another approves with a code, and the money goes to the verified account once', async () => {
@@ -45,7 +47,7 @@ else {
     assert.deepEqual(rest, { id: row.id, status: 'waiting', amount_minor: 10000000, fee_minor: null, account: ACCOUNT(c), asked_by: { user_id: c.preparer.user_id, name: 'Bola Ade' }, approved_by: null, approved_at: null, settled_at: null, failure_reason: null, revision: 0 });
     // Everyone who may approve is told where they can open it: in the app in HR, by email when they aren't in HR.
     assert.deepEqual(await notices(c, 'requested'), ids(c.owner, c.approver));
-    await eventually(() => mailsTo(pat, /Withdrawal to approve/).length === 1); assert.match(mailsTo(pat, /./)[0].replacements.link, /\/organization\/settings#payroll-wallet$/); assert.equal(mailsTo(c.owner, /Withdrawal/).length, 0);
+    await eventually(() => mailsTo(pat, /Withdrawal to approve/).length === 1); assert.ok(mailsTo(pat, /./)[0].replacements.link.endsWith(ownersPage(c))); assert.equal(mailsTo(c.owner, /Withdrawal/).length, 0);
 
     const seen = await h.ok(hr(c, c.approver, `/${row.id}/approval`));
     assert.deepEqual(seen, { withdrawal: row, fees_minor: 5000, total_minor: 10005000, balance_minor: 20000000, shortfall_minor: 0, blockers: [], may_approve: true, why_not: null });
@@ -84,7 +86,12 @@ else {
     const [{ data: row }] = two.filter((each) => each.status === 200), code = await codeFor(hr, c, c.approver, row), late = () => hr(c, c.approver, `/${row.id}/approve`, { revision: 0, code });
     for (const [change, blocker] of [[{ balance: 1000 }, 'wallet_short'], [{ balance: 300000000, down: true }, 'wallet_unreachable'], [{ down: false, status: 'SUSPENDED' }, 'wallet_restricted']]) { Object.assign(c.wallet, change); assert.equal((await h.refused(late(), 409, 'PAYROLL_WITHDRAWAL_BLOCKED')).blockers[0].code, blocker); }
     c.wallet.status = 'ACTIVE'; await m.PayrollWallet.update({ status: 'frozen' }, { where: { organization_id: c.id } }); assert.equal((await h.refused(late(), 409, 'PAYROLL_WITHDRAWAL_BLOCKED')).blockers[0].code, 'wallet_frozen');
-    await m.PayrollWallet.update({ status: 'active' }, { where: { organization_id: c.id } }); await h.ok(late()); await h.finish(c); assert.equal((await latest(c)).status, 'succeeded');
+    await m.PayrollWallet.update({ status: 'active' }, { where: { organization_id: c.id } });
+    // A payment that settles after the balance was read makes that balance old: the check under lock says no.
+    const codes = require('../services/confirmationCodes'), { consume } = codes;
+    codes.consume = async (input) => { await consume(input); await m.PayrollPayment.update({ settled_at: new Date() }, { where: { organization_id: c.id, status: 'succeeded' } }); };
+    try { assert.equal((await h.refused(late(), 409, 'PAYROLL_WITHDRAWAL_BLOCKED')).blockers[0].code, 'payments_unfinished'); } finally { codes.consume = consume; }
+    await approve(hr, c, c.approver, row); await h.finish(c); assert.equal((await latest(c)).status, 'succeeded');
   });
 
   test('the second person: another approver in HR, another owner through their own door', async () => {
@@ -102,7 +109,10 @@ else {
     await h.refused(own(c, owner, `/${mine.id}/approve`, { revision: 0, code }), 403, 'PAYROLL_OWN_WITHDRAWAL');
     // A code is for the person it was sent to, and for one withdrawal.
     await h.refused(own(c, pat, `/${mine.id}/approve`, { revision: 0, code }), 400, 'CONFIRMATION_CODE_INVALID');
-    const patsCode = await codeFor(own, c, pat, mine); await h.ok(own(c, pat, `/${mine.id}/cancel`, { revision: 0 }));
+    const patsCode = await codeFor(own, c, pat, mine); // The owners' door says when to try again and what is in the way, like HR's.
+    assert.ok((await h.refused(own(c, pat, `/${mine.id}/approval-code`, { revision: 0 }), 429, 'CONFIRMATION_CODE_RECENT')).retry_at);
+    c.wallet.down = true; assert.equal((await h.refused(own(c, pat, `/${mine.id}/approve`, { revision: 0, code: patsCode }), 409, 'PAYROLL_WITHDRAWAL_BLOCKED')).blockers[0].code, 'wallet_unreachable'); c.wallet.down = false;
+    await h.ok(own(c, pat, `/${mine.id}/cancel`, { revision: 0 }));
     const next = await h.ok(own(c, owner, '', { amount_minor: 1000 })); await h.refused(own(c, pat, `/${next.id}/approve`, { revision: 0, code: patsCode }), 400, 'CONFIRMATION_CODE_INVALID');
     assert.equal((await approve(own, c, pat, next)).approved_by.name, 'Pat Ner'); await h.finish(c); assert.deepEqual(h.received(c.account), [1, 1000]);
     // The second owner loses that role between the code and the approval: the check under lock says no.
@@ -289,7 +299,8 @@ else {
     await h.refused(change(account), 409, 'PAYROLL_WITHDRAWAL_UNFINISHED'); h.become(h.records.get((await paymentOf(sent)).reference), 'SUCCESS'); await h.finish(c);
     const changed = await h.ok(change(account)); assert.deepEqual([changed.legal_name, changed.withdrawal_account], ['Kora Foods Ltd', { bank_name: 'Access Bank', account_number: '7000000001', account_name: 'KORA FOODS LIMITED', name_differs: false }]);
     assert.deepEqual((await h.ok(platform('/wallets?size=100'))).wallets.find((each) => each.organization.organization_id === c.id).withdrawal_account, changed.withdrawal_account);
-    await eventually(() => mailsTo(c.owner, /withdrawal account was changed/).length === 1); assert.match(mailsTo(c.owner, /withdrawal account/)[0].replacements.link, /#payroll-wallet$/);
+    await eventually(() => mailsTo(c.owner, /withdrawal account was changed/).length === 1); assert.ok(mailsTo(c.owner, /withdrawal account/)[0].replacements.link.endsWith(ownersPage(c)));
+    assert.equal((await m.Notification.findOne({ where: { organization_id: c.id, title: 'Withdrawal account changed' } })).action_url, ownersPage(c));
     const [entry] = await m.IdentityAuditLog.findAll({ where: { action: 'platform.payroll.withdrawal_account_changed', target_id: c.id } }); assert.match(entry.changes.reason, /Access Bank/); assert.equal(await m.AuditLog.count({ where: { organization_id: c.id, action: 'payroll.withdrawal_account_changed' } }), 1);
     // The earlier one keeps saying where it went; the next goes to the new account.
     assert.equal((await latest(c)).account.account_number, c.account); await approved(c); await h.finish(c); assert.deepEqual([h.received('7000000001'), h.received(c.account)[0]], [[1, 10000000], 1]); assert.equal(h.posts.at(-1).bank, '000014');
@@ -298,11 +309,11 @@ else {
 
   test('an erased organization loses its withdrawals and keeps their payments, which are never sent or looked up', async () => {
     const c = await h.company({ staff: 0, balance: 10005000 }), row = await approved(c), payment = await paymentOf(row); await h.finish(c);
-    const next = await m.PayrollPayment.create({ organization_id: c.id, kind: 'withdrawal', reference: 'WDR-orphan-of-an-erased-one', amount_minor: 1000, bank: payment.bank, approved_at: new Date(), next_check_at: new Date(0) });
+    const next = await m.PayrollPayment.create({ organization_id: c.id, kind: 'withdrawal', reference: 'WDR-orphan-of-an-erased-one', amount_minor: 1000, bank: payment.bank, approved_at: new Date(), sent_at: new Date(), next_check_at: new Date(0) });
     c.wallet.balance = 5000000; h.posts.length = 0;
     await m.Organization.update({ status: 'archived', purge_after: new Date(Date.now() - 1000) }, { where: { organization_id: c.id } }); assert.equal(await require('../services/organizationPurge').runDue(), 1);
     assert.deepEqual([await m.PayrollWithdrawal.count({ where: { organization_id: c.id } }), await m.PayrollPayment.count({ where: { organization_id: c.id } })], [0, 2]);
-    await payments.kick(); await next.reload(); assert.deepEqual([next.status, next.checks, h.posts.length], ['queued', 0, 0]);
+    await payments.kick(); await next.reload(); assert.deepEqual([next.status, next.checks, next.claimed_until, h.posts.length], ['queued', 0, null, 0]);
   });
 
   test('no amount or account number reaches notices, emails, audits or codes, and the database keeps the rules', async () => {
