@@ -1,8 +1,9 @@
 // Withdrawals: money going back from an organization's wallet to the company account STECHAD verified, and nowhere
 // else (docs/payroll.md, "Withdrawals"). This decides what may leave; payments.js sends it, as it sends salaries.
 // Two doors lead here, so that money can always get out:
-//   HR's, for people with a payroll permission. The second person is another approver, as for a payroll;
-//   the owners', open whatever happened to the plan, HR or payroll. The second person is another owner.
+//   HR's, for people with a payroll permission;
+//   the owners', open whatever happened to the plan, HR or payroll.
+// Whoever asked never approves through either while somebody else could through one of them.
 const { randomUUID } = require('node:crypto');
 const db = require('../../config/database');
 const { fail } = require('../billing/domain');
@@ -34,13 +35,28 @@ async function ownersOf(organizationId, transaction) {
   const rows = await OrganizationMembership.findAll({ where: { organization_id: organizationId, status: 'active', membership_role: 'owner' }, include: [{ model: User, as: 'user', required: true, attributes: ['user_id', 'email', 'first_name'], where: { is_active: true } }], transaction });
   return rows.map((row) => row.user);
 }
-// Who comes in, whether they may approve, and whether they may approve their own because nobody else can.
+// Of these people, the ones HR is open to now. The check is in a savepoint, so one that breaks leaves the transaction
+// around it whole. `broken` says what an error other than a no means; without it, it is thrown.
+async function openTo(organizationId, userIds, transaction, broken = (error) => { throw error; }) {
+  const open = [];
+  for (const userId of userIds) {
+    const check = (inside) => require('../productAccess').requireHRAccess({ userId, organizationId, transaction: inside });
+    await (transaction ? db.transaction({ transaction }, check) : check()).then(() => open.push(userId), (error) => { if (error.status !== 403) broken(error); });
+  }
+  return open;
+}
+// Who could approve a withdrawal this person asked for, right now, and through which door.
+async function othersOf(organizationId, askerId, transaction) {
+  const inHR = await openTo(organizationId, await access.holdersOf(organizationId, ['approve'], askerId, transaction), transaction);
+  const owners = (await ownersOf(organizationId, transaction)).map((owner) => owner.user_id).filter((userId) => userId !== askerId && !inHR.includes(userId));
+  return { inHR, owners };
+}
+// Who comes in, and whether they may approve.
 const fromHR = (req) => {
   const { organizationId } = req.tenant, { user } = req;
   return {
     user, organizationId, statuses: ['active'], forbidden: 'You need permission to approve payroll',
     mayApprove: async (transaction) => (await access.rights(req, transaction)).can_approve,
-    alone: (transaction) => access.ownerAlone(organizationId, user.user_id, ['approve'], transaction),
   };
 };
 const asOwner = (req) => {
@@ -48,7 +64,6 @@ const asOwner = (req) => {
   return {
     user, organizationId, statuses: ['active', 'deactivated'], forbidden: 'Only organization owners can do this',
     mayApprove: async (transaction) => (await ownersOf(organizationId, transaction)).some((owner) => owner.user_id === user.user_id),
-    alone: async (transaction) => (await ownersOf(organizationId, transaction)).length === 1,
   };
 };
 async function requireAsker(req) {
@@ -92,11 +107,10 @@ const COPY = {
 };
 // In the app for people who can open the wallet in HR. Owners who can't get an email that leads to their own page.
 async function tell(organizationId, userIds, notice, transaction) {
-  const { title, message } = COPY[notice], holders = await access.holdersOf(organizationId, ['prepare', 'approve'], null, transaction), inApp = [];
-  for (const userId of userIds.filter((one) => holders.includes(one))) {
-    const open = await require('../productAccess').requireHRAccess({ userId, organizationId, transaction }).then(() => true, (error) => { if (error.status !== 403) throw error; return false; });
-    if (open) inApp.push(userId);
-  }
+  // An owner who can only prepare in HR has to approve through their own door, so that is where they are sent.
+  const { title, message } = COPY[notice], holders = await access.holdersOf(organizationId, notice === 'requested' ? ['approve'] : ['prepare', 'approve'], null, transaction);
+  // Money may have moved: whatever is wrong with the plan or HR, that is still recorded.
+  const inApp = await openTo(organizationId, userIds.filter((one) => holders.includes(one)), transaction, (error) => console.error('Payroll notice: HR access not checked:', error.name, error.message));
   await access.notify(organizationId, inApp, { title, message, path: notices.SCREEN, kind: `payroll.withdrawal_${notice}` }, transaction);
   const owners = (await ownersOf(organizationId, transaction)).filter(({ user_id }) => userIds.includes(user_id) && !inApp.includes(user_id));
   if (owners.length) afterCommit(transaction, async () => {
@@ -128,7 +142,7 @@ async function requireNone(organizationId, transaction) {
 // What withdrawing this much takes, and what is in the way. `wallet` is what `wallets.state` said from `since` on.
 async function assess(organizationId, amount_minor, wallet, { since, transaction } = {}) {
   const total_minor = payments.withFees([amount_minor]), blockers = [], block = ({ code, message }) => blockers.push({ code, message, people: [] });
-  if (await payments.unfinished(organizationId, transaction, since)) block({ code: 'payments_unfinished', message: 'Payments of this organization are still being made. Wait until they are done, then try again.' });
+  if (await payments.unfinished(organizationId, transaction, since)) block({ code: 'payments_unfinished', message: await payments.whyUnfinished(organizationId, transaction) });
   const problem = payments.walletProblem(wallet, total_minor);
   if (problem) block(problem.code === 'wallet_short' ? { code: problem.code, message: "The wallet doesn't hold enough for this amount and FairsurePay's fee. Ask for a smaller amount." } : problem);
   return { total_minor, blockers };
@@ -149,8 +163,8 @@ async function ask(door, input) {
     await requireNone(organizationId, transaction);
     const row = await models().PayrollWithdrawal.create({ organization_id: organizationId, amount_minor, asked_by_user_id: user.user_id, asked_at: new Date() }, { transaction });
     await audit(user, row, 'requested', transaction);
-    const approvers = [...await access.holdersOf(organizationId, ['approve'], null, transaction), ...(await ownersOf(organizationId, transaction)).map((owner) => owner.user_id)];
-    await tell(organizationId, [...new Set(approvers)].filter((userId) => userId !== user.user_id), 'requested', transaction);
+    const { inHR, owners } = await othersOf(organizationId, user.user_id, transaction);
+    await tell(organizationId, [...inHR, ...owners], 'requested', transaction);
     return row;
   }));
 }
@@ -168,10 +182,15 @@ const change = (door, id, input, action) => db.transaction(async (transaction) =
   await lockOrganization(door, transaction);
   return action(await waiting(door, id, runs.seen(input), { transaction, lock: transaction.LOCK.UPDATE }), transaction);
 });
+// Why this person may not approve it, with who can, or null.
 async function whyNot(door, row, transaction) {
-  if (!await door.mayApprove(transaction)) return { code: 'PAYROLL_FORBIDDEN', message: door.forbidden };
-  if (row.asked_by_user_id !== door.user.user_id || await door.alone(transaction)) return null;
-  return { code: 'PAYROLL_OWN_WITHDRAWAL', message: 'You asked for this withdrawal, so someone else must approve it' };
+  const allowed = await door.mayApprove(transaction), own = row.asked_by_user_id === door.user.user_id;
+  if (allowed && !own) return null;
+  const { inHR, owners } = await othersOf(door.organizationId, row.asked_by_user_id, transaction), nobody = !inHR.length && !owners.length;
+  if (allowed && nobody) return null;
+  const named = await people.names([...inHR, ...owners], transaction), or = new Intl.ListFormat('en-GB', { type: 'disjunction' });
+  const where = [[inHR, 'Payroll'], [owners, 'Organization settings']].filter(([ids]) => ids.length).map(([ids, place]) => `${or.format(ids.map((id) => named.get(id).name).sort())} can approve it in ${place}.`).join(' ');
+  return { code: allowed ? 'PAYROLL_OWN_WITHDRAWAL' : 'PAYROLL_FORBIDDEN', message: `${allowed ? 'You asked for this withdrawal, so someone else must approve it' : door.forbidden}${nobody ? '' : `. ${where}`}` };
 }
 async function requireApprover(door, row, transaction) {
   const refused = await whyNot(door, row, transaction);

@@ -94,19 +94,28 @@ else {
     await approve(hr, c, c.approver, row); await h.finish(c); assert.equal((await latest(c)).status, 'succeeded');
   });
 
-  test('the second person: another approver in HR, another owner through their own door', async () => {
+  test('the second person: whoever asked needs somebody else, through either door, unless there is nobody', async () => {
     const c = await h.company({ staff: 1 }), { owner, preparer, approver, staff: [ada] } = c, row = await h.ok(hr(c, preparer, '', { amount_minor: 1000 }));
     // Who may do what in HR.
     for (const [as, path, body] of [[ada, '', undefined], [ada, '', { amount_minor: 1000 }], [approver, '', { amount_minor: 1000 }], [ada, `/${row.id}/approval`, undefined], [ada, `/${row.id}/cancel`, { revision: 0 }]]) await h.refused(hr(c, as, path, body), 403, 'PAYROLL_FORBIDDEN');
     for (const [path, body] of [['approval-code', { revision: 0 }], ['approve', { revision: 0, code: '123456' }]]) await h.refused(hr(c, preparer, `/${row.id}/${path}`, body), 403, 'PAYROLL_FORBIDDEN');
-    assert.deepEqual([(await h.ok(hr(c, preparer, `/${row.id}/approval`))).why_not.code], ['PAYROLL_FORBIDDEN']); await h.ok(hr(c, preparer, `/${row.id}/cancel`, { revision: 0 }));
-    // An owner who asked needs the other approver, and stands in only when there is none.
-    const mine = await h.ok(hr(c, owner, '', { amount_minor: 1000 })); await h.refused(hr(c, owner, `/${mine.id}/approval-code`, { revision: 0 }), 403, 'PAYROLL_OWN_WITHDRAWAL');
-    assert.equal((await h.ok(hr(c, owner, `/${mine.id}/approval`))).why_not.code, 'PAYROLL_OWN_WITHDRAWAL');
-    // Their own door has another rule: the only owner is alone there, and with a second owner no longer.
-    assert.equal((await h.ok(own(c, owner, `/${mine.id}/approval`))).may_approve, true);
-    const code = await codeFor(own, c, owner, mine), pat = await partner(c);
+    assert.deepEqual((await h.ok(hr(c, preparer, `/${row.id}/approval`))).why_not, { code: 'PAYROLL_FORBIDDEN', message: 'You need permission to approve payroll. Kemi Cole or Olu Owner can approve it in Payroll.' }); await h.ok(hr(c, preparer, `/${row.id}/cancel`, { revision: 0 }));
+    // An owner who asked needs the approver through their own door too, and is told who that is.
+    const mine = await h.ok(hr(c, owner, '', { amount_minor: 1000 })), why = async (door) => { const seen = await h.ok(door(c, owner, `/${mine.id}/approval`)); assert.equal(seen.may_approve, !seen.why_not); return seen.why_not; }, OWN = 'You asked for this withdrawal, so someone else must approve it. ';
+    const only = async (message) => { for (const door of [hr, own]) { assert.deepEqual(await why(door), { code: 'PAYROLL_OWN_WITHDRAWAL', message: OWN + message }); assert.equal((await h.refused(door(c, owner, `/${mine.id}/approval-code`, { revision: 0 }), 403, 'PAYROLL_OWN_WITHDRAWAL')).message, OWN + message); } };
+    await only('Kemi Cole can approve it in Payroll.'); assert.deepEqual(await notices(c, 'requested'), ids(owner, approver, approver));
+    // The approver can't sign in any more, then HR is closed to everyone: nobody is left, and the owner stands in.
+    const access = require('../services/productAccess'), { requireHRAccess } = access, active = (is_active) => m.User.update({ is_active }, { where: { user_id: approver.user_id } });
+    await active(false); for (const door of [hr, own]) assert.equal(await why(door), null); await active(true);
+    const plan = (status) => m.BillingSubscription.update({ status }, { where: { organization_id: c.id } }), { status: paid } = await m.BillingSubscription.findOne({ where: { organization_id: c.id } }); await plan('suspended'); assert.equal(await why(own), null);
+    const code = await codeFor(own, c, owner, mine); await plan(paid); await only('Kemi Cole can approve it in Payroll.');
+    // HR is open again by the time of the approval: the code no longer helps. And not knowing is no reason to let them.
     await h.refused(own(c, owner, `/${mine.id}/approve`, { revision: 0, code }), 403, 'PAYROLL_OWN_WITHDRAWAL');
+    access.requireHRAccess = async (input) => { if (input.userId === approver.user_id) throw new Error('billing is broken'); return requireHRAccess(input); };
+    try { assert.equal((await own(c, owner, `/${mine.id}/approve`, { revision: 0, code })).status, 500); } finally { access.requireHRAccess = requireHRAccess; }
+    // With a second owner there are two who can, each where they can. When the approver can't sign in, that owner is left.
+    const pat = await partner(c); await only('Kemi Cole can approve it in Payroll. Pat Ner can approve it in Organization settings.');
+    await active(false); await only('Pat Ner can approve it in Organization settings.');
     // A code is for the person it was sent to, and for one withdrawal.
     await h.refused(own(c, pat, `/${mine.id}/approve`, { revision: 0, code }), 400, 'CONFIRMATION_CODE_INVALID');
     const patsCode = await codeFor(own, c, pat, mine); // The owners' door says when to try again and what is in the way, like HR's.
@@ -119,8 +128,22 @@ else {
     const last = await h.ok(own(c, owner, '', { amount_minor: 1000 })), lastCode = await codeFor(own, c, pat, last), codes = require('../services/confirmationCodes'), { consume } = codes;
     codes.consume = async (input) => { await consume(input); await m.OrganizationMembership.update({ membership_role: 'member' }, { where: { organization_id: c.id, user_id: pat.user_id } }); };
     try { await h.refused(own(c, pat, `/${last.id}/approve`, { revision: 0, code: lastCode }), 403, 'PAYROLL_FORBIDDEN'); } finally { codes.consume = consume; }
-    await approve(own, c, owner, last); await h.finish(c); assert.equal(h.received(c.account)[0], 2);
+    await approve(own, c, owner, last); await h.finish(c); assert.equal(h.received(c.account)[0], 2); await active(true);
     assert.equal((await m.AuditLog.findAll({ where: { organization_id: c.id, action: 'payroll.withdrawal_approved' } })).filter((entry) => entry.changes.alone).length, 1);
+  });
+
+  test('whoever can approve is told where they can: an owner who only prepares in HR by email', async () => {
+    const c = await h.company({ staff: 0 }), pat = await h.identity('Pat', 'Ner'); await h.hire(c, pat, await h.custom(c, 'officer2', ['hr.staff', 'hr.payroll.prepare']), 'owner');
+    const row = await h.ok(hr(c, c.owner, '', { amount_minor: 1000 })); assert.deepEqual(await notices(c, 'requested'), ids(c.approver)); await eventually(() => mailsTo(pat, /Withdrawal to approve/).length === 1);
+    await h.refused(hr(c, pat, `/${row.id}/approval-code`, { revision: 0 }), 403, 'PAYROLL_FORBIDDEN'); await approve(own, c, pat, row); await h.finish(c); assert.equal((await latest(c)).status, 'succeeded');
+  });
+
+  test('whatever breaks while people are told, a withdrawal that went out is recorded', async () => {
+    const c = await h.company({ staff: 0 }), access = require('../services/productAccess'), { requireHRAccess } = access; await approved(c);
+    // A failed query would undo everything in its transaction.
+    access.requireHRAccess = async ({ transaction }) => { await h.db.query('SELECT broken', { transaction }); };
+    try { await payments.kick(); } finally { access.requireHRAccess = requireHRAccess; }
+    assert.deepEqual([(await latest(c)).status, h.received(c.account)[0], await notices(c, 'succeeded')], ['succeeded', 1, []]);
   });
 
   test("another organization's withdrawals and wallet are out of reach, through both doors and for STECHAD's guests", async () => {
@@ -232,7 +255,9 @@ else {
 
   test('"everything" that went out leaves the wallet short, which is no reason to call it failed', async () => {
     const c = await h.company({ staff: 0, balance: 5000000 }); h.posts.length = 0; const row = await lost(c, { everything: true }); assert.equal(c.wallet.balance, 0);
-    await stays(c, row); assert.ok(h.posts.length > 1 && h.posts.slice(1).every((post) => post.repeated)); assert.equal((await latest(c)).status, 'sending'); await foundAtLast(c, row);
+    await stays(c, row); assert.ok(h.posts.length > 1 && h.posts.slice(1).every((post) => post.repeated)); assert.equal((await latest(c)).status, 'sending');
+    // Waiting doesn't help whoever wants to close the organization.
+    assert.match((await h.refused(h.call(`/organizations/${c.id}/deactivate`, { as: c.owner, body: { confirmation: `deactivate ${c.organization.slug}` } }), 409, 'PAYROLL_PAYMENTS_UNFINISHED')).message, /hasn't confirmed a withdrawal.*Contact STECHAD support/); await foundAtLast(c, row);
   });
 
   test("a refusal proves nothing once Fairsure said it knows the reference, nor in words we don't know", async () => {
@@ -310,8 +335,8 @@ else {
   });
 
   test('money can always get out: payroll off, the plan lapsed, nobody in HR, the organization deactivated', async () => {
-    const c = await h.company({ staff: 0 }), out = async (door, asker, approver) => { const row = await h.ok(door(c, asker, '', { amount_minor: 1000 })); await approve(door, c, approver, row); await h.finish(c); assert.equal((await latest2()).status, 'succeeded'); }, latest2 = async () => (await h.ok(own(c, c.owner))).withdrawals[0];
-    await h.switchTo(false); try { await out(hr, c.preparer, c.approver); await out(own, c.owner, c.owner); } finally { await h.switchTo(true); }
+    const c = await h.company({ staff: 0 }), out = async (door, asker, approver, theirs = door) => { const row = await h.ok(door(c, asker, '', { amount_minor: 1000 })); await approve(theirs, c, approver, row); await h.finish(c); assert.equal((await latest2()).status, 'succeeded'); }, latest2 = async () => (await h.ok(own(c, c.owner))).withdrawals[0];
+    await h.switchTo(false); try { await out(hr, c.preparer, c.approver); await out(own, c.owner, c.approver, hr); } finally { await h.switchTo(true); }
     // The plan ends: HR is closed to everyone, and the owner is told by email where to look instead.
     await m.BillingSubscription.update({ status: 'suspended' }, { where: { organization_id: c.id } }); const told = await notices(c, 'succeeded');
     assert.equal((await hr(c, c.preparer)).status, 403); await out(own, c.owner, c.owner); await eventually(() => mailsTo(c.owner, /Withdrawal paid/).length === 1); assert.deepEqual(await notices(c, 'succeeded'), told);
