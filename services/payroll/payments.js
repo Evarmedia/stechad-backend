@@ -206,8 +206,8 @@ async function apply(claimed, externalRef, outcome) {
       await hold(run, { code: refused === 'wallet_suspended' ? 'wallet_restricted' : refused }, transaction);
     } else if (outcome.notSent) await save({ ...unsent, ...later(payment) });
     else if (outcome.absent && payment.status === 'sending') await save({ ...unsent, next_check_at: new Date() });
-    // Fairsure accepted it and now has no record. It is never sent again: people have to look.
-    else if (outcome.absent && payment.status === 'pending') await stuck('record_mismatch');
+    // Fairsure had it and now has no record: people have to look. One it accepted is never sent again.
+    else if (outcome.missing || (outcome.absent && payment.status === 'pending')) await stuck('record_mismatch');
     else if (outcome.absent) await save(dayAfter(payment.settled_at));
     else await save(later(payment));
   });
@@ -236,7 +236,7 @@ async function send(payment, externalRef) {
   const record = await lookUp(payment.reference);
   if (record) return { record };
   // No record right after an unclear answer proves nothing, because the first try may still be on its way in. It is looked up again later.
-  return record === null && answer.refused ? { refused: answer.refused } : {};
+  return record === null ? { refused: answer.refused, missing: answer.repeated } : {};
 }
 
 // ---- The worker ----
