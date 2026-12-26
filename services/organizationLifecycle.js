@@ -106,10 +106,17 @@ const PURGE_DAYS = 30;
 const codes = () => require('./confirmationCodes');
 
 async function requestDeletionCode(actor, organizationId, { confirmation } = {}) {
-  const issued = await sequelize.transaction(async (transaction) => {
+  const check = async (transaction) => {
     const row = await lockOwned(actor, organizationId, transaction);
     if (row.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
     confirm(confirmation, phrase('delete', row));
+    return row;
+  };
+  await check();
+  // Nobody should get a code they can't use.
+  await payroll().requireEmpty(organizationId);
+  const issued = await sequelize.transaction(async (transaction) => {
+    const row = await check(transaction);
     const { code, expires_at } = await codes().issue({ purpose: DELETION, user: actor, organizationId, transaction });
     await audit(actor, organizationId, 'organization.deletion_code_sent', organizationId, {}, transaction);
     return { row, code, expires_at };

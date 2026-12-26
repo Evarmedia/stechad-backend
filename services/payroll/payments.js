@@ -66,6 +66,20 @@ const unfinished = (organizationId, transaction, since = null) => {
   const { Op } = require('sequelize');
   return models().PayrollPayment.count({ where: { organization_id: organizationId, [Op.or]: [{ status: UNFINISHED }, ...(since ? [{ approved_at: { [Op.gte]: since } }, { settled_at: { [Op.gte]: since } }] : [])] }, transaction });
 };
+// What to tell whoever has to wait for them. Waiting is not enough while a payroll is on hold, and most holds only STECHAD can end.
+async function whyUnfinished(organizationId, transaction) {
+  const { PayrollRun, PayrollWithdrawal, PayrollPayment } = models(), where = { organization_id: organizationId };
+  const run = await PayrollRun.findOne({ where: { ...where, status: 'paying' }, attributes: ['period', 'hold_code', 'hold_reason'], transaction });
+  if (run?.hold_code) {
+    const support = run.hold_code === 'wallet_short' || run.hold_reason.includes('STECHAD support') ? '' : ' Contact STECHAD support.';
+    return `The payroll for ${runs.monthName(run.period)} is ${run.hold_code === 'unconfirmed' ? 'still being paid' : 'on hold'}. ${run.hold_reason}${support}`;
+  }
+  if (run) return `The payroll for ${runs.monthName(run.period)} is still being paid. Wait until it is done, then try again.`;
+  const sending = await PayrollPayment.findOne({ where: { ...where, kind: 'withdrawal', status: UNFINISHED }, attributes: ['payment_id'], transaction });
+  const withdrawal = sending && await PayrollWithdrawal.findOne({ where: { payment_id: sending.payment_id }, attributes: ['holds_told'], transaction });
+  if (withdrawal?.holds_told?.length) return "FairsurePay hasn't confirmed a withdrawal from the payroll wallet. STECHAD is looking into it. Contact STECHAD support.";
+  return 'Payments of this organization are still being made. Wait until they are done, then try again.';
+}
 
 // ---- Holds ----
 const REFUSED = {
@@ -444,4 +458,4 @@ async function webhook(raw, headers) {
   if (woken) void kick();
 }
 
-module.exports = { UNFINISHED, withFees, most, walletProblem, sameAccount, unfinished, updateRun, kick, startScheduler, webhook };
+module.exports = { whyUnfinished, UNFINISHED, withFees, most, walletProblem, sameAccount, unfinished, updateRun, kick, startScheduler, webhook };

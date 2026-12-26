@@ -45,6 +45,34 @@ else {
     c.wallet.balance = 0; await h.ok(remove(c, code)); assert.equal(await statusOf(c), 'archived');
   });
 
+  test('a payroll on hold: closing, withdrawing and the next payroll say why, and who can end it', async () => {
+    const c = await h.company({ staff: 1, balance: 60000000 }), [ada] = c.staff, payments = require('../services/payroll/payments'), run = await h.submitted(c), next = await h.submitted(c, '2027-01'), { kick } = payments;
+    const says = async (expected) => {
+      assert.match((await h.refused(deactivate(c), 409, 'PAYROLL_PAYMENTS_UNFINISHED')).message, expected);
+      const { blockers } = await h.refused(c.at('/withdrawals', c.preparer, { amount_minor: 1000 }), 409, 'PAYROLL_WITHDRAWAL_BLOCKED'); assert.match(blockers.find((each) => each.code === 'payments_unfinished').message, expected);
+      assert.match((await h.ok(c.at(`/runs/${next.id}/approval`, c.approver))).blockers.find((each) => each.code === 'payments_unfinished').message, expected);
+    };
+    payments.kick = async () => {}; try { await h.approve(c, run); } finally { payments.kick = kick; }
+    await says(/^The payroll for December 2026 is still being paid\. Wait until it is done, then try again\.$/);
+    await h.switchTo(false); try { await kick(); assert.match((await h.refused(deactivate(c), 409, 'PAYROLL_PAYMENTS_UNFINISHED')).message, /^The payroll for December 2026 is on hold\. STECHAD has switched payroll off .* Contact STECHAD support\.$/); } finally { await h.switchTo(true); }
+    // Adding money ends this one, so nobody is sent to STECHAD.
+    c.wallet.balance = 0; await kick(); await says(/ is on hold\. The wallet is ₦[\d,.]+ short, .*send a little more\.$/);
+    c.wallet.balance = 60000000; h.transfers.set(ada.account, ['PENDING']); await m.PayrollPayment.update({ next_check_at: new Date() }, { where: { organization_id: c.id } }); await kick();
+    const record = [...h.records.values()].at(-1), { minor } = record; record.minor = 100; await m.PayrollPayment.update({ next_check_at: new Date() }, { where: { organization_id: c.id } }); await kick();
+    await says(/ is on hold\. FairsurePay's record of a payment doesn't match ours\..* Contact STECHAD support\.$/);
+    record.minor = minor; h.become(record, 'SUCCESS'); await h.finish(c); assert.equal((await h.slipOf(run, ada)).paid_at !== null, true);
+  });
+
+  test('no code to delete an organization is sent while it would be of no use', async () => {
+    const c = await h.company({ staff: 0, balance: 0 }), ask = (confirmation = `delete ${c.organization.slug}`, as = c.owner) => h.call(`/organizations/${c.id}/deletion-code`, { as, body: { confirmation } }), sent = () => h.sent.filter((mail) => mail.to === c.owner.email && mail.replacements.code).length;
+    c.wallet.balance = 20000; await h.refused(ask(), 409, 'ORGANIZATION_NOT_DEACTIVATED'); c.wallet.balance = 0; await h.ok(deactivate(c)); c.wallet.balance = 20000;
+    await h.refused(ask('delete it'), 400, 'CONFIRMATION_MISMATCH'); await h.refused(ask(undefined, c.preparer), 403, 'MEMBERSHIP_UNAVAILABLE');
+    assert.match((await h.refused(ask(), 409, 'PAYROLL_WALLET_NOT_EMPTY')).message, /Withdraw it/); c.wallet.down = true; await h.refused(ask(), 502, 'PAYROLL_PROVIDER_UNAVAILABLE'); c.wallet.down = false;
+    const [payment] = await m.PayrollPayment.bulkCreate([{ organization_id: c.id, kind: 'withdrawal', reference: 'WDR-still-on-its-way', amount_minor: 1000, bank: { bank_code: '000013', account_number: c.account }, approved_at: new Date(), sent_at: new Date(), next_check_at: new Date(Date.now() + 3600000) }]);
+    c.wallet.balance = 0; await h.refused(ask(), 409, 'PAYROLL_PAYMENTS_UNFINISHED'); await payment.update({ status: 'failed', settled_at: new Date(), failure_reason: 'No' });
+    assert.equal(sent(), 0); assert.equal(await m.ConfirmationCode.count({ where: { organization_id: c.id } }), 0); await h.ok(ask()); assert.equal(sent(), 1);
+  });
+
   test('an erased organization keeps its payments, and its wallet is closed as soon as Fairsure does it', async () => {
     const c = await h.company({ staff: 1, balance: h.NET + h.FEE }), run = await h.submitted(c); await h.approve(c, run); await h.finish(c);
     const { setWalletStatus } = require('../services/payroll/fairsure'), fairsure = require('../services/payroll/fairsure');
@@ -63,7 +91,8 @@ else {
     const c = await h.company({ staff: 1, balance: 0 }), unknown = await h.company({ staff: 0, balance: 0 });
     await (await walletOf(unknown)).update({ status: 'creating' }); h.wallets.delete(unknown.ref);
     await h.ok(deactivate(c)); await h.ok(remove(c, await codeToDelete(c))); await expire(c); c.wallet.balance = 5000000;
-    await purge.runDue(); await purge.runDue();
+    // Two processes at once.
+    const closing = require('../services/payroll/closing'); await purge.runDue(); await m.PayrollWallet.update({ leftover_told_at: null }, { where: { organization_id: c.id } }); h.sent.length = 0; await Promise.all([closing.closeErased(), closing.closeErased()]);
     assert.ok((await m.Organization.findByPk(c.id)).purged_at); assert.deepEqual([c.wallet.status, (await walletOf(c)).status], ['ACTIVE', 'active']);
     const mails = () => h.sent.filter((mail) => mail.to === h.operator.email && /was erased/.test(mail.subject)).length;
     await eventually(async () => mails(), 1); await purge.runDue(); assert.equal(mails(), 1); assert.doesNotMatch(JSON.stringify(h.sent.filter((mail) => /erased/.test(mail.subject))), /50,?000/);
