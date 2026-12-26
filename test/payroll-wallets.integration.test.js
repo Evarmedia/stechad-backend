@@ -61,7 +61,9 @@ else {
     if (method === 'PATCH') { wallet.status = body.status; return success({ ...wallet }); }
     if (path.endsWith('/balance')) return success({ walletId: wallet.walletId, balance: wallet.balance, status: wallet.status, walletType: 'SUB_USER' });
     if (path.endsWith('/transactions')) return success({ transactions: wallet.transactions.slice(query.get('page') * query.get('size'), (Number(query.get('page')) + 1) * query.get('size')), totalCount: wallet.transactions.length });
-    return success({ ...wallet });
+    // As the real one: reading a wallet back says nothing about its tier or limit.
+    const { kycTier, isSpendRestricted, ...read } = wallet;
+    return success(read);
   }
   const creates = () => calls.filter((call) => call.method === 'POST' && call.path === '/api/v1/wallet/sub-users');
 
@@ -338,10 +340,11 @@ else {
     for (const missing of [randomUUID(), 'nonsense']) await refused(platform(`/applications/${missing}`), 404, 'PAYROLL_APPLICATION_NOT_FOUND');
 
     const [first] = detail.documents;
-    const link = await ok(platform(`/applications/${id}/documents/${first.id}`, { as: viewer }));
+    const link = await ok(platform(`/applications/${id}/documents/${first.id}`));
     assert.deepEqual([link.type, link.expires_in], ['application/pdf', 60]); assert.match(link.url, /signed$/);
     const { options } = links.at(-1); assert.equal(options.action, 'read'); assert.ok(options.expires <= Date.now() + 60000);
     assert.deepEqual((await m.IdentityAuditLog.findOne({ where: { action: 'platform.payroll.document_opened' } })).changes, { application_id: id, kind: 'cac_certificate' });
+    assert.equal((await platform(`/applications/${id}/documents/${first.id}`, { as: viewer })).status, 403, 'identity documents are not for viewers');
     for (const path of [`/applications/${other.id}/documents/${first.id}`, `/applications/${id}/documents/${randomUUID()}`, `/applications/${id}/documents/nonsense`]) await refused(platform(path), 404, 'PAYROLL_DOCUMENT_NOT_FOUND');
     assert.equal(links.length, 1);
     // Reading isn't deciding.
@@ -498,10 +501,18 @@ else {
       { type: 'deposit', status: 'successful', amount_minor: 10000000, charge_minor: 35000, balance_after_minor: 9965000, narration: 'From Kora', created_at: '2026-12-20T09:00:00.123Z' }]);
     assert.deepEqual((await ok(client.wallet('?page=2&size=1'))).transactions.map((each) => each.type), ['deposit']);
 
-    Object.assign(wallets.get(ref), { balance: 400000, isSpendRestricted: true });
+    Object.assign(wallets.get(ref), { balance: 400000 });
     const over = await ok(client.wallet()); assert.equal(over.spending.restricted, true); assert.match(over.spending.explanation, /more than ₦300,000/);
     assert.deepEqual(await state(organization.organization_id), { status: 'active', external_ref: ref, tier: 'TIER_1', restricted: true, live: true, balance_minor: 40000000 });
-    Object.assign(wallets.get(ref), { balance: 100 }); assert.match((await ok(client.wallet())).spending.explanation, /Contact STECHAD support/);
+    // The limit follows the setting: exactly at it is fine, one kobo over is not, and 0 means no limit.
+    for (const [limit, balance, restricted, limit_minor] of [['400000', 400000, false, 40000000], ['400000', 400000.01, true, 40000000], ['0', 9000000, false, null], ['nonsense', 300000.01, true, 30000000]]) {
+      process.env.FAIRSURE_WALLET_LIMIT_NAIRA = limit; wallets.get(ref).balance = balance;
+      const { spending } = await ok(client.wallet()); assert.deepEqual([spending.restricted, spending.limit_minor], [restricted, limit_minor], limit);
+      if (limit_minor === null) assert.equal(spending.explanation, null);
+    }
+    delete process.env.FAIRSURE_WALLET_LIMIT_NAIRA;
+    // Fairsure suspended it on its own side.
+    Object.assign(wallets.get(ref), { balance: 100, status: 'SUSPENDED' }); assert.match((await ok(client.wallet())).spending.explanation, /Contact STECHAD support/);
 
     intercept = () => 'drop';
     const down = await ok(client.wallet());
@@ -510,8 +521,8 @@ else {
     // STECHAD's own main wallet, or another wallet's rows, are never shown as this one's.
     intercept = (one) => (one.path.endsWith('/balance') ? success({ balance: 5000000, walletType: 'MERCHANT_MAIN' }) : one.path.endsWith('/transactions') ? success({ transactions: [row({ externalUserRef: 'someone-else' })], totalCount: 1 }) : undefined);
     const foreign = await ok(client.wallet()); assert.deepEqual([foreign.live, foreign.balance_minor, foreign.transactions], [false, null, null]);
-    intercept = null; Object.assign(wallets.get(ref), { kycTier: 'TIER_3', isSpendRestricted: false });
-    assert.deepEqual((await ok(client.wallet())).spending, { restricted: false, limit_minor: null, explanation: null });
+    intercept = null; wallets.get(ref).status = 'ACTIVE';
+    assert.equal((await ok(client.wallet())).spending.restricted, false);
 
     // An open wallet stays visible with payroll off and without the plan; before that the usual checks apply.
     await subscription(organization, { plan_id: free.plan_id }); await ok(client.wallet()); await switchTo(false); await ok(client.wallet());

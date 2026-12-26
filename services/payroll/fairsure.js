@@ -73,12 +73,12 @@ function toMinor(naira) {
 const SUB_USERS = '/api/v1/wallet/sub-users';
 const statement = (path, ref, query = '') => `/api/v1/wallet/${path}?externalUserRef=${encodeURIComponent(ref)}${query}`;
 // What we keep about a wallet. Fairsure's answers also hold the director's BVN, NIN and contacts, which stop
-// here. `tier` and `spend_restricted` are left out when it doesn't say, so a stored value isn't overwritten.
+// here. Only its answer to opening a wallet has the tier and `isSpendRestricted`; reading one back has its status.
 function walletFacts(data, ref) {
   if (!data?.walletId || !data.accountNumber || (data.externalUserRef && data.externalUserRef !== ref)) throw unavailable();
   return {
     provider_wallet_id: String(data.walletId), account_number: String(data.accountNumber), bank_name: data.bankName ? String(data.bankName).slice(0, 160) : null,
-    ...(data.kycTier ? { tier: String(data.kycTier).slice(0, 30) } : {}), ...(typeof data.isSpendRestricted === 'boolean' ? { spend_restricted: data.isSpendRestricted } : {}),
+    ...(data.kycTier ? { tier: String(data.kycTier).slice(0, 30) } : {}), spend_restricted: data.isSpendRestricted === true || (Boolean(data.status) && data.status !== 'ACTIVE'),
   };
 }
 // Fairsure's reason can repeat the details it refused, so only the names of the fields it mentions are passed on.

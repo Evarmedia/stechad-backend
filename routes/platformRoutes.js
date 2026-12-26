@@ -68,7 +68,7 @@ protectedRoute('put', '/payroll', 'platform.payroll.manage', payrollSettings.pla
 const payrollReview = require('../services/payroll/review');
 protectedRoute('get', '/payroll/applications', 'platform.payroll.read', (req) => payrollReview.list(req.query));
 protectedRoute('get', '/payroll/applications/:id', 'platform.payroll.read', (req) => payrollReview.detail(req.params.id));
-protectedRoute('get', '/payroll/applications/:id/documents/:documentId', 'platform.payroll.read', payrollReview.openDocument);
+protectedRoute('get', '/payroll/applications/:id/documents/:documentId', 'platform.payroll.manage', payrollReview.openDocument);
 protectedRoute('post', '/payroll/applications/:id/approve', 'platform.payroll.manage', payrollReview.approve);
 protectedRoute('post', '/payroll/applications/:id/reject', 'platform.payroll.manage', payrollReview.reject);
 const payrollWallets = require('../services/payroll/wallets');

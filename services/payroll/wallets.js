@@ -13,7 +13,13 @@ const fairsure = require('./fairsure');
 const notices = require('./notices');
 
 const models = () => require('../../models');
-const TIER_1_LIMIT_MINOR = 30000000; // ₦300,000: above it Fairsure stops payments from a TIER_1 wallet
+// Above this balance Fairsure refuses every payment from a wallet. It never says so until a payment is tried, so
+// it is worked out here. FAIRSURE_WALLET_LIMIT_NAIRA follows the limit Fairsure sets for STECHAD; 0 means none.
+function limitMinor() {
+  const naira = Number(process.env.FAIRSURE_WALLET_LIMIT_NAIRA || 300000);
+  if (naira === 0) return null;
+  return Number.isSafeInteger(naira * 100) && naira > 0 ? naira * 100 : 30000000;
+}
 const DEPOSIT_CHARGE = Object.freeze({ rate_bp: 100, cap_minor: 35000 }); // about 1%, at most ₦350
 const STATUSES = ['creating', 'active', 'frozen', 'closed'];
 const notFound = () => fail(404, 'PAYROLL_WALLET_NOT_FOUND', 'This organization has no open payroll wallet');
@@ -32,7 +38,8 @@ async function refresh(wallet) {
   try {
     const [facts, balance_minor] = await Promise.all([fairsure.findWallet(wallet.external_ref), fairsure.balance(wallet.external_ref)]);
     if (!facts) return { live: false, balance_minor: null };
-    await wallet.update({ tier: facts.tier ?? wallet.tier, spend_restricted: facts.spend_restricted ?? wallet.spend_restricted });
+    const limit = limitMinor();
+    await wallet.update({ tier: facts.tier ?? wallet.tier, spend_restricted: facts.spend_restricted || (limit !== null && balance_minor > limit) });
     return { live: true, balance_minor };
   } catch (error) {
     if (error.code !== 'PAYROLL_PROVIDER_UNAVAILABLE') throw error;
@@ -46,12 +53,12 @@ async function state(organizationId) {
   const now = wallet.status === 'creating' ? { live: false, balance_minor: null } : await refresh(wallet);
   return { status: wallet.status, external_ref: wallet.external_ref, tier: wallet.tier, restricted: wallet.spend_restricted, ...now };
 }
-function spending({ tier, restricted, balance_minor }) {
-  const limit_minor = tier === 'TIER_1' ? TIER_1_LIMIT_MINOR : null;
+function spending({ restricted, balance_minor }) {
+  const limit_minor = limitMinor(), limit = limit_minor !== null && `₦${(limit_minor / 100).toLocaleString('en-NG')}`;
   const overLimit = limit_minor !== null && (balance_minor === null || balance_minor > limit_minor);
   let explanation = null;
-  if (restricted) explanation = overLimit ? 'FairsurePay allows no payments from this wallet while it holds more than ₦300,000. Money can still come in. Contact STECHAD support to have the limit raised.' : 'FairsurePay has stopped payments from this wallet. Contact STECHAD support.';
-  else if (limit_minor !== null) explanation = 'Keep no more than ₦300,000 in this wallet. Above that, FairsurePay stops payments from it.';
+  if (restricted) explanation = overLimit ? `FairsurePay allows no payments from this wallet while it holds more than ${limit}. Money can still come in. Contact STECHAD support to have the limit raised.` : 'FairsurePay has stopped payments from this wallet. Contact STECHAD support.';
+  else if (limit) explanation = `Keep no more than ${limit} in this wallet. Above that, FairsurePay stops payments from it.`;
   return { restricted, limit_minor, explanation };
 }
 async function view(organizationId, query) {
@@ -63,7 +70,7 @@ async function view(organizationId, query) {
   })]);
   return {
     status: wallet.status, opened_at: wallet.opened_at, frozen_at: wallet.frozen_at, account: { bank_name: wallet.bank_name, account_number: wallet.account_number }, tier: wallet.tier, ...now,
-    spending: spending({ tier: wallet.tier, restricted: wallet.spend_restricted, balance_minor: now.balance_minor }), deposit_charge: DEPOSIT_CHARGE, ...history,
+    spending: spending({ restricted: wallet.spend_restricted, balance_minor: now.balance_minor }), deposit_charge: DEPOSIT_CHARGE, ...history,
   };
 }
 
