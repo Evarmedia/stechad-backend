@@ -93,3 +93,50 @@ test('only platform super admins change the switch, and only HR super admins get
   }
   assert.equal(isProtectedRole({ permission_keys: ['hr.staff'] }), false);
 });
+
+const WALLET = { ref: 'stechad-1', company: 'Kora Ltd', firstName: 'Ngozi', lastName: 'Okafor', email: 'n@kora.test', phone: '08012345678', dateOfBirth: '1985-09-05', bvn: '22212345678', nin: '33398765432' };
+const FACTS = { walletId: 'W-1', externalUserRef: 'stechad-1', accountNumber: '9000000001', bankName: 'Fairsure MFB', kycTier: 'TIER_1', isSpendRestricted: true, bvn: WALLET.bvn, nin: WALLET.nin, dob: '05-Sep-1985', phoneNumber: WALLET.phone, emailAddress: WALLET.email };
+test('opening and reading a wallet keep only its own facts, and tell a refusal from an unknown outcome', async () => {
+  const kept = { provider_wallet_id: 'W-1', account_number: '9000000001', bank_name: 'Fairsure MFB', tier: 'TIER_1', spend_restricted: true };
+  answer = () => ({ status: 201, payload: { success: true, data: FACTS } });
+  assert.deepEqual(await fairsure.createWallet(WALLET), kept); assert.equal(calls[0].body.dob, '05-Sep-1985');
+  answer = () => ({ payload: { success: true, data: FACTS } });
+  assert.deepEqual(await fairsure.findWallet('stechad-1'), kept); assert.equal(calls[1].url, '/api/v1/wallet/sub-users/stechad-1');
+  // What Fairsure leaves out must not overwrite what is stored.
+  answer = () => ({ payload: { data: { walletId: 'W-1', accountNumber: '9000000001' } } });
+  assert.deepEqual(await fairsure.findWallet('stechad-1'), { provider_wallet_id: 'W-1', account_number: '9000000001', bank_name: null });
+  answer = () => ({ status: 409, payload: {} }); assert.equal(await fairsure.createWallet(WALLET), null);
+  answer = () => ({ status: 404, payload: {} }); assert.equal(await fairsure.findWallet('stechad-1'), null);
+  for (const [status, message, expected] of [[400, 'BVN 22212345678 and NIN invalid', /Check the BVN, NIN\.$/], [422, 'phoneNumber 08012345678 taken', /Check the phone number\.$/], [400, 'Ngozi Okafor rejected', /didn't say which/]]) {
+    answer = () => ({ status, payload: { success: false, message } });
+    await assert.rejects(fairsure.createWallet(WALLET), (error) => { assert.equal(error.code, 'PAYROLL_WALLET_REFUSED'); assert.match(error.message, expected); assert.doesNotMatch(error.message, /\d|Ngozi|Okafor/); return true; });
+  }
+  for (const result of [{ status: 401 }, { status: 404 }, { status: 429 }, { status: 500 }, { raw: '<html>' }, { payload: { data: null } }, { payload: { data: { ...FACTS, externalUserRef: 'another' } } }]) {
+    answer = () => ({ payload: { message: WALLET.bvn }, ...result });
+    await assert.rejects(fairsure.createWallet(WALLET), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+    if (result.status !== 404) await assert.rejects(fairsure.findWallet('stechad-1'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  }
+});
+
+test('balances and transactions are whole kobo, and never those of another wallet', async () => {
+  answer = () => ({ payload: { data: { balance: 1234.56, walletType: 'SUB_USER' } } });
+  assert.equal(await fairsure.balance('stechad-1'), 123456); assert.equal(calls[0].url, '/api/v1/wallet/balance?externalUserRef=stechad-1');
+  for (const data of [{ balance: 5, walletType: 'MERCHANT_MAIN' }, { balance: 'lots' }, { balance: null }, null]) { answer = () => ({ payload: { data } }); await assert.rejects(fairsure.balance('stechad-1'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' }); }
+  answer = () => ({ payload: { data: { transactions: [{ transactionId: 7, type: 'REVERSAL', status: 'QUEUED', amount: 0.1, createdAt: 'soon' }], totalCount: 41 } } });
+  assert.deepEqual(await fairsure.transactions('stechad-1', { page: 2, limit: 25 }), { transactions: [{ id: '7', type: 'other', status: 'pending', amount_minor: 10, charge_minor: 0, balance_after_minor: null, narration: null, created_at: null }], total: 41 });
+  assert.match(calls.at(-1).url, /&page=1&size=25$/, "Fairsure's pages start at 0");
+  answer = () => ({ payload: { data: { transactions: [{ transactionId: 7, externalUserRef: 'another' }], totalCount: 1 } } });
+  await assert.rejects(fairsure.transactions('stechad-1', { page: 1, limit: 25 }), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+});
+
+test('a status change counts only when Fairsure confirms it', async () => {
+  answer = () => ({ payload: { data: { status: 'SUSPENDED', bvn: WALLET.bvn } } });
+  assert.equal(await fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), undefined); assert.deepEqual([calls[0].method, calls[0].body.status], ['PATCH', 'SUSPENDED']);
+  await assert.rejects(fairsure.setWalletStatus('stechad-1', 'ACTIVE'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  answer = () => ({ status: 500, payload: {} }); await assert.rejects(fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+});
+
+test('numbers long enough to be an account, BVN or NIN are hidden from reasons', () => {
+  const { hideNumbers } = require('../services/payroll/notices');
+  assert.equal(hideNumbers('BVN 222 1234 5678, account 0123456789 and RC 123456 from 2026'), 'BVN (number hidden), account (number hidden) and RC 123456 from 2026');
+});
