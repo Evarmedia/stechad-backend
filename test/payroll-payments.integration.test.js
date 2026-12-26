@@ -354,6 +354,15 @@ else {
     assert.deepEqual((await page(d, loser)).blockers.map((each) => each.code), ['wallet_short']); assert.equal((await paymentsOf(loser)).length, 0); assert.equal(d.wallet.balance, 0);
   });
 
+  test('money spent after the balance was read is not spent again', async () => {
+    const c = await company({ balance: 3 * (NET + FEE) }), other = await identity('Sade', 'Second'); await hire(c, other, await m.Role.findOne({ where: { organization_id: c.id, role_key: 'custom_approver' } })); await payOf(c, other, { included: false });
+    const first = await submitted(c), second = await submitted(c, c.preparer, '2026-11'), code = await codeFor(c, second, other), service = require('../services/payroll/wallets'), { state } = service;
+    // The second approval has just heard that the wallet is full when the first one is approved and paid completely.
+    service.state = async (id) => { service.state = state; const now = await state(id); await ok(approve(c, first)); assert.equal(await finish(first), 'paid'); return now; };
+    const answer = await refused(c.at(`/runs/${second.id}/approve`, other, { revision: second.revision, code }), 409, 'PAYROLL_APPROVAL_BLOCKED');
+    assert.deepEqual([answer.blockers.map((each) => each.code), (await paymentsOf(second)).length, c.wallet.balance], [['payments_unfinished'], 0, 0]);
+  });
+
   // [what happens to the transfer, what happens to the lookups after it, what the payroll ends as]
   const OUTCOMES = [
     ...BROKEN.map((how) => [[how], [], 'paid']), ...BROKEN.map((how) => [[`SUCCESS then ${how}`], [], 'paid']),

@@ -65,6 +65,12 @@ else {
     assert.equal(new Date(repeated.legacy_until).getTime(), new Date(first.legacy_until).getTime());
     assert.equal((await health()).status, 200);
   });
+  test("Fairsure's webhook gets the exact bytes it signed", async () => {
+    process.env.FAIRSURE_PRIVATE_KEY = 'webhook-key';
+    const body = '{ "event":"wallet.funded",  "data":{"externalUserRef":"stechad-nobody"} }', sign = (key) => require('node:crypto').createHmac('sha512', key).update(body).digest('hex');
+    const send = async (signature) => (await fetch(`${origin}/api/payroll-webhooks/fairsure`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Paysure-Signature': signature }, body })).status;
+    try { assert.deepEqual([await send(sign('webhook-key')), await send(sign('another-key'))], [200, 401]); } finally { delete process.env.FAIRSURE_PRIVATE_KEY; }
+  });
   test('the application mounts platform authorization separately from global sign-in and organization access', async () => {
     const role = await models.Role.create({ role_key: 'super_admin', name: 'HR super admin', is_system: true, permissions_managed: true, permission_keys: require('../services/hrProductPermissions').legacyRolePermissions('super_admin'), organization_id: require('../services/tenancyInventory').STECHAD_ORGANIZATION_ID });
     const user = await models.User.create({ email: 'global-only@example.test', password: 'Readiness-password-123', is_verified: true, role_id: role.role_id });
