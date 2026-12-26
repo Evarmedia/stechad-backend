@@ -179,7 +179,7 @@ What an organization owes STECHAD for paying people through Payroll: its plan's 
 _Avoid_: Commission, transfer fee
 
 **Withdrawal**:
-Money sent from the payroll wallet back to the company account STECHAD verified, asked for by one person and approved by another: in Payroll by an approver, or in Organization settings by another owner. Only when there is nobody else may the asker approve it. It is never on hold: one that certainly wasn't sent has failed, and is asked for again.
+Money sent from the payroll wallet back to the company account STECHAD verified, asked for by one person and approved by another: in Payroll by an approver, or in Organization settings by another owner. Only when there is nobody else may an owner who asked approve it. It is never on hold: one that certainly wasn't sent has failed, and is asked for again.
 _Avoid_: Refund, payout
 
 **Payday reminder**:

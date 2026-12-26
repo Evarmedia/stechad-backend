@@ -132,6 +132,15 @@ else {
     assert.equal((await m.AuditLog.findAll({ where: { organization_id: c.id, action: 'payroll.withdrawal_approved' } })).filter((entry) => entry.changes.alone).length, 1);
   });
 
+  test('only an owner stands in for a second person', async () => {
+    const c = await h.company({ staff: 0 }), sam = await h.identity('Sam', 'Both'); await h.hire(c, sam, await h.custom(c, 'both', ['hr.staff', 'hr.payroll.prepare', 'hr.payroll.approve']));
+    const row = await h.ok(hr(c, sam, '', { amount_minor: 1000 }));
+    await m.User.update({ is_active: false }, { where: { user_id: [c.owner.user_id, c.approver.user_id] } });
+    const message = 'You asked for this withdrawal, so someone else must approve it. Nobody else can right now, so contact STECHAD support.';
+    assert.deepEqual((await h.ok(hr(c, sam, `/${row.id}/approval`))).why_not, { code: 'PAYROLL_OWN_WITHDRAWAL', message });
+    await h.refused(hr(c, sam, `/${row.id}/approval-code`, { revision: 0 }), 403, 'PAYROLL_OWN_WITHDRAWAL');
+  });
+
   test('whoever can approve is told where they can: an owner who only prepares in HR by email', async () => {
     const c = await h.company({ staff: 0 }), pat = await h.identity('Pat', 'Ner'); await h.hire(c, pat, await h.custom(c, 'officer2', ['hr.staff', 'hr.payroll.prepare']), 'owner');
     const row = await h.ok(hr(c, c.owner, '', { amount_minor: 1000 })); assert.deepEqual(await notices(c, 'requested'), ids(c.approver)); await eventually(() => mailsTo(pat, /Withdrawal to approve/).length === 1);

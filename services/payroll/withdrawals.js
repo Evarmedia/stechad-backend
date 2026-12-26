@@ -3,7 +3,7 @@
 // Two doors lead here, so that money can always get out:
 //   HR's, for people with a payroll permission;
 //   the owners', open whatever happened to the plan, HR or payroll.
-// Whoever asked never approves through either while somebody else could through one of them.
+// Whoever asked never approves through either, except an owner while nobody else could through one of them.
 const { randomUUID } = require('node:crypto');
 const db = require('../../config/database');
 const { fail } = require('../billing/domain');
@@ -187,10 +187,11 @@ async function whyNot(door, row, transaction) {
   const allowed = await door.mayApprove(transaction), own = row.asked_by_user_id === door.user.user_id;
   if (allowed && !own) return null;
   const { inHR, owners } = await othersOf(door.organizationId, row.asked_by_user_id, transaction), nobody = !inHR.length && !owners.length;
-  if (allowed && nobody) return null;
+  // As for a payroll, only an owner stands in for a second person.
+  if (allowed && nobody && (await ownersOf(door.organizationId, transaction)).some((owner) => owner.user_id === door.user.user_id)) return null;
   const named = await people.names([...inHR, ...owners], transaction), or = new Intl.ListFormat('en-GB', { type: 'disjunction' });
   const where = [[inHR, 'Payroll'], [owners, 'Organization settings']].filter(([ids]) => ids.length).map(([ids, place]) => `${or.format(ids.map((id) => named.get(id).name).sort())} can approve it in ${place}.`).join(' ');
-  return { code: allowed ? 'PAYROLL_OWN_WITHDRAWAL' : 'PAYROLL_FORBIDDEN', message: `${allowed ? 'You asked for this withdrawal, so someone else must approve it' : door.forbidden}${nobody ? '' : `. ${where}`}` };
+  return { code: allowed ? 'PAYROLL_OWN_WITHDRAWAL' : 'PAYROLL_FORBIDDEN', message: `${allowed ? 'You asked for this withdrawal, so someone else must approve it' : door.forbidden}${!nobody ? `. ${where}` : allowed ? '. Nobody else can right now, so contact STECHAD support.' : ''}` };
 }
 async function requireApprover(door, row, transaction) {
   const refused = await whyNot(door, row, transaction);
