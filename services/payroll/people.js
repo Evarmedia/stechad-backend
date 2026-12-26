@@ -17,6 +17,7 @@ const DISPLAY_NAME = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_n
 // Suspending or removing someone changes only the membership; removing them in HR also archives their profile.
 // Their role stays on the profile either way, so talent are still left out.
 const LEFT = "(member.status <> 'active' OR p.archived_at IS NOT NULL OR p.deleted_at IS NOT NULL)";
+const lastMonth = () => `${getWorkforceMoment().subtract(1, 'month').format('YYYY-MM')}-01`;
 // Every table is joined on the organization as well as the person. A deleted account is never payable.
 const payable = () => `FROM ${table('hr_profiles')} p
   JOIN ${table('organization_memberships')} member ON member.membership_id = p.membership_id AND member.organization_id = p.organization_id
@@ -26,8 +27,8 @@ const payable = () => `FROM ${table('hr_profiles')} p
   LEFT JOIN ${table('payroll_people')} pay ON pay.organization_id = p.organization_id AND pay.user_id = p.user_id
   LEFT JOIN ${table('payroll_bank_accounts')} bank ON bank.organization_id = p.organization_id AND bank.user_id = p.user_id AND bank.status = 'active'
   LEFT JOIN ${table('payroll_bank_accounts')} change ON change.organization_id = p.organization_id AND change.user_id = p.user_id AND change.status = 'pending'
-  WHERE p.organization_id = :organizationId AND (NOT ${LEFT} OR (pay.included
-    AND (pay.pay_until IS NULL OR pay.pay_until >= '${getWorkforceMoment().subtract(1, 'month').format('YYYY-MM')}-01')))`;
+  WHERE p.organization_id = :organizationId AND (NOT ${LEFT} OR (pay.user_id IS NOT NULL
+    AND (pay.pay_until IS NULL OR pay.pay_until >= '${lastMonth()}') AND (pay.included OR GREATEST(pay.updated_at, member.updated_at) >= '${lastMonth()}')))`;
 const select = (sql, replacements, transaction) => db.query(sql, { replacements, type: QueryTypes.SELECT, transaction });
 
 const ITEM_KEYS = ['id', 'kind', 'label', 'amount_minor', 'taxable'];

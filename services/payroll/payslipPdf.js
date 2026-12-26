@@ -1,16 +1,13 @@
 // One payslip as a PDF, drawn only from the payslip's own copy of the person, their bank and the figures.
 // A payslip that isn't paid says so, so a draft can't be passed off as the real thing.
+const path = require('node:path');
 const PDFDocument = require('pdfkit');
 const { daysIn } = require('./calculate');
 
 const RED = '#8b0000', DARK_RED = '#7f1d1d', GREY = '#6b7280', LEFT = 56, AMOUNT = 130, FOOT = 72;
-// The built-in fonts only know Western European letters: ₦ is written NGN, and marks they lack are dropped (Ọlá prints as Olá).
-const KNOWN = /^[\x20-\x7e\xa0-\xff\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u20ac]*$/;
-const printable = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').replace(/₦/g, 'NGN ').replace(/./gu, (character) => {
-  if (KNOWN.test(character)) return character;
-  const plain = character.normalize('NFD').replace(/\p{M}/gu, '');
-  return KNOWN.test(plain) ? plain : '?';
-});
+// Noto Sans, because the built-in PDF fonts have neither ₦ nor the marks in names like Ọlá. What it lacks prints as "?".
+const font = (weight) => path.join(__dirname, '..', '..', 'assets', 'fonts', `NotoSans-${weight}.ttf`);
+const printable = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}\x20-\x7e\xa0-\xff\u2010-\u2027\u20a6\u20ac]/gu, '?');
 const money = (minor) => (minor / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const sum = (lines) => lines.reduce((total, line) => total + line.amount_minor, 0);
 
@@ -26,20 +23,22 @@ module.exports = function payslipPdf({ organization, period, month, status, pays
   const name = printable(person.name);
   const file = new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: LEFT, left: LEFT, right: LEFT, bottom: LEFT }, info: { Title: `Payslip, ${name}, ${month}`, Author: printable(organization), Creator: 'STECHAD' } });
+    doc.registerFont('Regular', font('Regular')).registerFont('Bold', font('Bold'));
+    doc.lineGap(-2); // Noto's lines are taller than an ordinary payslip has room for on one page
     const chunks = [];
     doc.on('data', (chunk) => chunks.push(chunk)).on('end', () => resolve(Buffer.concat(chunks))).on('error', reject);
     const width = doc.page.width - 2 * LEFT;
     const room = (height) => { if (doc.y + height > doc.page.height - FOOT) doc.addPage(); };
     const heading = (text) => {
       room(60); // never leave a heading alone at the foot of a page
-      doc.moveDown(0.6).font('Helvetica-Bold').fontSize(12).fillColor(DARK_RED).text(text, LEFT, doc.y, { width });
+      doc.moveDown(0.6).font('Bold').fontSize(12).fillColor(DARK_RED).text(text, LEFT, doc.y, { width });
       const y = doc.y + 2;
       doc.moveTo(LEFT, y).lineTo(LEFT + width, y).lineWidth(0.8).strokeColor(DARK_RED).stroke();
       doc.y = y + 6;
     };
     // Two columns: a label and its text, or a label and its amount. Long text wraps and the row grows.
     const row = (label, value, { split = width - AMOUNT, align = 'right', bold = false } = {}) => {
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor('#000000');
+      doc.font(bold ? 'Bold' : 'Regular').fontSize(10).fillColor('#000000');
       const cells = [[printable(label), LEFT, { width: split - 10 }], [printable(value), LEFT + split, { width: width - split, align }]];
       const height = Math.max(...cells.map(([text, , options]) => doc.heightOfString(text, options)));
       room(height);
@@ -48,16 +47,16 @@ module.exports = function payslipPdf({ organization, period, month, status, pays
       doc.y = y + height + 3;
     };
     const detail = (label, value) => { if (value) row(label, value, { split: 130, align: 'left' }); };
-    const note = (text) => { doc.font('Helvetica').fontSize(9).fillColor(GREY); room(doc.heightOfString(text, { width })); doc.text(text, LEFT, doc.y, { width }); doc.y += 3; };
+    const note = (text) => { doc.font('Regular').fontSize(9).fillColor(GREY); room(doc.heightOfString(text, { width })); doc.text(text, LEFT, doc.y, { width }); doc.y += 3; };
 
     const title = printable(organization);
-    doc.font('Helvetica-Bold').fontSize(13);
+    doc.font('Bold').fontSize(13);
     const band = doc.heightOfString(title, { width }) + 72;
     doc.rect(0, 0, doc.page.width, band).fill(RED);
     doc.fillColor('#ffffff').text(title, LEFT, 26, { width });
     doc.fontSize(20).text(`Payslip, ${month}`, LEFT, doc.y + 4, { width });
     doc.y = band + 16;
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK_RED).text(standing(status, payslip), LEFT, doc.y, { width });
+    doc.font('Bold').fontSize(10).fillColor(DARK_RED).text(standing(status, payslip), LEFT, doc.y, { width });
     doc.y += 8;
 
     detail('Name', person.name);
@@ -70,10 +69,10 @@ module.exports = function payslipPdf({ organization, period, month, status, pays
     detail('Pension PIN', person.pension_pin);
     if (!payslip.paid_outside && bank) detail('Paid into', `${bank.bank_name}, account ending ${bank.account_number.slice(-4)}`);
 
-    heading('Earnings (NGN)');
+    heading('Earnings (₦)');
     for (const line of earnings) row(line.taxable ? line.label : `${line.label} (not taxed)`, money(line.amount_minor));
     row('Total earnings', money(payslip.gross_minor), { bold: true });
-    heading('Deductions (NGN)');
+    heading('Deductions (₦)');
     for (const line of deductions) row(line.label, money(line.amount_minor));
     row('Total deductions', money(sum(deductions)), { bold: true });
 
@@ -81,15 +80,15 @@ module.exports = function payslipPdf({ organization, period, month, status, pays
     doc.y += 6;
     const top = doc.y;
     doc.rect(LEFT, top, width, 32).fill('#f3f4f6');
-    doc.font('Helvetica-Bold').fontSize(13).fillColor('#000000').text('Net pay', LEFT + 10, top + 10, { width: 150 });
-    doc.text(`NGN ${money(payslip.net_minor)}`, LEFT + 160, top + 10, { width: width - 170, align: 'right' });
+    doc.font('Bold').fontSize(13).fillColor('#000000').text('Net pay', LEFT + 10, top + 7, { width: 150 });
+    doc.text(`₦${money(payslip.net_minor)}`, LEFT + 160, top + 7, { width: width - 170, align: 'right' });
     doc.y = top + 38;
 
     if (payslip.pension_employer_minor) {
-      heading('Paid by your employer on top (NGN)');
+      heading('Paid by your employer on top (₦)');
       row('Employer pension contribution', money(payslip.pension_employer_minor));
     }
-    heading('How your tax was worked out (NGN)');
+    heading('How your tax was worked out (₦)');
     row('Taxable pay this month', money(tax.taxable_minor));
     if (tax.minimum_wage_exempt) note('No PAYE this month: taxable pay is at or below the national minimum wage.');
     else {
@@ -107,7 +106,7 @@ module.exports = function payslipPdf({ organization, period, month, status, pays
     for (let index = 0; index < range.count; index += 1) {
       doc.switchToPage(index);
       doc.page.margins.bottom = 0; // writing inside the bottom margin would otherwise start a new page
-      doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`Payslip for ${month}. Page ${index + 1} of ${range.count}. Prepared in STECHAD.`, LEFT, doc.page.height - 40, { width, align: 'center', lineBreak: false, height: 12 });
+      doc.font('Regular').fontSize(8).fillColor(GREY).text(`Payslip for ${month}. Page ${index + 1} of ${range.count}. Prepared in STECHAD.`, LEFT, doc.page.height - 40, { width, align: 'center', lineBreak: false, height: 12 });
     }
     doc.end();
   });

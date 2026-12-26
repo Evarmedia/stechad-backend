@@ -20,7 +20,7 @@ test('a payslip shows the organization, person, year, every line, the net pay an
   // Example E of docs/payroll-examples.md.
   const lines = pages[0].split('\n');
   for (const text of ['Kora Studio', 'Payslip, December 2026', 'Paid on 28 December 2026', 'Ada Eze', 'KS-002', 'Designer', '1 to 31 December 2026', 'Lagos', 'TIN-7788', 'Stanbic IBTC', 'PEN100200300', 'Access Bank, account ending 6789',
-    'Basic salary', '150,000.00', 'Bonus', '300,000.00', '600,000.00', 'PAYE tax', '86,612.00', '21,600.00', 'Net pay', 'NGN 491,788.00', 'Employer pension contribution', '27,000.00', '3,340,800.00', '340,800.00 at 18%', '61,344.00', '391,344.00', '32,612.00', '54,000.00']) assert.ok(lines.includes(text), `${text}\n${pages[0]}`);
+    'Basic salary', '150,000.00', 'Bonus', '300,000.00', '600,000.00', 'PAYE tax', '86,612.00', '21,600.00', 'Net pay', '₦491,788.00', 'Employer pension contribution', '27,000.00', '3,340,800.00', '340,800.00 at 18%', '61,344.00', '391,344.00', '32,612.00', '54,000.00']) assert.ok(lines.includes(text), `${text}\n${pages[0]}`);
   assert.doesNotMatch(pages[0], /0123456789|12345/, 'the bank account is its last four digits');
 });
 
@@ -54,10 +54,9 @@ test('long names and forty long lines run over several pages, each numbered, wit
   assert.ok(filename.length < 120);
 });
 
-test('letters the built-in font lacks are written plainly, never garbled', async () => {
+test('names keep their marks, and ₦ prints', async () => {
   const { printable } = payslipPdf;
-  assert.equal(printable('Ọlá Ṣadé Ẹ̀bùn'), 'Olá Sadé Ebùn'); assert.equal(printable('Bonus ₦5,000'), 'Bonus NGN 5,000');
   assert.equal(printable('Data\n– “plan”'), 'Data – “plan”'); assert.equal(printable('李 😀'), '? ?');
-  const { pages: [text], filename } = await make({ person: { name: 'Ọlá Ṣadé' } });
-  assert.match(text, /Olá Sadé/); assert.equal(filename, 'Payslip 2026-12 Ola Sade.pdf');
+  const { pages: [text], filename } = await make({ person: { name: 'Ọlá Ṣadé Nwọkẹ' }, one_off_items: [{ kind: 'allowance', label: 'Bonus ₦5,000', amount_minor: 500000, taxable: true }] });
+  assert.match(text, /Ọlá Ṣadé Nwọkẹ/); assert.match(text, /Bonus ₦5,000/); assert.equal(filename, 'Payslip 2026-12 Ola Sade Nwoke.pdf');
 });
