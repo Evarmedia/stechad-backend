@@ -9,7 +9,7 @@ const { isUUID } = require('../tenantContext');
 const { recordAudit } = require('../../utils/audit');
 const escapeHtml = require('../../utils/escapeHtml');
 const fairsure = require('./fairsure');
-const { requireOn } = require('./access');
+const { requireOn, notifyHolders } = require('./access');
 const { payees } = require('./people');
 
 const models = () => require('../../models');
@@ -38,14 +38,18 @@ async function saveMine(actor, organizationId, input) {
     // One request at a time per person. The bank lookup can take seconds, so access is checked again here.
     const member = await OrganizationMembership.findOne({ where: { ...owner, status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
     if (!member) throw fail(403, 'PAYROLL_FORBIDDEN', 'Payroll is for staff');
-    await requireOn();
+    await requireOn(transaction);
     const active = await PayrollBankAccount.findOne({ where: { ...owner, status: 'active' }, transaction });
     if (active?.bank_code === account.bank_code && active.account_number === account.account_number) throw fail(400, 'PAYROLL_BANK_UNCHANGED', 'You are already paid into this account');
     // Asking again replaces the change that was waiting, so nobody approves an account that has moved on.
     await PayrollBankAccount.update({ status: 'replaced' }, { where: { ...owner, status: 'pending' }, transaction });
     await PayrollBankAccount.create({ ...owner, ...account, status: active ? 'pending' : 'active', requested_by_user_id: actor.user_id }, { transaction });
     await audit(actor, organizationId, active ? 'payroll.bank_change_requested' : 'payroll.bank_account_added', actor.user_id, transaction);
-    if (active) notify(transaction, organizationId, actor, 'requested');
+    if (active) {
+      notify(transaction, organizationId, actor, 'requested');
+      const [person] = await payees(organizationId, [actor.user_id], transaction);
+      await notifyHolders(organizationId, ['prepare', 'approve'], actor.user_id, { title: 'Bank change to check', message: `${person?.name || 'Someone'} asked to be paid into a different bank account.`, path: '/admin/payroll/bank-changes', kind: 'payroll.bank_change_requested' }, transaction);
+    }
   });
   return mine(organizationId, actor.user_id);
 }
@@ -57,7 +61,7 @@ async function changes(actor, organizationId) {
   const ids = pending.map((row) => row.user_id);
   const people = new Map((await payees(organizationId, ids)).map((person) => [person.user_id, person]));
   const active = new Map((await PayrollBankAccount.findAll({ where: { organization_id: organizationId, user_id: ids, status: 'active' } })).map((row) => [row.user_id, row]));
-  // People who left stay out of the list; there is nobody to pay.
+  // People who can't be paid any more stay out of the list.
   return pending.filter((row) => people.has(row.user_id)).map((row) => ({
     id: row.account_id, user_id: row.user_id, name: people.get(row.user_id).name, email: people.get(row.user_id).email, requested_at: row.created_at,
     can_decide: row.user_id !== actor.user_id, old: changeSide(active.get(row.user_id)), new: changeSide(row),

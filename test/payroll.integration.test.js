@@ -72,7 +72,7 @@ else {
     const migrate = (name) => require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     const script = (name) => execute(process.execPath, [`scripts/${name}.js`, '--apply', '--database-url', url, '--schema', schema], { cwd: root });
     // The tables as the migration makes them, with its checks and keys; it must be rerunnable.
-    for (const tableName of ['payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    for (const tableName of ['payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await script('migrate-tenancy');
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await migrate(name);
@@ -80,6 +80,7 @@ else {
     await migrate('20261202120000-product-billing');
     await script('migrate-billing');
     for (let run = 0; run < 2; run += 1) await migrate('20261226100000-payroll-people');
+    await migrate('20261226110000-payroll-payslips');
 
     const app = require('express')(); app.use(require('express').json());
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
@@ -198,7 +199,7 @@ else {
     assert.equal(response.cache, 'no-store');
     const { people: rows, total, summary } = response.data;
     assert.deepEqual(rows.map((row) => row.name), ['Ada Eze', 'Bola Ade', 'Hadiza Admin', 'Kemi Cole', 'Olu Owner'], 'no talent, nobody who left, nobody from elsewhere');
-    assert.deepEqual(rows[0], { user_id: people.ada.user_id, name: 'Ada Eze', email: people.ada.email, employee_id: 'KS-002', job_title: 'Designer', department: 'Design', avatar: 'https://storage.example.test/ada.png', setup: null, bank: { status: 'missing', bank_name: null, last4: null, account_name: null } });
+    assert.deepEqual(rows[0], { user_id: people.ada.user_id, name: 'Ada Eze', email: people.ada.email, employee_id: 'KS-002', job_title: 'Designer', department: 'Design', avatar: 'https://storage.example.test/ada.png', left: false, setup: null, bank: { status: 'missing', bank_name: null, last4: null, account_name: null } });
     assert.equal(total, 5);
     assert.deepEqual(summary, { people: 5, ready: 0, missing_pay: 5, missing_bank: 5, monthly_gross_minor: 0 });
     const page = await ok(payroll('/people?page=2&size=2', { as: people.bola }));
@@ -221,8 +222,8 @@ else {
     await refused(save(people.ada, setup()), 409, 'PAYROLL_CHANGED');
     // A list item keeps its id when the whole setup is sent back.
     assert.deepEqual(await ok(save(people.ada, { ...saved, gross_minor: 50000000 })), { ...saved, gross_minor: 50000000, revision: 2 });
-    const bad = [{ gross_minor: -1 }, { gross_minor: 1.5 }, { gross_minor: '45000000' }, { gross_minor: 1e15 }, { gross_minor: 100000000001 }, { annual_rent_minor: null }, { included: 1 }, { tax_id: 'x'.repeat(41) }, { tax_state: 7 }, { tax_state: 'lagos' }, { tax_state: 'Abuja' }, { pay_from: '2026-02-30' }, { pay_from: '01/02/2026' }, { pay_from: '2026-03-02', pay_until: '2026-03-01' },
-      { recurring_items: null }, { recurring_items: [{ ...item, kind: 'bonus' }] }, { recurring_items: [{ ...item, label: '' }] }, { recurring_items: [{ ...item, amount_minor: 0 }] }, { recurring_items: [{ ...item, taxable: undefined }] }, { recurring_items: [{ ...item, id: 'a' }, { ...item, id: 'a' }] }, { recurring_items: Array(21).fill(item) }];
+    const bad = [{ gross_minor: -1 }, { gross_minor: 1.5 }, { gross_minor: '45000000' }, { gross_minor: 1e15 }, { gross_minor: 100000000001 }, { annual_rent_minor: null }, { included: 1 }, { tax_id: 'x'.repeat(41) }, { tax_state: 7 }, { tax_state: 'lagos' }, { tax_state: 'Abuja' }, { tax_id: 'TIN\u0000' }, { tax_id: '\ud800' }, { pay_from: '2026-02-30' }, { pay_from: '01/02/2026' }, { pay_from: '2026-03-02', pay_until: '2026-03-01' },
+      { recurring_items: null }, { recurring_items: [{ ...item, kind: 'bonus' }] }, { recurring_items: [{ ...item, label: '' }] }, { recurring_items: [{ ...item, label: 'Bad\u0000' }] }, { recurring_items: [{ ...item, amount_minor: 0 }] }, { recurring_items: [{ ...item, taxable: undefined }] }, { recurring_items: [{ ...item, id: 'a' }, { ...item, id: 'a' }] }, { recurring_items: Array(21).fill(item) }];
     for (const change of bad) await refused(save(people.ada, setup({ revision: 2, ...change })), 400, 'PAYROLL_PERSON_INVALID');
     // Two first saves at once: one wins, the other is told to reload.
     const race = await Promise.all([save(people.bola, setup({ paid_outside: true })), save(people.bola, setup({ paid_outside: true }))]);
@@ -256,6 +257,10 @@ else {
     assert.equal(await m.PayrollBankAccount.count({ where: { user_id: people.ada.user_id, status: 'pending' } }), 1);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(sent.map((mail) => [mail.to, mail.replacements.heading]), Array(2).fill([people.ada.email, 'Bank change requested']));
+    // Everyone who can decide is told in the app, without the account; the person asking and other admins are not.
+    const told = await m.Notification.findAll({ where: { action_url: '/admin/payroll/bank-changes' } });
+    assert.deepEqual(told.map((row) => row.user_id).sort(), [people.owner, people.bola, people.approver].flatMap((user) => [user.user_id, user.user_id]).sort());
+    assert.deepEqual([...new Set(told.map((row) => `${row.organization_id} ${row.title}: ${row.message}`))], [`${org.organization_id} Bank change to check: Ada Eze asked to be paid into a different bank account.`]);
   });
 
   test('access lost while the bank is answering stops the save', async () => {
