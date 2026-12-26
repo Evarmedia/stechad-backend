@@ -69,8 +69,8 @@ Organizations pay their people from a wallet at FairsurePay. The contract, its A
 | 1. Foundations | Done | Payroll permissions, the platform switch, pay settings, pay details, bank accounts and the calculation |
 | 2. Payrolls and payslips | Done | Drafts, submitting, returning, PDF payslips |
 | 3. Wallets | Done | Wallet applications, STECHAD's review, wallets, freezing |
-| 4. Paying | In review | Approval with an emailed code, transfers, holds, paying again, the webhook |
-| 5. Fee, reports and closing | In progress | The payroll fee, PAYE and pension reports, the payday reminder, exports, closing and erasing. Withdrawals come last |
+| 4. Paying | Done | Approval with an emailed code, transfers, holds, paying again, the webhook |
+| 5. Fee, reports and closing | Done | The payroll fee, PAYE and pension reports, withdrawals, the payday reminder, exports, closing and erasing |
 
 ## Open follow-ups
 

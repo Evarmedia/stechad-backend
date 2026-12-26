@@ -306,6 +306,8 @@ An organization without an open wallet is never asked about it. Payments that we
 - [ ] Fairsure confirms in writing that a company's payroll money may sit in a wallet opened with a director's BVN and NIN, and who is liable.
 - [ ] Fairsure lifts the ₦300,000 TIER_1 limit. Fairsure confirmed on 2026-12-25 that the limit also applies in production and will raise it for STECHAD; the KYC details are still to come. Confirm that the raise covers every organization's wallet, including new ones. Then set `FAIRSURE_WALLET_LIMIT_NAIRA` to the new limit. If needed, it raises the ₦1,000,000 payout limit too.
 - [ ] Fairsure confirms live payout and deposit fees and that wallet webhooks are signed with the private key (the owner said so on 2026-12-25; it is not yet seen on a real wallet webhook).
+- [ ] Fairsure never sends an old failed payout again by itself, and nobody at STECHAD does so from its dashboard: once Pay again was approved, both would go out.
+- [ ] Render has `FAIRSURE_WALLET_API_KEY` (the live key; production refuses a sandbox one), `FAIRSURE_PRIVATE_KEY` and `BILLING_PAYMENT_ENCRYPTION_KEY`.
 - [x] The accountant approves `docs/payroll-examples.md` (approved 2026-12-25, reported by the owner).
 - [ ] A lawyer approves the payroll terms and the privacy update.
 - [ ] Webhook URL set in the Fairsure dashboard: `https://<backend>/api/payroll-webhooks/fairsure` (separate from the subscription payments URL).
