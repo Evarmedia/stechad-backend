@@ -29,6 +29,9 @@ const ORGANIZATION_AREAS = Object.freeze([
   ['projects/projects', 'projects'], ['projects/assignments', 'talent_project'], ['projects/project_managers', 'project_managers'],
   ['company/settings', 'settings'], ['company/announcements', 'notification_broadcasts'], ['company/invoices', 'invoices'], ['company/audit_log', 'audit_logs', "action NOT LIKE 'chat%'"],
   ['billing/subscriptions', 'billing_subscriptions'], ['billing/invoices', 'billing_invoices'], ['billing/payments', 'billing_payments'], ['billing/usage', 'billing_usage_events'],
+  // Wallet applications (BVN, NIN, identity documents) are never exported.
+  ['payroll/settings', 'payroll_organization_settings'], ['payroll/pay_details', 'payroll_people'], ['payroll/bank_accounts', 'payroll_bank_accounts'],
+  ['payroll/payrolls', 'payroll_runs'], ['payroll/payslips', 'payroll_payslips'], ['payroll/payments', 'payroll_payments'],
 ]);
 // A person's own rows, across every organization they belong to. The condition picks them out by
 // user ($1); KPIs, appraisals, applications and interviews reach the person through their KPI or talent rows.
@@ -38,7 +41,7 @@ const PERSONAL_AREAS = Object.freeze([
   ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis', 'assigned_to_user_id = $1'], ['work/appraisals', 'kpi_appraisals', mine('kpis', 'kpi_id')],
   ['talent/talent_pools', 'talents'], ['talent/applications', 'applications', mine('talents', 'talent_id')], ['talent/interviews', 'interviews', mine('talents', 'candidate_id')],
   ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications', 'user_id = $1 AND chat_message_id IS NULL'],
-  ['ai/ask_your_data_history', 'ai_ask_threads'], ['ai/ask_your_data_pins', 'ai_ask_pins'],
+  ['ai/ask_your_data_history', 'ai_ask_threads'], ['ai/ask_your_data_pins', 'ai_ask_pins'], ['payroll/bank_accounts', 'payroll_bank_accounts'],
 ]);
 // Credentials and secrets never leave the database, whatever table or JSON value they sit in.
 const SECRET_COLUMN = /password|token|secret|hash|otp|session_version|mfa|recovery|authorization|join_code|api_?key|credential|signature|cvv|card_number/i;
@@ -49,6 +52,12 @@ function cleanRow(row) {
   const result = {};
   for (const [key, value] of Object.entries(row)) if (!SECRET_COLUMN.test(key)) result[key] = cleanRow(value);
   return result;
+}
+// The organization gets its people's account numbers as the last four digits, in columns and in copies on payslips and payments.
+function hideAccounts(value) {
+  if (Array.isArray(value)) return value.map(hideAccounts);
+  if (!value || typeof value !== 'object' || value instanceof Date) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, key === 'account_number' && inner ? `****${inner.slice(-4)}` : hideAccounts(inner)]));
 }
 // Spreadsheet cells hold text, numbers, dates and booleans. Anything else is written as JSON, and
 // text past Excel's cell limit is cut (the .json file keeps it whole).
@@ -160,7 +169,7 @@ async function collectAreas(db, list, column, value, scope) {
   for (const [name, table, condition] of list) {
     const filter = scope === 'organization' ? `organization_id = $1${condition ? ` AND ${condition}` : ''}` : condition || 'user_id = $1';
     const rows = await rowsWhere(db, table, scope === 'organization' ? 'organization_id' : column(condition), filter, value);
-    if (rows) areas.push({ name, rows });
+    if (rows) areas.push({ name, rows: scope === 'organization' && name.startsWith('payroll/') ? hideAccounts(rows) : rows });
   }
   return areas;
 }
@@ -192,6 +201,11 @@ async function collectPersonal(db, userId) {
   const memberships = await db.query(`SELECT o.organization_id, o.name AS organization_name, m.membership_role, m.status, m.created_at AS joined_at
     FROM ${db.table('organization_memberships')} m JOIN ${db.table('organizations')} o ON o.organization_id = m.organization_id WHERE m.user_id = $1 ORDER BY m.created_at`, [userId]);
   const areas = [{ name: 'profile', rows: [cleanRow(user)] }, { name: 'organizations/memberships', rows: memberships }, ...await collectAreas(db, PERSONAL_AREAS, (condition) => (condition || 'user_id').match(/^\w+/)[0], userId, 'personal')];
+  // The payslips they can open themselves (`mine` in services/payroll/runs.js), with the month and who paid them.
+  const payslips = await db.query(`SELECT o.name AS organization_name, run.period, slip.person, slip.settings, slip.bank, slip.calculation, slip.gross_minor, slip.paye_minor, slip.pension_employee_minor, slip.pension_employer_minor, slip.nhf_minor, slip.net_minor, slip.paid_outside, slip.paid_at
+    FROM ${db.table('payroll_payslips')} slip JOIN ${db.table('payroll_runs')} run ON run.run_id = slip.run_id JOIN ${db.table('organizations')} o ON o.organization_id = slip.organization_id
+    WHERE slip.user_id = $1 AND (run.status IN ('paid', 'part_paid') OR slip.told_at IS NOT NULL) AND (slip.paid_outside OR slip.paid_at IS NOT NULL) ORDER BY run.period`, [userId]);
+  areas.push({ name: 'payroll/payslips', rows: payslips });
   const stored = await db.query(`SELECT object_name, purpose FROM ${db.table('stored_files')} WHERE owner_user_id = $1 AND organization_id IS NULL AND purpose NOT LIKE 'chat%' ORDER BY created_at`, [userId]);
   const cvs = await db.query(`SELECT cv_object_name AS object_name FROM ${db.table('talents')} WHERE user_id = $1 AND cv_object_name IS NOT NULL`, [userId]).catch(() => []);
   const files = uniqueFiles([

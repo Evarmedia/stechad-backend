@@ -93,7 +93,7 @@ async function start(url, name) {
   await script('migrate-tenancy');
   for (const file of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await migrate(file);
   await script('migrate-product-access');
-  await migrate('20261202120000-product-billing');
+  await migrate('20261202120000-product-billing'); await migrate('20261221120000-talent-duplicate-dismissals');
   await script('migrate-billing');
   for (const file of [...MIGRATIONS, MIGRATIONS.at(-1)]) await migrate(file); // the last one twice: rerunnable
   const app = require('express')(); app.use(require('express').json());

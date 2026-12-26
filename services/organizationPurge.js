@@ -127,6 +127,8 @@ async function runDue({ limit = 10 } = {}) {
     try { if (await purge(row.organization_id)) purged += 1; }
     catch (error) { console.error('Organization purge failed:', row.organization_id, error.message); }
   }
+  // Their wallets close afterwards, so FairsurePay never holds up the erasing.
+  await require('./payroll/closing').closeErased();
   return purged;
 }
 function startScheduler() {
