@@ -9,7 +9,7 @@ const execute = require('node:util').promisify(execFile);
 const { Sequelize } = require('sequelize');
 
 const NET = 24578800, FEE = 5000; // ₦300,000 a month: docs/payroll-examples.md, example A
-const MIGRATIONS = ['20261226100000-payroll-people', '20261226110000-payroll-payslips', '20261226120000-payroll-wallets', '20261226130000-payroll-payments', '20261226140000-payroll-fee'];
+const MIGRATIONS = ['20261226100000-payroll-people', '20261226110000-payroll-payslips', '20261226120000-payroll-wallets', '20261226130000-payroll-payments', '20261226140000-payroll-fee', '20261226150000-payroll-withdrawals'];
 
 async function start(url, name) {
   const schema = `payroll_${name}_${randomUUID().replaceAll('-', '')}`, root = require('node:path').resolve(__dirname, '..', '..');
@@ -43,12 +43,13 @@ async function start(url, name) {
     posts.push({ reference: body.merchantReference, account, bank: body.recipientBankCode, minor, wallet: body.externalUserRef, narration: body.narration, repeated: Boolean(known) });
     if (broken(first)) return broken(first);
     if (known) return failure(409, `Transaction with reference '${body.merchantReference}' already processed.`);
-    if (first === 'bad account') return failure(400, 'Validation failed: items[0].recipientAccountNumber Recipient account number must be 10 digits');
+    if (first === 'bad account') return failure(400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits');
     if (first === 'puzzling') return failure(400, 'Compliance review required');
+    if (first === 'restricted') return failure(403, 'Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.');
     if (!wallet) return failure(404, 'Sub-user not found');
     const fee = fairsure.feeOf(body.amount);
-    if (wallet.status !== 'ACTIVE') return failure(400, `Sub-user '${body.externalUserRef}' is SUSPENDED. Outgoing payouts are suspended.`);
-    if (wallet.balance < minor + fee) return failure(422, 'Insufficient balance');
+    if (wallet.status !== 'ACTIVE') return failure(400, `Sub-user '${body.externalUserRef}' is ${wallet.status}. Outgoing payouts are suspended.`);
+    if (wallet.balance < minor + fee) return failure(422, `Insufficient balance in wallet W-1. Available: ${wallet.balance / 100}, Required: ${(minor + fee) / 100}`);
     const record = { id: `T-${records.size + 1}`, reference: body.merchantReference, wallet: body.externalUserRef, account, minor, fee, status: 'FAILED', said: first === 'FAILED' ? '57 | Beneficiary cannot receive' : 'Approved', turnsInto: first === 'PENDING' && then };
     records.set(record.reference, record); become(record, first === 'FAILED' || first === 'PENDING' ? first : 'SUCCESS');
     return (then && first !== 'PENDING' && broken(then)) || { ...facts(record), status: 201 };
@@ -88,7 +89,7 @@ async function start(url, name) {
   await db.createSchema(schema); await db.sync();
   const migrate = (file) => require(`../../migrations/${file}`).up(db.getQueryInterface(), Sequelize);
   const script = (file) => execute(process.execPath, [`scripts/${file}.js`, '--apply', '--database-url', url, '--schema', schema], { cwd: root });
-  for (const tableName of ['payroll_payments', 'payroll_wallets', 'payroll_application_documents', 'payroll_applications', 'payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+  for (const tableName of ['payroll_withdrawals', 'payroll_payments', 'payroll_wallets', 'payroll_application_documents', 'payroll_applications', 'payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
   await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
   await script('migrate-tenancy');
   for (const file of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await migrate(file);

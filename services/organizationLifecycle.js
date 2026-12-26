@@ -23,9 +23,10 @@ function confirm(input, expected) {
 }
 
 // The organization, locked, for one of its owners. Only owners learn that it's suspended.
+// Without a transaction it only checks.
 async function lockOwned(actor, organizationId, transaction) {
   const { Organization, OrganizationMembership } = models();
-  const organization = await Organization.findByPk(organizationId, { transaction, lock: transaction.LOCK.UPDATE });
+  const organization = await Organization.findByPk(organizationId, transaction && { transaction, lock: transaction.LOCK.UPDATE });
   if (organization?.status === 'suspended' && await OrganizationMembership.count({ where: { organization_id: organizationId, user_id: actor.user_id, status: 'active', membership_role: 'owner' }, transaction })) throw fail('This organization is suspended by STECHAD. Contact support.', 409, 'ORGANIZATION_SUSPENDED');
   const membership = await requireMembership(actor.user_id, organizationId, { transaction, deactivated: true });
   if (membership.membership_role !== 'owner') throw fail('Only organization owners can do this', 403, 'ORGANIZATION_OWNER_REQUIRED');
@@ -186,4 +187,4 @@ async function afterChange(organization, actor, change) {
   }
 }
 
-module.exports = { deactivate, reactivate, requestDeletionCode, remove, announce: afterChange, PURGE_DAYS };
+module.exports = { lockOwned, deactivate, reactivate, requestDeletionCode, remove, announce: afterChange, PURGE_DAYS };
