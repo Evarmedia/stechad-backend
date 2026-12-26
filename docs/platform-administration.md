@@ -48,4 +48,12 @@ Organization/global-user status changes and grant creation/revocation require a 
 
 Only grant-managing super admins can mutate identities that have platform grants. Self-lockout is rejected. Grant revocation and privileged global-account changes share a database transaction lock and preserve an active verified platform super admin once bootstrapped. Platform audit reads select `platform.*` events and explicitly allowlisted changes. Audit entries contain no submitted verification code, factor secret or raw recovery code.
 
+## Payroll
+
+`platform.payroll.read` shows the payroll switch, wallet applications and wallets; `platform.payroll.manage` changes them. Changes need fresh MFA and a reason (see `payroll.md`, "API").
+
+- **The switch** (`PUT /api/platform/payroll`) is off until everything under "Before launch" in `payroll.md` is done. While it is off, Payroll and its price are also left out of the public plan list.
+- **The price** is set per plan version: `features['hr.payroll'].unit_amount_minor` for each person paid, and `included_units` for how many come free each month. Payroll can't have a `hard_limit`, and HR Free can't include it. A plan version without a price charges nothing for payroll.
+- **Money left after a deletion:** when money arrives in the wallet of an organization whose data was erased, everyone with `platform.payroll.manage` is emailed once. Return the money from the FairsurePay dashboard. The wallet closes by itself within an hour of being empty.
+
 Implementation checks use actual HTTP, PostgreSQL, Socket.IO and the bootstrap CLI through `PLATFORM_TEST_DATABASE_URL`; versioned migration CLI and tenancy verification are covered by the application-readiness rehearsal. All database checks require disposable schemas and fake external transports only.

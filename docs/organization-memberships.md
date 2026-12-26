@@ -41,6 +41,8 @@ Any owner can deactivate an organization from the danger zone: `POST /api/organi
 - **Billing:** auto-renewal is turned off, stored card authorizations are deleted, and a checkout that settles afterwards saves no card. Renewals don't run. Nothing is refunded.
 - **Notice:** every member except the acting owner and talent-pool-only members is emailed. It is audited as `organization.deactivated`.
 
+**With Payroll:** deactivating and deleting are refused while a payroll payment is unfinished (`409 PAYROLL_PAYMENTS_UNFINISHED`), while the payroll wallet holds more than ₦100 (`409 PAYROLL_WALLET_NOT_EMPTY`), or when FairsurePay can't be asked (`502 PAYROLL_PROVIDER_UNAVAILABLE`). It is checked after the typed confirmation and before the emailed code is used up.
+
 **Reactivating** (`POST …/reactivate`, owners only, `409` unless deactivated) returns `plan`:
 - `continues`: the paid period was still running.
 - `moved_to_free`: the period had ended and everyone using HR fits HR Free.
@@ -69,6 +71,7 @@ Codes are stored only as an HMAC (`CONFIRMATION_CODE_SECRET`, falling back to `J
   - the billing tables, payment methods included;
   - its payroll wallet, without who froze it and why, because money may still be in it at FairsurePay, and the payments made from it (see `payroll.md`);
   - the audit entries of its lifecycle (deactivated, reactivated, deletion code sent, deleted), with only the actor's name.
+- **Payroll wallet:** after the erasing, the hourly job closes the wallet at FairsurePay and marks it `closed` (`organization.payroll_wallet_closed`), retrying every hour until FairsurePay answers. If money arrived since the deletion the wallet stays open and STECHAD's payroll operators are emailed once.
 - **Files:** it removes the stored files it knows about, then anything else in its `organizations/<id>/` folder. Profile photos that accounts still use are kept.
 - **Checks:** columns it reads files from are checked first, so a missing one never aborts the purge.
 - **Record:** the purge is recorded as `organization.purged` in the identity audit log. Users keep their accounts.
@@ -88,8 +91,8 @@ Anyone can delete their own account from My settings, in two steps like deleting
 
 **Purge** (`services/accountPurge.js`, hourly): it erases what was theirs alone.
 - **Cleared on the user row:** name (it becomes "Deleted user"), password, phone, avatar, links and location. The email becomes `deleted-<id>@deleted.invalid`, so the address can sign up again.
-- **Removed:** the CV and personal fields on their talent profiles, their name on applications (now "Deleted user"), their chat messages (left as deleted placeholders, attachments removed), notifications, chat states, personal exports and sign-in records. Stored files are removed too.
-- **Kept:** employer records (attendance, leave, expenses, applications, memberships and HR profiles).
+- **Removed:** the CV and personal fields on their talent profiles, their name on applications (now "Deleted user"), their chat messages (left as deleted placeholders, attachments removed), notifications, chat states, personal exports and sign-in records, and from Payroll their tax ID, pension PIN and bank accounts. Stored files are removed too.
+- **Kept:** employer records (attendance, leave, expenses, applications, memberships, HR profiles, payslips and payroll payments).
 - **Audit:** `account.purged`.
 
 **Restore:** until the purge, support can restore it from the platform console. The memberships and talent pools it left come back too, unless the organization was deleted or has no seat for them.

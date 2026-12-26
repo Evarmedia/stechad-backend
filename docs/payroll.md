@@ -305,4 +305,6 @@ An organization without an open wallet is never asked about it. Payments that we
 - [x] The accountant approves `docs/payroll-examples.md` (approved 2026-12-25, reported by the owner).
 - [ ] A lawyer approves the payroll terms and the privacy update.
 - [ ] Webhook URL set in the Fairsure dashboard: `https://<backend>/api/payroll-webhooks/fairsure` (separate from the subscription payments URL).
-- [ ] A plan version with a payroll price is published, then the master switch is turned on.
+- [ ] The migrations up to the last `payroll` one are applied, and the backend is deployed before the frontend.
+- [ ] Billing shows "People paid through Payroll" as its own usage line (an older frontend calls every meter it doesn't know "Job postings created"; the line only appears once the switch is on).
+- [ ] A plan version with a payroll price is published (`unit_amount_minor` and `included_units` on `hr.payroll`; without a price nobody is charged), then the master switch is turned on. Check that the public pricing page then shows Payroll.
