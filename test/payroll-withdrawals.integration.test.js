@@ -186,23 +186,64 @@ else {
     assert.deepEqual([h.received(c.account)[0], h.received('8999999999')], [1, NEVER]);
   });
 
-  test('one that may have gone out is never called failed on a refusal, only after a day without a record', async () => {
+  test('one that may have gone out is never called failed on a refusal, only when Fairsure refuses the same reference a day later', async () => {
     const c = await h.company({ staff: 0, balance: 10005000 }), { feeOf } = h.fairsure;
     // The first try got no answer. The second is refused as short: the first may be what emptied the wallet.
     h.transfers.set(c.account, ['drop']); h.fairsure.feeOf = () => 7500; const row = await approved(c);
     for (let i = 0; i < 4; i += 1) { await pass(); await payments.kick(); }
     assert.equal((await latest(c)).status, 'sending'); assert.ok(h.posts.filter((post) => post.account === c.account).length > 1); assert.equal((await paymentOf(row)).status, 'queued');
     await h.refused(hr(c, c.preparer, '', { amount_minor: 1000 }), 409, 'PAYROLL_WITHDRAWAL_UNFINISHED');
-    // The same when our own check already finds the wallet short, so nothing is sent again: it is only looked up.
-    c.wallet.balance = 5000; await pass(); await payments.kick(); assert.equal((await latest(c)).status, 'sending');
-    // A day on, still without a record: it has failed, and doesn't block the wallet for good.
-    await aDayOld(row); await pass(); await payments.kick(); const over = await latest(c); assert.equal(over.status, 'failed'); assert.match(over.failure_reason, /no record of this a day after/);
-    // The same when Fairsure is asked to send it again and refuses.
-    c.wallet.balance = 10005000; h.transfers.set(c.account, ['drop']); const second = await approved(c); await payments.kick(); await aDayOld(second); await pass(); await payments.kick(); await pass(); await payments.kick();
+    // A day on Fairsure still says the wallet is short, and it would have known the reference first: it has failed.
+    await aDayOld(row); await pass(); await payments.kick(); assert.match((await latest(c)).failure_reason, /didn't hold enough/);
+    // The same when our own check already finds the wallet short or stopped: Fairsure is asked all the same.
+    for (const [spoil, mend, why] of [[() => { c.wallet.balance = 5000; }, () => { c.wallet.balance = 10005000; }, /didn't hold enough/], [() => { c.wallet.status = 'SUSPENDED'; }, () => { c.wallet.status = 'ACTIVE'; }, /stopped payments/]]) {
+      h.transfers.set(c.account, ['drop']); const each = await approved(c); await payments.kick(); spoil(); await pass(); await payments.kick(); assert.equal((await latest(c)).status, 'sending', String(why));
+      await aDayOld(each); await pass(); await payments.kick(); assert.match((await latest(c)).failure_reason, why); mend();
+    }
+    h.transfers.set(c.account, ['drop']); const second = await approved(c); await payments.kick(); await aDayOld(second); await pass(); await payments.kick(); await pass(); await payments.kick();
     assert.match((await latest(c)).failure_reason, /didn't hold enough/); h.fairsure.feeOf = feeOf;
     // Should Fairsure have it after all, its record counts.
     const payment = await paymentOf(second); h.records.set(payment.reference, { id: 'T-late', reference: payment.reference, wallet: c.ref, account: c.account, minor: 10000000, fee: 5000, status: 'SUCCESS', said: 'Approved' });
     await payment.update({ next_check_at: new Date() }); await payments.kick(); assert.deepEqual([(await latest(c)).status, (await latest(c)).failure_reason], ['succeeded', null]); assert.deepEqual(await notices(c, 'succeeded'), ids(c.preparer, c.approver));
+  });
+
+  // Fairsure sent it, its answer got lost, and it says it has no record. `known`: a second try was answered with 409.
+  async function lost(c, body, known) {
+    const row = await h.ok(hr(c, c.preparer, '', body)); h.transfers.set(c.account, ['SUCCESS then drop']); h.lookups.set(c.account, Array(200).fill('none')); await approve(hr, c, c.approver, row); await payments.kick();
+    if (known) { for (let i = 0; i < 2; i += 1) { await pass(); await payments.kick(); } assert.equal((await paymentOf(row)).problem, 'record_mismatch'); }
+    await aDayOld(row); return row;
+  }
+  // Rounds later it still isn't called failed, so nobody can ask for the same money again.
+  async function stays(c, row, label) { for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); } assert.ok(payments.UNFINISHED.includes((await paymentOf(row)).status), label); assert.equal(h.received(c.account)[0], 1, label); }
+  async function foundAtLast(c, row) { h.lookups.delete(c.account); await pass(); await payments.kick(); assert.deepEqual([(await latest(c)).status, h.received(c.account)[0]], ['succeeded', 1]); assert.equal((await paymentOf(row)).problem, null); }
+
+  test("one that went out is never called failed because Fairsure can't find it, whatever happens to the wallet or the organization", async () => {
+    const organization = (c, status) => m.Organization.update({ status }, { where: { organization_id: c.id } }), wallet = (c, status) => m.PayrollWallet.update({ status }, { where: { organization_id: c.id } });
+    const STATES = { frozen: [(c) => wallet(c, 'frozen'), (c) => wallet(c, 'active')], suspended: [(c) => organization(c, 'suspended'), (c) => organization(c, 'active')], deactivated: [(c) => organization(c, 'deactivated'), (c) => organization(c, 'active')], stopped: [(c) => { c.wallet.status = 'SUSPENDED'; }, (c) => { c.wallet.status = 'ACTIVE'; }], short: [(c) => { c.wallet.balance = 0; }, () => {}] };
+    for (const known of [true, false]) for (const [name, [spoil, mend]] of Object.entries(STATES)) {
+      const label = `${name}, ${known ? 'known by its reference' : 'never answered'}`, c = await h.company({ staff: 0 }), told = () => mailsTo(operator, new RegExp(`^${c.organization.name}'s payroll needs you`)).length;
+      const row = await lost(c, { amount_minor: 10000000 }, known); await spoil(c); await stays(c, row, label); await mend(c);
+      assert.equal((await latest(c)).status, 'sending', label); await h.refused(hr(c, c.preparer, '', { amount_minor: 1000 }), 409, 'PAYROLL_WITHDRAWAL_UNFINISHED');
+      // Whoever can't open HR just then isn't sent there. STECHAD always hears it, and hears it when Fairsure turns out to know the reference.
+      assert.deepEqual(await notices(c, 'unconfirmed'), !known && ['suspended', 'deactivated'].includes(name) ? [] : ids(c.preparer, c.approver), label); await eventually(() => told() === (known || ['frozen', 'suspended'].includes(name) ? 1 : 2));
+      await foundAtLast(c, row);
+    }
+  });
+
+  test('"everything" that went out leaves the wallet short, which is no reason to call it failed', async () => {
+    const c = await h.company({ staff: 0, balance: 5000000 }); h.posts.length = 0; const row = await lost(c, { everything: true }); assert.equal(c.wallet.balance, 0);
+    await stays(c, row); assert.ok(h.posts.length > 1 && h.posts.slice(1).every((post) => post.repeated)); assert.equal((await latest(c)).status, 'sending'); await foundAtLast(c, row);
+  });
+
+  test("a refusal proves nothing once Fairsure said it knows the reference, nor in words we don't know", async () => {
+    const c = await h.company({ staff: 0 }), row = await lost(c, { amount_minor: 10000000 }, true), { reference } = await paymentOf(row), record = h.records.get(reference);
+    // It forgets the payment altogether, and refuses the reference.
+    h.records.delete(reference); c.wallet.status = 'SUSPENDED'; for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); } assert.equal((await latest(c)).status, 'sending');
+    c.wallet.status = 'ACTIVE'; h.records.set(reference, record); await foundAtLast(c, row);
+    for (const words of ['puzzling', 'bad account']) {
+      h.transfers.set(c.account, ['drop', ...Array(4).fill(words)]); const next = await approved(c); await payments.kick(); await aDayOld(next); for (let i = 0; i < 4; i += 1) { await pass(); await payments.kick(); }
+      assert.equal((await latest(c)).status, 'sending', words); await h.finish(c); assert.equal((await latest(c)).status, 'succeeded');
+    }
   });
 
   test('one that could only be sent after waiting a day is not given up, or called late, a minute later', async () => {
@@ -219,7 +260,7 @@ else {
     await h.finish(c); assert.deepEqual([(await latest(c)).status, h.received(c.account)[0]], ['succeeded', 1]);
   });
 
-  test('still unfinished after a day, or a record that is not ours: the people and STECHAD hear it once each', async () => {
+  test('still unfinished after a day, or a record that is not ours: the people hear it once, and STECHAD once for each reason', async () => {
     const c = await h.company({ staff: 0 }), told = () => mailsTo(operator, new RegExp(`^${c.organization.name}'s payroll needs you`)).map((mail) => mail.replacements.message);
     h.transfers.set(c.account, ['PENDING']); const row = await approved(c); await payments.kick(); assert.deepEqual(await notices(c, 'unconfirmed'), []);
     await aDayOld(row); for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); }
@@ -227,7 +268,7 @@ else {
     // Fairsure now names another wallet, then another amount: never a success.
     const record = h.records.get((await paymentOf(row)).reference), { minor } = record; h.become(record, 'SUCCESS'); record.minor = 100; for (let i = 0; i < 3; i += 1) { await pass(); await payments.kick(); }
     assert.equal((await latest(c)).status, 'sending'); await eventually(() => told().length === 2); assert.match(told()[1], /match ours, or is gone/); assert.equal((await paymentOf(row)).problem, 'record_mismatch');
-    record.minor = minor; await pass(); await payments.kick(); assert.equal((await latest(c)).status, 'succeeded'); assert.equal((await notices(c, 'unconfirmed')).length, 4);
+    record.minor = minor; await pass(); await payments.kick(); assert.equal((await latest(c)).status, 'succeeded'); assert.equal((await notices(c, 'unconfirmed')).length, 2);
   });
 
   test('a process killed before, during or after the transfer: the next one finishes it without sending twice', async () => {

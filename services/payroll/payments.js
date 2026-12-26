@@ -88,12 +88,13 @@ const purposeOf = (payment, transaction) => {
   return payment.kind === 'withdrawal' ? models().PayrollWithdrawal.findOne({ where: { payment_id: payment.payment_id }, ...locked }) : models().PayrollRun.findByPk(payment.run_id, locked);
 };
 // Why a payroll isn't getting on. People hear about each reason once until it is over, also when several take turns. The payroll is locked.
-// A withdrawal only gets here with a problem STECHAD must look at, and has no hold to show: people are told once.
+// A withdrawal only gets here with a problem STECHAD must look at, and has no hold to show: people are told once, whatever it is.
 async function hold(run, { code, message = REFUSED[code] }, transaction, reference) {
   if (run.withdrawal_id) {
-    if (run.holds_told?.includes(code) || !await models().PayrollPayment.count({ where: { payment_id: run.payment_id, status: UNFINISHED }, transaction })) return;
-    await run.update({ holds_told: [...(run.holds_told || []), code] }, { transaction });
-    await withdrawals().tellManagers(run, 'unconfirmed', transaction);
+    const told = run.holds_told || [];
+    if (told.includes(code) || !await models().PayrollPayment.count({ where: { payment_id: run.payment_id, status: UNFINISHED }, transaction })) return;
+    await run.update({ holds_told: [...told, code] }, { transaction });
+    if (!told.length) await withdrawals().tellManagers(run, 'unconfirmed', transaction);
     return tellOperators(transaction, run, FOR_OPERATORS[code], reference);
   }
   if (run.status !== 'paying') return; // another worker just finished it
@@ -184,8 +185,10 @@ const NOT_WITHDRAWN = {
   amount: NOT_ACCEPTED.amount,
   moved: 'The company account changed after this was approved, so nothing was sent. Ask for it again.',
   unknown: 'FairsurePay refused this and did not say clearly why, so nothing was sent. STECHAD is looking into it.',
-  absent: 'FairsurePay has no record of this a day after it was approved, and it could not be sent again. Ask for it again.',
 };
+// What Fairsure only says after it has looked for the reference, so it proves that it doesn't have the payment. Bad
+// details, and words we don't know, may come before that.
+const PROVES_UNSENT = ['wallet_short', 'wallet_restricted', 'wallet_suspended', 'amount'];
 // Records what Fairsure's own record says. The payroll (or the withdrawal) and the payment are locked, and the record is known to be ours.
 async function land(run, payment, { status, fee_minor, transaction_id, said, reason }, transaction) {
   const before = payment.status, finished = !UNFINISHED.includes(before), settles = status !== 'pending';
@@ -240,11 +243,11 @@ async function apply(claimed, externalRef, outcome) {
     // Without `sent_at` it certainly never went out. With it, it is looked up before anything else is done with it.
     const unsent = { status: 'queued', sent_at: tried ? payment.sent_at : null };
     const stuck = async (code, values = {}) => { await save({ ...values, ...later(payment), problem: code }); await hold(run, { code }, transaction, payment.reference); };
-    // When a withdrawal has failed: refused before anything can have gone out, or a day after its approval when Fairsure
-    // still has no record of it and refuses it or it can't be sent. A record that turns up later still counts. One that
-    // waited for a day may have been sent only just now, so it also gets five looks, as in `work`.
+    // When a withdrawal has failed: refused before anything can have gone out, or refused under the same reference a day
+    // after its approval. That Fairsure has no record of it never proves that, nor does any refusal once Fairsure said it
+    // knows the reference. One that waited for a day may have been sent only just now, so it also gets five looks, as in `work`.
     const back = payment.kind === 'withdrawal', dayOld = +payment.approved_at <= Date.now() - DAY && payment.checks >= 5;
-    const lost = back && (outcome.moved ? 'moved' : refused && (!tried || dayOld) ? refused : outcome.absent && payment.status === 'queued' && dayOld ? 'absent' : null);
+    const lost = back && (outcome.moved ? 'moved' : refused && (!tried || (dayOld && payment.problem !== 'record_mismatch' && PROVES_UNSENT.includes(refused))) ? refused : null);
 
     if (record && !isOurs(payment, record, externalRef)) {
       if (UNFINISHED.includes(payment.status)) await stuck('record_mismatch');
@@ -259,7 +262,7 @@ async function apply(claimed, externalRef, outcome) {
     else if (lost) {
       await land(run, payment, { status: 'failed', reason: NOT_WITHDRAWN[lost] }, transaction);
       if (lost === 'unknown') tellOperators(transaction, run, FOR_OPERATORS.refused, payment.reference);
-    } else if (back && refused) await save({ ...unsent, ...later(payment), problem: null });
+    } else if (back && refused) await save({ ...unsent, ...later(payment) });
     else if (outcome.moved) await land(run, payment, { status: 'failed', reason: NOT_ACCEPTED.moved }, transaction);
     else if (NOT_ACCEPTED[refused] && !tried) await land(run, payment, { status: 'failed', reason: NOT_ACCEPTED[refused] }, transaction);
     else if (NOT_ACCEPTED[refused] || refused === 'unknown') await stuck('refused', unsent);
@@ -343,6 +346,8 @@ async function ready(payment) {
     const wallet = await wallets.state(organizationId);
     const queued = await models().PayrollPayment.findAll({ where: { organization_id: organizationId, status: 'queued' }, attributes: ['amount_minor', 'sent_at', 'next_check_at'], raw: true });
     problem = walletProblem(wallet, withFees(queued.map((row) => Number(row.amount_minor))));
+    // A withdrawal that may have gone out is sent again all the same: Fairsure's answer to its reference decides.
+    if (payment.kind === 'withdrawal' && FROM_WALLET.includes(problem?.code) && queued.some((row) => row.sent_at)) return true;
     // One that may have gone out can be exactly what the wallet lacks. It is looked up first.
     if (problem?.code === 'wallet_short' && queued.some((row) => row.sent_at && row.next_check_at <= new Date())) return false;
   }
@@ -407,7 +412,7 @@ async function work() {
   const late = await people.select(`SELECT p.kind, p.run_id, NULL::uuid AS payment_id, MIN(p.reference) AS reference FROM ${table} p JOIN ${people.table('payroll_runs')} run ON run.run_id = p.run_id AND run.organization_id = p.organization_id
     WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND run.status = 'paying' AND run.hold_code IS NULL GROUP BY p.kind, p.run_id
     UNION ALL SELECT p.kind, NULL, p.payment_id, p.reference FROM ${table} p JOIN ${people.table('payroll_withdrawals')} w ON w.payment_id = p.payment_id
-    WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND NOT jsonb_exists(COALESCE(w.holds_told, '[]'), 'unconfirmed')`, { unfinished: UNFINISHED, dayAgo: new Date(Date.now() - DAY) });
+    WHERE p.status IN (:unfinished) AND p.approved_at <= :dayAgo AND (p.sent_at IS NULL OR p.checks >= 5) AND COALESCE(jsonb_array_length(w.holds_told), 0) = 0`, { unfinished: UNFINISHED, dayAgo: new Date(Date.now() - DAY) });
   for (const payment of late) await holdFor(payment, { code: 'unconfirmed' }, payment.reference);
 }
 // One round at a time in this process. Asking during a round starts another when it ends.
