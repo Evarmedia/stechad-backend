@@ -7,6 +7,7 @@ module.exports = sequelize.define('ConfirmationCode', {
   purpose: { type: DataTypes.STRING(40), allowNull: false },
   user_id: { type: DataTypes.UUID, allowNull: false },
   organization_id: { type: DataTypes.UUID, allowNull: true },
+  subject: { type: DataTypes.STRING(120), allowNull: true }, // what exactly it confirms, when that can change
   code_hash: { type: DataTypes.STRING(128), allowNull: false },
   attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   expires_at: { type: DataTypes.DATE, allowNull: false },

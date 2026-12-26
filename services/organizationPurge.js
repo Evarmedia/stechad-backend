@@ -1,7 +1,7 @@
 // Thirty days after an owner deletes an organization, its data is erased. The organization row stays,
 // so its slug and join code are never reused and billing records keep pointing at it; so do the product
 // activation, every billing table (invoices, payments and history are immutable records), its payroll wallet
-// (money may still be in it at Fairsure, and this row is how we find it) and the audit
+// (money may still be in it at Fairsure, and this row is how we find it), the transfers made from it and the audit
 // entries of its lifecycle (who deactivated and deleted it); the rest of its audit log goes. Profile photos people uploaded while in it belong to their
 // accounts and are kept.
 //
@@ -11,7 +11,7 @@
 const { QueryTypes } = require('sequelize');
 const { runWithoutTenant } = require('./tenantContext');
 
-const KEPT = new Set(['organizations', 'organization_products', 'audit_logs', 'billing_accounts', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_payment_methods', 'billing_usage_events', 'billing_history', 'billing_plans', 'payroll_wallets']);
+const KEPT = new Set(['organizations', 'organization_products', 'audit_logs', 'billing_accounts', 'billing_subscriptions', 'billing_invoices', 'billing_payments', 'billing_payment_methods', 'billing_usage_events', 'billing_history', 'billing_plans', 'payroll_wallets', 'payroll_payments']);
 // Audit entries that outlive the purge: the record of the organization's own lifecycle.
 const LIFECYCLE_ACTIONS = ['organization.deactivated', 'organization.reactivated', 'organization.deletion_code_sent', 'organization.deleted'];
 const schemaOf = (sequelize) => sequelize.options.schema || sequelize.schema || 'public';
