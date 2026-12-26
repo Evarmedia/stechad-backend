@@ -84,7 +84,7 @@ else {
     await script('migrate-billing');
     await migrate('20261226100000-payroll-people');
     for (let run = 0; run < 2; run += 1) await migrate('20261226110000-payroll-payslips'); // rerunnable
-    await migrate('20261226130000-payroll-payments');
+    await migrate('20261226130000-payroll-payments'); await migrate('20261226140000-payroll-fee');
 
     const app = require('express')(); app.use(require('express').json());
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
