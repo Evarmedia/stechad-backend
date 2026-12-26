@@ -42,10 +42,7 @@ async function assess(run, wallet, { since, transaction } = {}) {
   const amounts = chosen.map((row) => Number(row.net_minor)), net_minor = amounts.reduce((sum, amount) => sum + amount, 0), total_minor = payments.withFees(amounts);
   const blockers = [], block = (code, message, rows = []) => blockers.push({ code, message, people: rows.map((row) => ({ user_id: row.user_id, payslip_id: row.payslip_id, name: row.person.name })) });
   if (chosen.length) {
-    if (await payments.unfinished(organization_id, transaction, since)) {
-      const paying = await models().PayrollRun.findOne({ where: { organization_id, status: 'paying' }, attributes: ['period'], transaction });
-      block('payments_unfinished', `${paying ? `The payroll for ${runs.monthName(paying.period)} is still being paid. Wait until it is` : 'Payments of this organization are still being made. Wait until they are'} done, then try again.`);
-    }
+    if (await payments.unfinished(organization_id, transaction, since)) block('payments_unfinished', await payments.whyUnfinished(organization_id, transaction));
     const problem = payments.walletProblem(wallet, total_minor);
     if (problem) block(problem.code, problem.message);
     // Locked, so an account can't be replaced between this check and the payment.

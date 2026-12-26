@@ -9,6 +9,7 @@ const { pagination } = require('../../utils/http');
 const { recordAudit } = require('../../utils/audit');
 const authorization = require('../platformAuthorization');
 const access = require('./access');
+const applications = require('./applications');
 const fairsure = require('./fairsure');
 const notices = require('./notices');
 
@@ -32,6 +33,15 @@ async function requireReader(req) {
   if (wallet && wallet.status !== 'creating') return;
   await access.requirePayroll(req);
   throw notFound();
+}
+// The company account STECHAD verified: the only place withdrawals go. Null once the organization was erased.
+async function withdrawalAccount(organizationId) {
+  const application = await models().PayrollApplication.findOne({ where: { organization_id: organizationId } });
+  return application && accountOf(application);
+}
+function accountOf(application) {
+  const { bank_code, ...account } = applications.accountView(application) || {};
+  return bank_code ? account : null;
 }
 // Fairsure's view of the wallet now, kept on the row; the balance is null when it can't be reached.
 async function refresh(wallet) {
@@ -69,7 +79,7 @@ async function view(organizationId, query) {
     return { transactions: null, total: null };
   })]);
   return {
-    status: wallet.status, opened_at: wallet.opened_at, frozen_at: wallet.frozen_at, account: { bank_name: wallet.bank_name, account_number: wallet.account_number }, tier: wallet.tier, ...now,
+    status: wallet.status, opened_at: wallet.opened_at, frozen_at: wallet.frozen_at, account: { bank_name: wallet.bank_name, account_number: wallet.account_number }, withdrawal_account: await withdrawalAccount(organizationId), tier: wallet.tier, ...now,
     spending: spending({ restricted: wallet.spend_restricted, balance_minor: now.balance_minor }), deposit_charge: DEPOSIT_CHARGE, ...history,
   };
 }
@@ -80,20 +90,24 @@ async function organizationsOf(rows) {
   const found = await models().Organization.findAll({ where: { organization_id: { [Op.in]: rows.map((row) => row.organization_id) } } });
   return new Map(found.map((row) => [row.organization_id, organizationView(row)]));
 }
-const platformView = (row, organization) => ({
-  organization, status: row.status, external_ref: row.external_ref, bank_name: row.bank_name, account_last4: row.account_number?.slice(-4) ?? null, tier: row.tier, restricted: row.spend_restricted,
+const platformView = (row, organization, application) => ({
+  organization, legal_name: application?.legal_name ?? null, withdrawal_account: application && accountOf(application) ? { ...accountOf(application), name_differs: applications.nameDiffers(application, application.withdrawal_account_name) } : null, status: row.status, external_ref: row.external_ref, bank_name: row.bank_name, account_last4: row.account_number?.slice(-4) ?? null, tier: row.tier, restricted: row.spend_restricted,
   opened_at: row.opened_at, frozen_at: row.frozen_at, freeze_reason: row.freeze_reason, bank_side_pending: row.status === 'frozen' && !row.provider_frozen,
 });
+async function platformViews(rows) {
+  const organizations = await organizationsOf(rows);
+  const found = await models().PayrollApplication.findAll({ where: { organization_id: rows.map((row) => row.organization_id) } });
+  return rows.map((row) => platformView(row, organizations.get(row.organization_id), found.find((application) => application.organization_id === row.organization_id)));
+}
 async function platformRow(organizationId) {
   const row = await models().PayrollWallet.findByPk(organizationId);
-  return row && platformView(row, (await organizationsOf([row])).get(organizationId));
+  return row && (await platformViews([row]))[0];
 }
 async function list(query = {}) {
   if (query.status !== undefined && !STATUSES.includes(query.status)) throw fail(400, 'PAYROLL_STATUS_INVALID', `status must be one of ${STATUSES.join(', ')}`);
   const { limit, offset } = pagination({ page: query.page, limit: query.size });
   const { rows, count } = await models().PayrollWallet.findAndCountAll({ where: query.status ? { status: query.status } : {}, order: [['created_at', 'DESC'], ['organization_id', 'ASC']], limit, offset });
-  const organizations = await organizationsOf(rows);
-  return { wallets: rows.map((row) => platformView(row, organizations.get(row.organization_id))), total: count };
+  return { wallets: await platformViews(rows), total: count };
 }
 
 // The operator's authority and MFA are checked again inside the transaction that changes anything.
@@ -171,4 +185,4 @@ async function unfreeze(req) {
   return platformRow(organizationId);
 }
 
-module.exports = { requireReader, view, state, spending, list, freeze, unfreeze, platformRow, organizationsOf, requireManager, record };
+module.exports = { notFound, requireReader, withdrawalAccount, view, state, spending, list, freeze, unfreeze, platformRow, organizationsOf, requireManager, record, lockOpen };

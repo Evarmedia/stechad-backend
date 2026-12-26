@@ -1,5 +1,5 @@
 // Thirty days after a person deletes their account, what is theirs alone is erased: profile details,
-// CVs and talent profiles' personal fields, their name on applications, chats they wrote, notifications, personal exports and
+// CVs and talent profiles' personal fields, tax ID, pension PIN and bank accounts, their name on applications, chats they wrote, notifications, personal exports and
 // sign-in records. The user row stays as "Deleted user" because employer records (attendance, leave,
 // expenses, applications) point at it; its email becomes a placeholder, so the address can sign up again.
 const { Op, QueryTypes } = require('sequelize');
@@ -49,6 +49,9 @@ async function purge(userId, { sequelize = require('../config/database'), storag
     await run(`UPDATE ${table('messages')} SET content = '', attachments = '[]'::jsonb, is_deleted = true, deleted_at = COALESCE(deleted_at, now()), updated_at = now() WHERE sender_id = $1`, transaction);
     for (const name of ['notifications', 'ai_ask_threads', 'ai_ask_pins', 'chat_user_states', 'ChatParticipants', 'auth_sessions', 'auth_legacy_exchanges', 'auth_oauth_attempts', 'confirmation_codes']) await run(`DELETE FROM ${table(name)} WHERE user_id = $1`, transaction);
     await run(`DELETE FROM ${table('data_exports')} WHERE requested_by_user_id = $1 AND kind = 'personal'`, transaction);
+    // Payslips and payments are the employer's records and stay; what the next payslip would be made from goes.
+    await run(`UPDATE ${table('payroll_people')} SET tax_id = NULL, pension_pin = NULL, updated_at = now() WHERE user_id = $1`, transaction);
+    await run(`DELETE FROM ${table('payroll_bank_accounts')} WHERE user_id = $1`, transaction);
     await run(`UPDATE ${table('talent_duplicate_dismissals')} SET dismissed_by_user_id = NULL WHERE dismissed_by_user_id = $1`, transaction);
     await run(`UPDATE ${table('users')} SET email = 'deleted-' || user_id || '@deleted.invalid', first_name = 'Deleted', last_name = 'user', password = NULL, phone_number = NULL, avatar_object_name = NULL,
       city = NULL, country = NULL, linkedin_url = NULL, website_url = NULL, pending_organization_name = NULL, reset_password_token = NULL, reset_password_expires = NULL,

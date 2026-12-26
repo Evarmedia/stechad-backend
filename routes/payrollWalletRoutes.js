@@ -1,9 +1,10 @@
-// /api/payroll/application and /api/payroll/wallet (docs/payroll.md, slice 3), added to the payroll router,
+// /api/payroll/application, /api/payroll/wallet and /api/payroll/withdrawals (docs/payroll.md), added to the payroll router,
 // which signs people in and answers errors.
 const multer = require('multer');
 const { fail } = require('../services/billing/domain');
 const applications = require('../services/payroll/applications');
 const wallets = require('../services/payroll/wallets');
+const withdrawals = require('../services/payroll/withdrawals');
 
 // One file, held in memory; the service checks its real type from its first bytes.
 const file = multer({ storage: multer.memoryStorage(), limits: { fileSize: applications.MAX_FILE_BYTES, files: 1, fields: 5 } }).single('file');
@@ -68,4 +69,5 @@ module.exports = (router, handle, lookupLimit) => {
   router.post('/application/submit', handle(applicant, applications.submit));
   router.post('/application/reopen', handle(applicant, applications.reopen));
   router.get('/wallet', handle(wallets.requireReader, (req, organizationId) => wallets.view(organizationId, req.query)));
+  require('./payrollWithdrawalRoutes')(router, handle, { read: wallets.requireReader, ask: withdrawals.requireAsker, door: withdrawals.fromHR });
 };

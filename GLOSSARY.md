@@ -135,7 +135,7 @@ The organization's request for payment for a product subscription, including its
 _Avoid_: HR invoice, Finance invoice
 
 **Metered usage**:
-Successfully created HR projects or recruitment job postings, and successful AI requests, counted within the organization's product billing period.
+Successfully created HR projects or recruitment job postings, successful AI requests, and people paid through Payroll, counted within the organization's product billing period.
 _Avoid_: Existing record count, attempted creation
 
 **AI request**:
@@ -173,6 +173,18 @@ _Avoid_: STECHAD's main wallet, balance
 **Wallet application**:
 The company and director details STECHAD reviews before an organization gets a payroll wallet.
 _Avoid_: Onboarding form, KYC request
+
+**Payroll fee**:
+What an organization owes STECHAD for paying people through Payroll: its plan's price for each payslip paid from the wallet, on its next subscription invoice. FairsurePay's own charge for each transfer is a transfer fee, and comes out of the wallet.
+_Avoid_: Commission, transfer fee
+
+**Withdrawal**:
+Money sent from the payroll wallet back to the company account STECHAD verified, asked for by one person and approved by another: in Payroll by an approver, or in Organization settings by another owner. Only when there is nobody else may an owner who asked approve it. It is never on hold: one that certainly wasn't sent has failed, and is asked for again.
+_Avoid_: Refund, payout
+
+**Payday reminder**:
+The notice three days before payday and on the day, to everyone who can prepare payroll, while that month's payroll isn't submitted.
+_Avoid_: Payslip notice
 
 **Preparer / approver**:
 The person who submits a payroll, and the different person who approves it. An owner may be both only while nobody else in the organization can approve.

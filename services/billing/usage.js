@@ -14,7 +14,10 @@ async function counts(subscription, period, transaction) {
 }
 async function usageView(subscription, transaction) {
   const period = periodFor(subscription);
-  return { period_start: period.start, period_end: period.end, quantities: await counts(subscription, period, transaction) };
+  const quantities = await counts(subscription, period, transaction);
+  // Payroll isn't announced while the platform has it switched off.
+  if (!quantities['hr.payroll'] && !await require('../payroll/access').platformEnabled(transaction)) delete quantities['hr.payroll'];
+  return { period_start: period.start, period_end: period.end, quantities };
 }
 // The most a period may use under the plan's own terms; null when the plan sets no limit
 // (including versions published before the feature existed, which carry no entry for it).
@@ -41,6 +44,18 @@ async function record({ organizationId, feature, resourceId, transaction, limit:
   if (limit !== null && used + 1 > limit) throw d.fail(409, 'SUBSCRIPTION_USAGE_LIMIT', 'The plan’s usage allowance for this billing period is exhausted');
   await m.BillingUsageEvent.create({ organization_id: organizationId, product_key: 'hr', subscription_id: current.subscription.subscription_id, feature_key: feature, resource_id: resourceId, quantity: 1, period_start: period.start, period_end: period.end }, { transaction });
 }
+// Usage is append-only: a unit that was not used after all is taken back by an opposite entry, `entryId`, in the
+// period it was counted in. Not once that period is over, because it is on an invoice by then. The caller holds the organization.
+async function giveBack({ organizationId, feature, resourceId, entryId, transaction }) {
+  const counted = await m.BillingUsageEvent.findOne({ where: { organization_id: organizationId, product_key: 'hr', feature_key: feature, resource_id: resourceId }, transaction });
+  const subscription = counted && await m.BillingSubscription.findByPk(counted.subscription_id, { transaction });
+  const period = subscription && periodFor(subscription);
+  if (!period || +counted.period_start !== +period.start || +period.end <= Date.now()) return false;
+  const { product_key, subscription_id, period_start, period_end } = counted;
+  await m.BillingUsageEvent.create({ organization_id: organizationId, product_key, subscription_id, feature_key: feature, resource_id: entryId, quantity: -counted.quantity, period_start, period_end }, { transaction });
+  return true;
+}
+const lineOf = (feature, included) => (feature === 'hr.payroll' ? `People paid through Payroll${included ? `, after the first ${included}` : ''}` : `${d.METERS[feature]} created above included units`);
 async function overageLines(subscription, plan, transaction) {
   if (!d.paidPlan(plan) || subscription.status === 'trialing') return [];
   const quantities = await counts(subscription, { start: subscription.period_start }, transaction);
@@ -49,7 +64,7 @@ async function overageLines(subscription, plan, transaction) {
     const entitlement = plan.features[feature];
     if (!entitlement?.unit_amount_minor || entitlement.included_units === null) continue;
     const quantity = Math.max(0, used - entitlement.included_units);
-    if (quantity) result.push({ kind: 'usage', feature_key: feature, description: `${d.METERS[feature]} created above included units`, quantity, unit_amount_minor: entitlement.unit_amount_minor, amount_minor: d.integer(quantity * entitlement.unit_amount_minor, 'usage total'), usage_period_start: subscription.period_start, usage_period_end: subscription.period_end });
+    if (quantity) result.push({ kind: 'usage', feature_key: feature, description: lineOf(feature, entitlement.included_units), quantity, unit_amount_minor: entitlement.unit_amount_minor, amount_minor: d.integer(quantity * entitlement.unit_amount_minor, 'usage total'), usage_period_start: subscription.period_start, usage_period_end: subscription.period_end });
   }
   return result;
 }
@@ -58,4 +73,4 @@ async function requireModel(model, organizationId, transaction) {
   const feature = TABLE_FEATURES[model.tableName];
   if (feature) await subscriptions.requireAccess(organizationId, 'hr', { feature, transaction });
 }
-module.exports = { periodFor, counts, usageView, planLimit, record, overageLines, requireModel, TABLE_FEATURES };
+module.exports = { periodFor, counts, usageView, planLimit, record, giveBack, overageLines, requireModel, TABLE_FEATURES };

@@ -7,6 +7,8 @@ const { afterCommit } = require('../../utils/events');
 
 const models = () => require('../../models');
 const SCREEN = '/admin/payroll/wallet';
+// The same wallet for owners, whatever happened to their plan, HR or payroll. It names the organization, because another one may be selected.
+const ownersScreen = (organizationId) => `/organization/settings?organization=${encodeURIComponent(organizationId)}#payroll-wallet`;
 // Reasons are typed by people, so an account number, BVN or NIN in one is hidden before it is kept or sent,
 // however it was split up. What replaces it is shorter than any of them, so a reason never outgrows its column.
 const hideNumbers = (text) => text.replace(/\d(?:[\s.,/_–—-]{0,5}\d){9,}/g, '(hidden)');
@@ -23,6 +25,7 @@ const COPY = {
   rejected: (name, reason) => ({ type: 'warning', subject: `${name}'s wallet application needs changes`, heading: 'Wallet application not approved', message: `STECHAD did not approve ${name}'s payroll wallet application. You can correct it and submit it again.`, detail: `Reason: ${reason}` }),
   frozen: (name) => ({ type: 'warning', subject: `${name}'s payroll wallet is frozen`, heading: 'Payroll wallet frozen', message: `STECHAD froze ${name}'s payroll wallet. No one can be paid from it for now. The money in it is still yours.`, detail: 'Contact STECHAD support to find out what to do next.' }),
   active: (name) => ({ type: 'success', subject: `${name}'s payroll wallet works again`, heading: 'Payroll wallet unfrozen', message: `STECHAD unfroze ${name}'s payroll wallet. You can pay your team from it again.`, detail: 'You do not need to do anything.' }),
+  account_changed: (name) => ({ type: 'warning', forOwners: true, subject: `${name}'s payroll withdrawal account was changed`, heading: 'Withdrawal account changed', message: `STECHAD changed the company account that money withdrawn from ${name}'s payroll wallet goes to.`, detail: 'Check the account. If nobody in your organization asked for this, contact STECHAD support now.' }),
 };
 // The organization's owners, and the person who submitted the application while they are still a member.
 function tellOrganization(transaction, organizationId, notice, { reason, submitterId } = {}) {
@@ -30,10 +33,10 @@ function tellOrganization(transaction, organizationId, notice, { reason, submitt
     const { Organization, OrganizationMembership, Notification, User } = models();
     const { name } = await Organization.findByPk(organizationId, { attributes: ['name'] });
     const members = await OrganizationMembership.findAll({ where: { organization_id: organizationId, status: 'active', [Op.or]: [{ membership_role: 'owner' }, ...(submitterId ? [{ user_id: submitterId }] : [])] }, include: [{ model: User.unscoped(), as: 'user', attributes: ['user_id', 'email', 'first_name'], where: { is_active: true } }] });
-    const copy = COPY[notice](name, reason);
-    await Notification.bulkCreate(members.map(({ user }) => ({ organization_id: organizationId, user_id: user.user_id, title: copy.heading, message: `${copy.message} ${copy.detail}`, type: copy.type, action_url: SCREEN, metadata: { kind: `payroll.wallet_${notice}` } })))
+    const copy = COPY[notice](name, reason), link = copy.forOwners ? ownersScreen(organizationId) : SCREEN;
+    await Notification.bulkCreate(members.map(({ user }) => ({ organization_id: organizationId, user_id: user.user_id, title: copy.heading, message: `${copy.message} ${copy.detail}`, type: copy.type, action_url: link, metadata: { kind: `payroll.wallet_${notice}` } })))
       .catch((error) => console.error('Payroll wallet notice failed:', error.name));
-    for (const { user } of members) await email(user, name, copy, SCREEN);
+    for (const { user } of members) await email(user, name, copy, link);
   });
 }
 // Everyone at STECHAD who runs payroll. `copyOf` gets the organization's name.
@@ -51,4 +54,4 @@ function tellOperators(transaction, organizationId, copyOf, link) {
 // A new application, to everyone who can decide it.
 const tellReviewers = (transaction, organizationId, applicationId) => tellOperators(transaction, organizationId, (name) => ({ subject: `${name} applied for a payroll wallet`, heading: 'New wallet application', message: `${name} submitted a payroll wallet application.`, detail: 'Check the company, the director and the documents in platform admin, then approve or reject it.' }), `/platform-admin.html?view=payroll&application=${applicationId}`);
 
-module.exports = { hideNumbers, email, tellOrganization, tellOperators, tellReviewers };
+module.exports = { SCREEN, ownersScreen, hideNumbers, email, tellOrganization, tellOperators, tellReviewers };

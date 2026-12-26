@@ -75,6 +75,11 @@ const payrollWallets = require('../services/payroll/wallets');
 protectedRoute('get', '/payroll/wallets', 'platform.payroll.read', (req) => payrollWallets.list(req.query));
 protectedRoute('post', '/payroll/wallets/:organizationId/freeze', 'platform.payroll.manage', payrollWallets.freeze);
 protectedRoute('post', '/payroll/wallets/:organizationId/unfreeze', 'platform.payroll.manage', payrollWallets.unfreeze);
+const payrollWithdrawals = require('../services/payroll/withdrawals');
+router.use(['/payroll/bank-lookup', '/payroll/wallets/:organizationId/withdrawal-account'], require('../middleware/accountLookupLimit'));
+protectedRoute('get', '/payroll/banks', 'platform.payroll.manage', () => require('../services/payroll/fairsure').banks());
+protectedRoute('post', '/payroll/bank-lookup', 'platform.payroll.manage', (req) => payrollWithdrawals.platformLookup(req.body || {}));
+protectedRoute('put', '/payroll/wallets/:organizationId/withdrawal-account', 'platform.payroll.manage', payrollWithdrawals.changeAccount);
 router.use(async (error, req, res, next) => {
   if (!error.status) console.error(`Platform request failed: ${req.method} ${req.baseUrl}${req.route?.path || ''}:`, error.name, error.message, error.original?.message || '');
   if (error.status && req.identity && !req.platformDenialAudited) {

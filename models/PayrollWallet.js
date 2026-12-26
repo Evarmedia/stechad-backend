@@ -63,6 +63,8 @@ const PayrollWallet = sequelize.define('PayrollWallet', {
   frozen_by_user_id: optional(DataTypes.UUID),
   freeze_reason: optional(DataTypes.STRING(1000)),
   provider_frozen: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }, // Fairsure confirmed the freeze
+  reminded_on: optional(DataTypes.DATEONLY), // the last payday reminder (reminders.js)
+  leftover_told_at: optional(DataTypes.DATE), // STECHAD was told money is left after the organization was erased (closing.js)
   revision,
 }, { tableName: 'payroll_wallets', ...timestamps });
 module.exports = { PayrollApplication, PayrollApplicationDocument, PayrollWallet };

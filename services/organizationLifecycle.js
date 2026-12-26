@@ -13,6 +13,8 @@ const { fail, requireMembership, audit } = require('./organizationMembership');
 const escapeHtml = require('../utils/escapeHtml');
 
 const models = () => require('../models');
+// Asks FairsurePay whether money would be left behind, so it is called before the transaction that closes.
+const payroll = () => require('./payroll/closing');
 const phrase = (verb, organization) => `${verb} ${organization.slug}`;
 // The typed confirmation, GitHub style: the action and the organization code, case and spacing forgiven.
 function confirm(input, expected) {
@@ -21,9 +23,10 @@ function confirm(input, expected) {
 }
 
 // The organization, locked, for one of its owners. Only owners learn that it's suspended.
+// Without a transaction it only checks.
 async function lockOwned(actor, organizationId, transaction) {
   const { Organization, OrganizationMembership } = models();
-  const organization = await Organization.findByPk(organizationId, { transaction, lock: transaction.LOCK.UPDATE });
+  const organization = await Organization.findByPk(organizationId, transaction && { transaction, lock: transaction.LOCK.UPDATE });
   if (organization?.status === 'suspended' && await OrganizationMembership.count({ where: { organization_id: organizationId, user_id: actor.user_id, status: 'active', membership_role: 'owner' }, transaction })) throw fail('This organization is suspended by STECHAD. Contact support.', 409, 'ORGANIZATION_SUSPENDED');
   const membership = await requireMembership(actor.user_id, organizationId, { transaction, deactivated: true });
   if (membership.membership_role !== 'owner') throw fail('Only organization owners can do this', 403, 'ORGANIZATION_OWNER_REQUIRED');
@@ -33,10 +36,18 @@ async function lockOwned(actor, organizationId, transaction) {
 async function deactivate(actor, organizationId, { confirmation } = {}) {
   const { BillingSubscription, BillingPaymentMethod } = models();
   const billing = require('./billing/subscriptions');
-  const organization = await sequelize.transaction(async (transaction) => {
+  const check = async (transaction) => {
     const row = await lockOwned(actor, organizationId, transaction);
     if (row.status !== 'active') throw fail('This organization is already deactivated', 409, 'ORGANIZATION_NOT_ACTIVE');
     confirm(confirmation, phrase('deactivate', row));
+    return row;
+  };
+  await sequelize.transaction(check);
+  const since = new Date();
+  await payroll().requireEmpty(organizationId);
+  const organization = await sequelize.transaction(async (transaction) => {
+    const row = await check(transaction);
+    await payroll().requireSettled(organizationId, since, transaction);
     await row.update({ status: 'deactivated', deactivated_at: new Date(), deactivated_by_user_id: actor.user_id }, { transaction });
     // No more charges: renewal stops and card authorizations are deleted. Paid time isn't refunded.
     const subscriptions = await BillingSubscription.findAll({ where: { organization_id: organizationId }, transaction });
@@ -95,10 +106,17 @@ const PURGE_DAYS = 30;
 const codes = () => require('./confirmationCodes');
 
 async function requestDeletionCode(actor, organizationId, { confirmation } = {}) {
-  const issued = await sequelize.transaction(async (transaction) => {
+  const check = async (transaction) => {
     const row = await lockOwned(actor, organizationId, transaction);
     if (row.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
     confirm(confirmation, phrase('delete', row));
+    return row;
+  };
+  await check();
+  // Nobody should get a code they can't use.
+  await payroll().requireEmpty(organizationId);
+  const issued = await sequelize.transaction(async (transaction) => {
+    const row = await check(transaction);
     const { code, expires_at } = await codes().issue({ purpose: DELETION, user: actor, organizationId, transaction });
     await audit(actor, organizationId, 'organization.deletion_code_sent', organizationId, {}, transaction);
     return { row, code, expires_at };
@@ -118,10 +136,13 @@ async function remove(actor, organizationId, { confirmation, code } = {}) {
   if (current.membership_role !== 'owner') throw fail('Only organization owners can do this', 403, 'ORGANIZATION_OWNER_REQUIRED');
   if (current.organization.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
   confirm(confirmation, phrase('delete', current.organization));
+  const since = new Date();
+  await payroll().requireEmpty(organizationId);
   await codes().consume({ purpose: DELETION, userId: actor.user_id, organizationId, code });
   const organization = await sequelize.transaction(async (transaction) => {
     const row = await lockOwned(actor, organizationId, transaction);
     if (row.status !== 'deactivated') throw fail('Deactivate the organization before deleting it', 409, 'ORGANIZATION_NOT_DEACTIVATED');
+    await payroll().requireSettled(organizationId, since, transaction);
     const now = new Date();
     await row.update({ status: 'archived', archived_at: now, archived_by_user_id: actor.user_id, purge_after: new Date(+now + PURGE_DAYS * 86400000) }, { transaction });
     await audit(actor, organizationId, 'organization.deleted', organizationId, { purge_after: row.purge_after }, transaction);
@@ -173,4 +194,4 @@ async function afterChange(organization, actor, change) {
   }
 }
 
-module.exports = { deactivate, reactivate, requestDeletionCode, remove, announce: afterChange, PURGE_DAYS };
+module.exports = { lockOwned, deactivate, reactivate, requestDeletionCode, remove, announce: afterChange, PURGE_DAYS };

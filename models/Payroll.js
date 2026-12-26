@@ -94,6 +94,9 @@ const PayrollPayslip = sequelize.define('PayrollPayslip', {
   ...Object.fromEntries(['gross', 'paye', 'pension_employee', 'pension_employer', 'nhf', 'net'].map((name) => [`${name}_minor`, { type: DataTypes.BIGINT, allowNull: false }])),
   paid_at: optional(DataTypes.DATE),
   told_at: optional(DataTypes.DATE), // when they heard their payslip is ready
+  // The payroll fee (fees.js): when to look at it next, and the usage entries made for it (+1, then -1, and so on).
+  fee_due_at: optional(DataTypes.DATE),
+  fee_entries: whole(0, DataTypes.SMALLINT),
   revision: whole(0),
 }, { tableName: 'payroll_payslips', ...timestamps });
 // One transfer from the organization's wallet (services/payroll/payments.js). The database refuses changes to its
@@ -122,4 +125,19 @@ const PayrollPayment = sequelize.define('PayrollPayment', {
   next_check_at: optional(DataTypes.DATE),
   claimed_until: optional(DataTypes.DATE), // one worker at a time: whoever holds this talks to Fairsure
 }, { tableName: 'payroll_payments', ...timestamps });
-module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount, PayrollRun, PayrollPayslip, PayrollPayment };
+// Money going back to the company account STECHAD verified (services/payroll/withdrawals.js). Once approved, its
+// payment says how it is getting on.
+const PayrollWithdrawal = sequelize.define('PayrollWithdrawal', {
+  withdrawal_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  amount_minor: { type: DataTypes.BIGINT, allowNull: false },
+  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'waiting' },
+  asked_by_user_id: { type: DataTypes.UUID, allowNull: false },
+  asked_at: { type: DataTypes.DATE, allowNull: false },
+  approved_by_user_id: optional(DataTypes.UUID),
+  approved_at: optional(DataTypes.DATE),
+  payment_id: optional(DataTypes.UUID),
+  holds_told: optional(DataTypes.JSONB), // the problems people were told about
+  revision: whole(0),
+}, { tableName: 'payroll_withdrawals', ...timestamps });
+module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount, PayrollRun, PayrollPayslip, PayrollPayment, PayrollWithdrawal };

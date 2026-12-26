@@ -39,6 +39,9 @@ const directorView = (row) => ({
   bvn: { set: Boolean(row.director_bvn_encrypted), last4: row.director_bvn_last4 ?? null }, nin: { set: Boolean(row.director_nin_encrypted), last4: row.director_nin_last4 ?? null }, consent: Boolean(row.director_consented_at),
 });
 const accountView = (row) => (row.withdrawal_account_number ? { bank_code: row.withdrawal_bank_code, bank_name: row.withdrawal_bank_name, account_number: row.withdrawal_account_number, account_name: row.withdrawal_account_name } : null);
+// Whether two names are the same company, whatever the case, punctuation and way of writing Limited.
+const plainName = (name) => (name || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\bltd\b/g, 'limited').trim();
+const nameDiffers = (row, accountName) => plainName(accountName) !== plainName(row.legal_name);
 const documentView = (row) => ({ id: row.document_id, kind: row.kind, type: row.type, size_bytes: row.size_bytes, uploaded_at: row.created_at });
 const documentsOf = async (organizationId, transaction) => (await models().PayrollApplicationDocument.findAll({ where: { organization_id: organizationId }, transaction })).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
 function missing(row, documents) {
@@ -217,4 +220,4 @@ async function reopen(req, organizationId) {
   return view(req, organizationId);
 }
 
-module.exports = { MAX_FILE_BYTES, current, requireApplicant, paidPlan, paidPlanRequired, companyView, directorView, accountView, documentView, documentsOf, person, personName, view, save, saveWithdrawalAccount, upload, removeDocument, submit, reopen };
+module.exports = { MAX_FILE_BYTES, current, requireApplicant, paidPlan, paidPlanRequired, companyView, directorView, accountView, nameDiffers, documentView, documentsOf, person, personName, view, save, saveWithdrawalAccount, upload, removeDocument, submit, reopen };

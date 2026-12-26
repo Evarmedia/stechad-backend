@@ -150,8 +150,8 @@ async function toPay(organizationId, transaction) {
   });
 }
 // { user_id, name } for each of these accounts, by ID.
-async function names(userIds) {
-  const rows = userIds.length ? await select(`SELECT u.user_id, ${DISPLAY_NAME} AS name FROM ${table('users')} u WHERE u.user_id IN (:userIds)`, { userIds }) : [];
+async function names(userIds, transaction) {
+  const rows = userIds.length ? await select(`SELECT u.user_id, ${DISPLAY_NAME} AS name FROM ${table('users')} u WHERE u.user_id IN (:userIds)`, { userIds }, transaction) : [];
   return new Map(rows.map((row) => [row.user_id, row]));
 }
 

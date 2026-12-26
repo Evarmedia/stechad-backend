@@ -203,7 +203,7 @@ else {
     await script('migrate-product-access');
     await migrate('20261202120000-product-billing');
     await script('migrate-billing');
-    for (const name of ['20261226100000-payroll-people', '20261226110000-payroll-payslips', '20261226120000-payroll-wallets', '20261226130000-payroll-payments', '20261226130000-payroll-payments']) await migrate(name); // rerunnable
+    for (const name of ['20261226100000-payroll-people', '20261226110000-payroll-payslips', '20261226120000-payroll-wallets', '20261226130000-payroll-payments', '20261226130000-payroll-payments', '20261226140000-payroll-fee']) await migrate(name); // rerunnable
 
     const app = require('express')(); app.use('/api/payroll-webhooks', require('../routes/payrollWebhook')); app.use(require('express').json());
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);

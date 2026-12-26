@@ -34,13 +34,15 @@ function planValues(input) {
   for (const key of FEATURES) {
     const value = input.features[key] || { enabled: false };
     if (typeof value.enabled !== 'boolean' || Object.keys(value).some(field => !['enabled', 'included_units', 'hard_limit', 'unit_amount_minor'].includes(field))) throw fail(400, 'BILLING_FEATURE_INVALID');
-    const included = value.included_units ?? null, hard = value.hard_limit ?? null;
+    const included = value.included_units ?? (key === 'hr.payroll' && value.unit_amount_minor ? 0 : null), hard = value.hard_limit ?? null;
     if (!METERS[key] && (included !== null || hard !== null || value.unit_amount_minor)) throw fail(400, 'BILLING_FEATURE_NOT_METERED');
     features[key] = { enabled: value.enabled, included_units: integer(included, 'included units', { nullable: true }), hard_limit: integer(hard, 'hard limit', { nullable: true }), unit_amount_minor: integer(value.unit_amount_minor ?? 0, 'unit price') };
     if (included !== null && hard !== null && hard < included) throw fail(400, 'BILLING_FEATURE_INVALID');
     if (features[key].unit_amount_minor && included === null) throw fail(400, 'BILLING_FEATURE_INVALID');
     // AI requests are capped, never billed per request (no AI overage yet).
     if (key === 'hr.ai' && features[key].unit_amount_minor) throw fail(400, 'BILLING_FEATURE_INVALID', 'AI requests cannot have an overage price');
+    // Paying people is never stopped by a plan's limit, so it can only have a price.
+    if (key === 'hr.payroll' && hard !== null) throw fail(400, 'BILLING_FEATURE_INVALID', 'Payroll cannot have a hard limit');
   }
   if (!features['hr.core'].enabled) throw fail(400, 'BILLING_CORE_REQUIRED');
   if (key === 'free' && features['hr.ai'].enabled) throw fail(400, 'BILLING_FEATURE_INVALID', 'The free plan cannot include AI');

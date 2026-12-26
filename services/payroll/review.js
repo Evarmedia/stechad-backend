@@ -45,8 +45,6 @@ async function find(id, options) {
   if (!row || row.status === 'draft') throw fail(404, 'PAYROLL_APPLICATION_NOT_FOUND', 'Application not found');
   return row;
 }
-// Whether two names are the same company, whatever the case, punctuation and way of writing Limited.
-const plainName = (name) => (name || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\bltd\b/g, 'limited').trim();
 async function detail(id) {
   const row = await find(id), organizationId = row.organization_id;
   const wallet = await wallets.platformRow(organizationId);
@@ -54,7 +52,7 @@ async function detail(id) {
   const contact = async (userId) => { const user = await applications.person(userId); return user ? { name: applications.personName(user), email: user.email } : null; };
   return {
     revision: row.revision, ...rowView(row, (await wallets.organizationsOf([row])).get(organizationId), wallet), company: applications.companyView(row), director: applications.directorView(row),
-    withdrawal_account: account && { ...account, name_differs: plainName(account.account_name) !== plainName(row.legal_name) }, documents: (await applications.documentsOf(organizationId)).map(applications.documentView),
+    withdrawal_account: account && { ...account, name_differs: applications.nameDiffers(row, account.account_name) }, documents: (await applications.documentsOf(organizationId)).map(applications.documentView),
     submitted_by: await contact(row.submitted_by_user_id), terms: { version: row.terms_version, accepted_at: row.submitted_at }, paid_plan: await applications.paidPlan(organizationId),
     decided_by: await contact(row.decided_by_user_id), rejection_reason: row.rejection_reason, problem: row.provider_problem, wallet,
   };

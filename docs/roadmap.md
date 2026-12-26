@@ -60,6 +60,18 @@ AI features run beside the phases and never block them. The master list of all 4
 | 13. Organization admin AI | Done | 13a merged 2026-12-22 (backend #128): role and permission helper and audit log explainer as Assistant actions, read-only; 13b merged 2026-12-22 (backend #130): setup checklist as an Assistant action; 13c (backend, this PR): bulk staff import endpoints (AI column matching, dry run, batches of 25, 7-day invitations, audit counts). 13d import page merged (frontend #135). |
 | 14. Platform admin AI | Done | 14a merged 2026-12-22 (backend #140, frontend #139): platform AI path (no organization: master switch and spend cap only, logged with organization_id null; migration 20261222110000-ai-usage-platform, applied to production 2026-12-22) and Triage with AI on demo requests (#37). 14b merged 2026-12-22 (backend #142, frontend #141): Accounts to watch on the platform Organizations page (#40), fixed rules, no AI, no migration. 14c merged 2026-12-22 (backend #144, frontend #143): Draft with AI on the HR broadcast form (#39, moved from platform announcements), org allowance, no migration. #38 support copilot Not needed (no support inbox). |
 
+## HR Payroll track
+
+Organizations pay their people from a wallet at FairsurePay. The contract, its API and the list of what must happen before launch are in [payroll.md](payroll.md). It is built in five slices behind a platform switch that is off, and stays off until that list is done.
+
+| Slice | Status | What it adds |
+| --- | --- | --- |
+| 1. Foundations | Done | Payroll permissions, the platform switch, pay settings, pay details, bank accounts and the calculation |
+| 2. Payrolls and payslips | Done | Drafts, submitting, returning, PDF payslips |
+| 3. Wallets | Done | Wallet applications, STECHAD's review, wallets, freezing |
+| 4. Paying | Done | Approval with an emailed code, transfers, holds, paying again, the webhook |
+| 5. Fee, reports and closing | Done | The payroll fee, PAYE and pension reports, withdrawals, the payday reminder, exports, closing and erasing |
+
 ## Open follow-ups
 
 - **Flutterwave** uses API v3. v4 lacks hosted checkout and token charging. Revisit when v4 supports both.
