@@ -39,8 +39,8 @@ async function requirePayee(req, { on = false } = {}) {
   if (on) await requireOn();
 }
 
-// Everyone here now who holds one of these rights ('prepare', 'approve'), except this person.
-async function otherHolders(organizationId, actions, exceptUserId, transaction) {
+// Everyone here now who holds one of these rights ('prepare', 'approve'), except this person (null leaves nobody out).
+async function holdersOf(organizationId, actions, exceptUserId, transaction) {
   const { select, payable, LEFT } = require('./people');
   const keys = ['hr.super_admin', ...actions.map((action) => `hr.payroll.${action}`)];
   const holders = await select(`SELECT u.user_id ${payable()} AND NOT ${LEFT} AND u.is_active AND r.permissions_managed AND jsonb_exists_any(r.permission_keys, ARRAY[:keys]::text[])`, { organizationId, keys }, transaction);
@@ -50,15 +50,15 @@ async function otherHolders(organizationId, actions, exceptUserId, transaction) 
 // here holds any of these rights.
 async function ownerAlone(organizationId, userId, actions, transaction) {
   const owner = await models().OrganizationMembership.count({ where: { organization_id: organizationId, user_id: userId, status: 'active', membership_role: 'owner' }, transaction });
-  return Boolean(owner) && !(await otherHolders(organizationId, actions, userId, transaction)).length;
+  return Boolean(owner) && !(await holdersOf(organizationId, actions, userId, transaction)).length;
 }
 // An in-app notice to everyone holding one of these rights, except the person who caused it. Notices never
 // carry amounts or account numbers.
 async function notifyHolders(organizationId, actions, exceptUserId, notice, transaction) {
-  await notify(organizationId, await otherHolders(organizationId, actions, exceptUserId, transaction), notice, transaction);
+  await notify(organizationId, await holdersOf(organizationId, actions, exceptUserId, transaction), notice, transaction);
 }
 async function notify(organizationId, userIds, { title, message, path, kind }, transaction) {
   await models().Notification.bulkCreate(userIds.map((user_id) => ({ organization_id: organizationId, user_id, title, message, type: 'info', action_url: path, metadata: { kind } })), { transaction });
 }
 
-module.exports = { FEATURE, platformEnabled, status, rights, requireOn, requirePayroll, requirePayee, ownerAlone, notifyHolders, notify };
+module.exports = { FEATURE, platformEnabled, status, rights, requireOn, requirePayroll, requirePayee, ownerAlone, holdersOf, notifyHolders, notify };
