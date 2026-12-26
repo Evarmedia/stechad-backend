@@ -72,7 +72,7 @@ else {
     const migrate = (name) => require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     const script = (name) => execute(process.execPath, [`scripts/${name}.js`, '--apply', '--database-url', url, '--schema', schema], { cwd: root });
     // The tables as the migration makes them, with its checks and keys; it must be rerunnable.
-    for (const tableName of ['payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    for (const tableName of ['payroll_payments', 'payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await script('migrate-tenancy');
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await migrate(name);
@@ -80,7 +80,7 @@ else {
     await migrate('20261202120000-product-billing');
     await script('migrate-billing');
     for (let run = 0; run < 2; run += 1) await migrate('20261226100000-payroll-people');
-    await migrate('20261226110000-payroll-payslips');
+    await migrate('20261226110000-payroll-payslips'); await migrate('20261226130000-payroll-payments');
 
     const app = require('express')(); app.use(require('express').json());
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);

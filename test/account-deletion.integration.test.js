@@ -78,6 +78,7 @@ else {
     await db.query(`ALTER TABLE "${schema}".organizations DROP COLUMN archived_at, DROP COLUMN archived_by_user_id, DROP COLUMN purge_after, DROP COLUMN purged_at`);
     await db.getQueryInterface().dropTable({ tableName: 'confirmation_codes', schema });
     await require('../migrations/20261219120000-organization-deletion').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261226130000-payroll-payments').up(db.getQueryInterface(), Sequelize);
     await db.query(`ALTER TABLE "${schema}".users DROP COLUMN purge_after, DROP COLUMN purged_at`);
     await require('../migrations/20261219130000-account-deletion').up(db.getQueryInterface(), Sequelize);
   });

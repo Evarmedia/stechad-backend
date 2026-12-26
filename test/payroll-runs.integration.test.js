@@ -75,7 +75,7 @@ else {
     await db.createSchema(schema); await db.sync();
     const migrate = (name) => require(`../migrations/${name}`).up(db.getQueryInterface(), Sequelize);
     const script = (name) => execute(process.execPath, [`scripts/${name}.js`, '--apply', '--database-url', url, '--schema', schema], { cwd: root });
-    for (const tableName of ['payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
+    for (const tableName of ['payroll_payments', 'payroll_payslips', 'payroll_runs', 'payroll_bank_accounts', 'payroll_people', 'payroll_organization_settings', 'payroll_settings']) await db.getQueryInterface().dropTable({ tableName, schema });
     await db.query(`ALTER TABLE "${schema}".organizations ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await script('migrate-tenancy');
     for (const name of ['20261122100000-managed-auth-sessions', '20261122110000-explicit-platform-authority', '20261122120000-product-access', '20261122130000-hr-product-access-cutover']) await migrate(name);
@@ -84,6 +84,7 @@ else {
     await script('migrate-billing');
     await migrate('20261226100000-payroll-people');
     for (let run = 0; run < 2; run += 1) await migrate('20261226110000-payroll-payslips'); // rerunnable
+    await migrate('20261226130000-payroll-payments');
 
     const app = require('express')(); app.use(require('express').json());
     require('../utils/audit').installAuditing(m); app.use('/api', require('../utils/audit').auditContext);
@@ -120,7 +121,7 @@ else {
     const { created_at, ...rest } = run;
     assert.ok(created_at);
     // Examples A and B of docs/payroll-examples.md.
-    assert.deepEqual(rest, { id: run.id, period: PERIOD, status: 'draft', revision: 0, totals: { people: 2, gross_minor: 130000000, paye_minor: 3261200 + 13979000, pension_employee_minor: 2160000 + 7200000, pension_employer_minor: 2700000 + 9000000, nhf_minor: 1250000, net_minor: 24578800 + 77571000, wallet_people: 2, wallet_net_minor: 24578800 + 77571000 }, created_by: { user_id: people.bola.user_id, name: 'Bola Ade' }, preparer: null, submitted_at: null, returned: null });
+    assert.deepEqual(rest, { id: run.id, period: PERIOD, status: 'draft', revision: 0, totals: { people: 2, gross_minor: 130000000, paye_minor: 3261200 + 13979000, pension_employee_minor: 2160000 + 7200000, pension_employer_minor: 2700000 + 9000000, nhf_minor: 1250000, net_minor: 24578800 + 77571000, wallet_people: 2, wallet_net_minor: 24578800 + 77571000 }, created_by: { user_id: people.bola.user_id, name: 'Bola Ade' }, preparer: null, submitted_at: null, returned: null, approver: null, approved_at: null, hold: null, payments: null, pay_again: null });
     const opened = await open(run.id);
     assert.deepEqual(opened.run, run);
     assert.deepEqual([opened.payslips.map((slip) => slip.name), opened.total, opened.problems, opened.out_of_date], [['Ada Eze', 'Bola Ade'], 2, [], false]);
@@ -133,7 +134,7 @@ else {
       deductions: [{ key: 'paye', label: 'PAYE tax', amount_minor: 3261200 }, { key: 'pension', label: 'Pension (your 8%)', amount_minor: 2160000 }],
       gross_minor: 30000000, paye_minor: 3261200, pension_employee_minor: 2160000, pension_employer_minor: 2700000, nhf_minor: 0, net_minor: 24578800,
       tax: { effective_from: '2026-01', taxable_minor: 30000000, rent_relief_minor: 0, annual_chargeable_minor: 334080000, annual_tax_minor: 39134400, monthly_tax_minor: 3261200, one_off_tax_minor: 0, minimum_wage_exempt: false, bands: [{ rate: 0, amount_minor: 80000000, tax_minor: 0 }, { rate: 15, amount_minor: 220000000, tax_minor: 33000000 }, { rate: 18, amount_minor: 34080000, tax_minor: 6134400 }] },
-      paid_at: null, revision: 0,
+      paid_at: null, payment: null, revision: 0,
     });
     assert.doesNotMatch(JSON.stringify(opened), /0123456789|1111111111/, 'no whole account numbers');
     assert.equal((await m.PayrollPayslip.findByPk(id)).bank.account_number, '0123456789', 'the payslip itself keeps the number it will pay');

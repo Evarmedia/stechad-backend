@@ -83,7 +83,7 @@ Input: person, organization settings, period, one-off items. Output: every line 
 - Approving needs `hr.payroll.approve`, a person other than the preparer, and an emailed six-digit code (`services/confirmationCodes.js`, purpose `payroll_approval`). Only if nobody else in the organization can approve (nobody else who is active, still here and holds the permission) may an organization owner approve their own. The code belongs to the payroll as the approver saw it: any change to it, and a new code is needed.
 - Approval checks, in one transaction with the organization locked: switch on, plan includes payroll, wallet active and not restricted, everyone has an active bank account or is paid outside, nobody paid from the wallet is over ₦1,000,000, and Fairsure's live balance covers all net pay plus expected fees. Otherwise it is refused with the exact shortfall. Never pay part of a payroll because money is short. The wallet checks apply only when there is something to send. It is also refused while any payment of the organization is unfinished, and when a payslip's bank account is no longer the person's active one: HR replaced it, so the payroll goes back to draft and is refreshed.
 - `paid_outside` people get a payslip and appear in reports, with no payment and no payroll fee.
-- Failed payments: the rest are paid, the run becomes `part_paid`. After the bank details are fixed, **Pay again** creates new payments that need the same second-person approval and code; the second person is anyone but the one who asked. The amounts can't change. Fairsure is asked about each old payment again first: one that went through after all is never paid twice.
+- Failed payments: the rest are paid, the run becomes `part_paid`. After the bank details are fixed, **Pay again** creates new payments that need the same second-person approval and code; the second person is anyone but the one who asked. The amounts can't change. Just before a new payment is sent, Fairsure is asked about the earlier ones: when one went through after all, or is moving again, it counts and the new one is not sent.
 - A wallet-wide refusal (restricted, suspended, short) puts the run on hold with `hold_reason` and leaves unsent payments queued; the scheduler tries again. So do the switch being off, a frozen wallet and an organization that is no longer active.
 
 **Paying**
@@ -93,7 +93,7 @@ Input: person, organization settings, period, one-off items. Output: every line 
 3. `failed` needs Fairsure's own record saying FAILED or REVERSED, or a refusal of the person's bank details or amount with no record of the reference. Any other refusal is a hold.
 4. A record whose amount or wallet isn't ours is a hold, and STECHAD is told. Nothing more is sent for that payroll until the record matches.
 5. Before anything is sent the wallet must cover everything that is still queued, with fees.
-6. A succeeded payment is looked up once more a day later, and whenever a webhook names it. If Fairsure now says it failed or was reversed, it becomes `failed`, the payslip is unpaid again and the payroll `part_paid`.
+6. A finished payment is looked up once more a day later, and whenever a webhook names it. If Fairsure now says a succeeded one failed or was reversed, it becomes `failed`, the payslip is unpaid again and the payroll `part_paid`. If it says a failed one went through, the payslip is paid; when a second payment was already sent by then, STECHAD is told that someone may have been paid twice.
 
 ## API
 
@@ -221,7 +221,7 @@ Calls:
 
 *Failed payments*
 - `POST /runs/:id/pay-again { payslip_ids, revision }` → `run` with `pay_again`, still `part_paid`. Needs `prepare`, from `part_paid` only. It takes each person's bank account again from the active one and tells the approvers. Asking again replaces what was waiting. 400 `PAYROLL_PAY_AGAIN_INVALID` (not a list of different payslips), 404 `PAYROLL_PAYSLIP_NOT_FOUND`, 409 `PAYROLL_PAYSLIP_NOT_FAILED` (it is paid, or was never sent from the wallet), 422 `PAYROLL_HAS_PROBLEMS` with `problems` (`missing_bank`).
-- Then the approval calls above. When Fairsure now says an old payment went through or is moving again, approving answers 409 `PAYROLL_CHANGED` and the payroll shows the new state in a moment.
+- Then the approval calls above. A new payment that turns out not to be needed, because the old one went through after all, is never sent: the payslip shows the old one again.
 
 *Webhook*. `POST /api/payroll-webhooks/fairsure`: public, raw JSON body up to 64 KB, header `X-Paysure-Signature`. A missing or wrong signature: 401 `PAYROLL_WEBHOOK_SIGNATURE_INVALID`. Everything signed answers 200 at once, known or not, so repeats are harmless. It only makes us look up our own reference sooner; `wallet.funded` makes held payrolls of that wallet try again.
 

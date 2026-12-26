@@ -55,6 +55,7 @@ else {
     await require('../migrations/20261219110000-organization-deactivation').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'organization deletion storage is required');
     await require('../migrations/20261219120000-organization-deletion').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261226130000-payroll-payments').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'account deletion columns are required');
     await require('../migrations/20261219130000-account-deletion').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
