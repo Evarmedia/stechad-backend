@@ -16,6 +16,7 @@ Once approved, add these to `apps/marketing/src/content/legal.ts` in the fronten
 **How long we keep it** (new points)
 - A director's BVN and NIN: encrypted until the wallet is open, then erased except the last four digits. When an application is never approved, they stay encrypted until the organization clears them or its data is erased.
 - The rest of a wallet application, with its documents: until the organization's data is erased, 30 days after it is deleted.
+- The wallet's own record (its account number, bank and reference, and no personal details): kept even after an organization is deleted, because money may still be in it.
 - Records of payments made through Payroll: as long as tax, accounting and anti-money-laundering law requires, even after an organization is deleted. **Lawyer: please confirm the number of years.**
 
 **Questions for the lawyer**

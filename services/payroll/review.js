@@ -53,7 +53,7 @@ async function detail(id) {
   const account = applications.accountView(row);
   const contact = async (userId) => { const user = await applications.person(userId); return user ? { name: applications.personName(user), email: user.email } : null; };
   return {
-    ...rowView(row, (await wallets.organizationsOf([row])).get(organizationId), wallet), company: applications.companyView(row), director: applications.directorView(row),
+    revision: row.revision, ...rowView(row, (await wallets.organizationsOf([row])).get(organizationId), wallet), company: applications.companyView(row), director: applications.directorView(row),
     withdrawal_account: account && { ...account, name_differs: plainName(account.account_name) !== plainName(row.legal_name) }, documents: (await applications.documentsOf(organizationId)).map(applications.documentView),
     submitted_by: await contact(row.submitted_by_user_id), terms: { version: row.terms_version, accepted_at: row.submitted_at }, paid_plan: await applications.paidPlan(organizationId),
     decided_by: await contact(row.decided_by_user_id), rejection_reason: row.rejection_reason, problem: row.provider_problem, wallet,
@@ -92,7 +92,8 @@ const notSubmitted = () => fail(409, 'PAYROLL_APPLICATION_NOT_SUBMITTED', 'This 
 
 // The wallet's facts, or null when Fairsure gives no clear answer. Throws when it can't or may not be opened.
 async function openWallet(application, reference, retry) {
-  const readBack = () => fairsure.findWallet(reference);
+  const director = identityOf(application);
+  const readBack = () => fairsure.findWallet(reference, director);
   if (retry) {
     // An earlier approval may have opened it already. If so it is recorded, whatever changed since.
     const found = await readBack();
@@ -101,7 +102,7 @@ async function openWallet(application, reference, retry) {
   }
   let opened = null, refusal = null;
   try {
-    opened = await fairsure.createWallet({ ref: reference, company: application.legal_name, firstName: application.director_first_name, lastName: application.director_last_name, email: application.director_email, phone: application.director_phone, dateOfBirth: application.director_date_of_birth, ...identityOf(application) });
+    opened = await fairsure.createWallet({ ref: reference, company: application.legal_name, firstName: application.director_first_name, lastName: application.director_last_name, email: application.director_email, phone: application.director_phone, dateOfBirth: application.director_date_of_birth, ...director });
   } catch (error) {
     // On a retry Fairsure may refuse because the first attempt got through, so a refusal is read back too.
     if (error.code !== 'PAYROLL_PROVIDER_UNAVAILABLE') { if (!retry) throw error; refusal = error; }
@@ -117,6 +118,8 @@ async function approve(req) {
     const { application, wallet } = await lockBoth(id, transaction);
     if (application.status === 'approved') return null;
     if (application.status !== 'submitted') throw notSubmitted();
+    // Only what this person saw is approved: it may have been pulled back, changed and sent again since.
+    applications.current(application, req.body?.revision);
     if (wallet) await wallet.update({ approving_until: claim }, { transaction });
     else {
       await requireEligible(application.organization_id, transaction);
@@ -144,7 +147,7 @@ async function approve(req) {
       notices.tellOrganization(transaction, application.organization_id, 'approved', { submitterId: application.submitted_by_user_id });
     } else if (refusal) {
       await wallet.destroy({ transaction });
-      await application.update({ provider_problem: refusal.code === 'PAYROLL_WALLET_REFUSED' ? refusal.message : null }, { transaction });
+      await application.update({ provider_problem: ['PAYROLL_WALLET_REFUSED', 'PAYROLL_WALLET_MISMATCH'].includes(refusal.code) ? refusal.message : null }, { transaction });
       await authorization.audit(req.identity, 'platform.payroll.application_approval_refused', 'Organization', application.organization_id, { application_id: id, code: refusal.code }, transaction, 'failed');
     } else await wallet.update({ approving_until: null }, { transaction });
   });
@@ -165,6 +168,7 @@ async function reject(req) {
     await wallets.requireManager(req, transaction);
     const { application, wallet } = await lockBoth(id, transaction);
     if (application.status !== 'submitted') throw notSubmitted();
+    applications.current(application, req.body.revision);
     if (wallet) await wallet.update({ approving_until: claim }, { transaction });
     else await decline(application, transaction);
     return wallet?.external_ref;

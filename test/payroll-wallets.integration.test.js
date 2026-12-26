@@ -38,7 +38,7 @@ else {
   });
   const m = require('../models');
   const root = require('node:path').resolve(__dirname, '..');
-  const BVN = '22212345678', NIN = '33398765432', BORN = '1985-01-31', ACCOUNT = '7012345601';
+  const BVN = '22212345678', NIN = '33398765432', BORN = '1985-01-31', ACCOUNT = '7012345601', BVN2 = '99988877766', NIN2 = '99988877755';
   const answers = [], logged = [], people = {}, spoken = {};
   let server, origin, bank, operator, second, viewer, org, studio, free;
 
@@ -47,7 +47,7 @@ else {
   let intercept = null; // (call, open) => { status, payload } | 'drop' | undefined for the usual answer
   const director = { bvn: BVN, nin: NIN, dob: '31-Jan-1985', emailAddress: 'director@kora.example.test', phoneNumber: '08012345678' };
   function open(ref, body = {}) {
-    wallets.set(ref, { walletId: `W-${wallets.size + 1}`, externalUserRef: ref, accountNumber: String(9000000001 + wallets.size), bankName: 'Fairsure MFB', status: 'ACTIVE', kycTier: 'TIER_1', isSpendRestricted: false, balance: 0, transactions: [], ...director, businessName: body.businessName });
+    wallets.set(ref, { walletId: `W-${wallets.size + 1}`, externalUserRef: ref, accountNumber: String(9000000001 + wallets.size), bankName: 'Fairsure MFB', status: 'ACTIVE', kycTier: 'TIER_1', isSpendRestricted: false, balance: 0, transactions: [], ...director, bvn: body.bvn || BVN, nin: body.nin || NIN, businessName: body.businessName });
     return wallets.get(ref);
   }
   const success = (data) => ({ status: 200, payload: { success: true, message: 'ok', data } });
@@ -118,8 +118,10 @@ else {
   }
   const application = (organization) => m.PayrollApplication.findOne({ where: { organization_id: organization.organization_id } });
   const walletOf = (organization) => m.PayrollWallet.findByPk(organization.organization_id);
-  const approve = (id, options) => platform(`/applications/${id}/approve`, { method: 'POST', ...options });
-  const reject = (id, reason = 'Documents unclear', options) => platform(`/applications/${id}/reject`, { body: { reason }, ...options });
+  // Deciding on the application as it is now, unless a test gives the revision someone saw.
+  const seen = async (id) => (await m.PayrollApplication.findByPk(id))?.revision;
+  const approve = async (id, { revision, ...options } = {}) => platform(`/applications/${id}/approve`, { body: { revision: revision ?? await seen(id) }, ...options });
+  const reject = async (id, reason = 'Documents unclear', { revision, ...options } = {}) => platform(`/applications/${id}/reject`, { body: { reason, revision: revision ?? await seen(id) }, ...options });
   async function opened(name) { const each = await applied(name); await ok(approve(each.id)); return each; }
   const mailTo = (user, from) => sent.slice(from).filter((mail) => mail.to === user.email).map((mail) => mail.subject);
   // Notices go out after the answer does.
@@ -356,7 +358,7 @@ else {
     await ok(officer.reopen()); await ok(manager.submit());
     for (const reason of ['', '  ', 'x'.repeat(1001), undefined, 'No\u0000', 'No\ud800']) await refused(platform(`/applications/${id}/reject`, { body: { reason } }), 400, 'AUDIT_REASON_REQUIRED');
     const from = sent.length, done = await ok(reject(id, `The BVN ${BVN} is not the director's. <b>Check it</b>`));
-    const reason = "The BVN (number hidden) is not the director's. <b>Check it</b>";
+    const reason = "The BVN (hidden) is not the director's. <b>Check it</b>";
     assert.deepEqual([done.status, done.rejection_reason, done.decided_by.name], ['rejected', reason, 'Ope Rator']);
     await refused(reject(id), 409, 'PAYROLL_APPLICATION_NOT_SUBMITTED'); await refused(approve(id), 409, 'PAYROLL_APPLICATION_NOT_SUBMITTED');
     await eventually(() => sent.slice(from).map((mail) => mail.to).sort(), [people.manager.email, people.owner.email].sort());
@@ -368,6 +370,20 @@ else {
     assert.equal(fixed.status, 'rejected', 'still rejected until it is sent again');
     const again = await ok(manager.submit()); assert.deepEqual([again.status, again.rejection_reason, again.decided_at], ['submitted', null, null]);
     assert.deepEqual((await m.AuditLog.findOne({ where: { action: 'payroll.application_rejected' } })).changes.reason, reason);
+  });
+
+  test('only the application the reviewer saw is decided', async () => {
+    const each = await applied('Swap Ltd'), before = creates().length, { revision } = await ok(platform(`/applications/${each.id}`, { as: viewer }));
+    assert.equal(revision, (await ok(each.client.view())).revision);
+    await ok(each.client.reopen()); await ok(each.client.put({ revision: revision + 1, company: company({ legal_name: 'Other Company Ltd' }), director: chief({ first_name: 'Someone', last_name: 'Else', bvn: BVN2, nin: NIN2 }) })); await ok(each.client.submit());
+    await refused(approve(each.id, { revision }), 409, 'PAYROLL_CHANGED'); await refused(reject(each.id, 'No', { revision }), 409, 'PAYROLL_CHANGED');
+    for (const body of [{}, { revision: null }, { revision: String(await seen(each.id)) }]) { await refused(platform(`/applications/${each.id}/approve`, { body }), 409, 'PAYROLL_CHANGED'); await refused(platform(`/applications/${each.id}/reject`, { body: { reason: 'No', ...body } }), 409, 'PAYROLL_CHANGED'); }
+    assert.deepEqual([(await application(each.organization)).status, await walletOf(each.organization), creates().length], ['submitted', null, before]);
+    // An approval that didn't finish is repeated with the revision it was started with.
+    const now = (await ok(platform(`/applications/${each.id}`))).revision;
+    intercept = (one) => (one.path.includes('sub-users') ? 'drop' : undefined); await refused(approve(each.id, { revision: now }), 502, 'PAYROLL_WALLET_UNCONFIRMED'); intercept = null;
+    await refused(approve(each.id, { revision }), 409, 'PAYROLL_CHANGED');
+    assert.equal((await ok(approve(each.id, { revision: now }))).status, 'approved'); assert.equal((await ok(approve(each.id, { revision: now }))).status, 'approved');
   });
 
   test('approving opens one wallet, erases BVN and NIN, and is safe to repeat', async () => {
@@ -428,6 +444,30 @@ else {
     intercept = (one) => (one.path.includes('sub-users') ? success({ ...wallets.get(known.ref) }) : undefined);
     await refused(approve(mixed.id), 502, 'PAYROLL_WALLET_UNCONFIRMED'); intercept = null;
     assert.equal((await walletOf(mixed.organization)).account_number, null); await ok(approve(mixed.id));
+  });
+
+  test("a wallet that opened late for a rejected director is never taken for the next one's", async () => {
+    const each = await applied('Late Swap Ltd'); let late;
+    intercept = (one) => { if (one.method === 'POST' && one.path.endsWith('sub-users')) { late = one.body; return 'drop'; } return undefined; };
+    await refused(approve(each.id), 502, 'PAYROLL_WALLET_UNCONFIRMED'); intercept = null;
+    await ok(reject(each.id, 'Wrong director')); open(each.ref, late);
+    const change = async (director) => { await ok(each.client.put({ revision: await seen(each.id), company: company(), director })); await ok(each.client.submit()); };
+    await change(chief({ first_name: 'Second', last_name: 'Person', bvn: BVN2, nin: NIN2 }));
+    for (let run = 0; run < 2; run += 1) {
+      const { message } = await refused(approve(each.id), 409, 'PAYROLL_WALLET_MISMATCH'); assert.match(message, /have FairsurePay remove that wallet.*reject this application/); assert.ok(message.includes(each.ref));
+      const detail = await ok(platform(`/applications/${each.id}`)); assert.deepEqual([detail.status, detail.problem, detail.wallet, detail.director.bvn.set], ['submitted', message, null, true]);
+    }
+    // The same when only one of the numbers differs, and on an approval that was started before.
+    await ok(reject(each.id)); await change(chief({ nin: NIN2 }));
+    await m.PayrollWallet.create({ organization_id: each.organization.organization_id, external_ref: each.ref }); await refused(approve(each.id), 409, 'PAYROLL_WALLET_MISMATCH');
+    // An answer without the full numbers is no match: it stays unfinished.
+    await ok(reject(each.id)); await change(chief());
+    for (const held of [{ bvn: undefined }, { nin: null }, { bvn: '222****5678' }]) {
+      intercept = (one) => (one.method === 'GET' && one.path.includes('/sub-users/') ? success({ ...wallets.get(each.ref), ...held }) : undefined);
+      await refused(approve(each.id), 502, 'PAYROLL_WALLET_UNCONFIRMED');
+    }
+    intercept = null; assert.equal((await walletOf(each.organization)).status, 'creating');
+    assert.equal((await ok(approve(each.id))).status, 'approved', 'the first director again: this is their wallet');
   });
 
   test('a crash after Fairsure opened the wallet is finished by approving again', async () => {
@@ -562,6 +602,34 @@ else {
     assert.deepEqual(trail, ['platform.payroll.wallet_frozen', 'platform.payroll.wallet_freeze_retried', 'platform.payroll.wallet_freeze_retried', 'platform.payroll.wallet_unfrozen']);
   });
 
+  test("a freeze or unfreeze that crosses another, or gets no clear answer, never leaves us wrong about Fairsure's side", async () => {
+    const { organization, client, ref } = await opened('Crossed Ltd'), id = organization.organization_id;
+    const freeze = (options) => platform(`/wallets/${id}/freeze`, { body: { reason: 'Check' }, ...options }), unfreeze = (options) => platform(`/wallets/${id}/unfreeze`, { body: { reason: 'Clear' }, ...options });
+    // Only Fairsure's own word that it is suspended counts.
+    for (const payload of [{ success: false, message: 'Not allowed' }, { success: true }, { success: true, data: { status: 'ACTIVE' } }]) {
+      intercept = (one) => (one.method === 'PATCH' ? { status: 200, payload } : undefined); assert.equal((await ok(freeze())).bank_side_pending, true);
+    }
+    intercept = null; assert.equal((await ok(freeze())).bank_side_pending, false);
+    // Frozen, with Fairsure down: nothing says it holds too much.
+    const live = await ok(client.wallet()); intercept = () => 'drop'; const down = await ok(client.wallet()); intercept = null;
+    assert.equal(down.spending.explanation, live.spending.explanation); assert.match(down.spending.explanation, /has stopped payments/);
+    // Another freeze is confirmed while an unfreeze opens Fairsure's side and gets no answer.
+    intercept = async (one) => { if (one.method === 'PATCH' && one.body.status === 'ACTIVE') { intercept = null; await ok(freeze({ as: second })); wallets.get(ref).status = 'ACTIVE'; return 'drop'; } return undefined; };
+    await refused(unfreeze(), 502, 'PAYROLL_PROVIDER_UNAVAILABLE');
+    assert.deepEqual([(await walletOf(organization)).status, (await walletOf(organization)).provider_frozen], ['frozen', false]);
+    assert.equal((await ok(freeze())).bank_side_pending, false); assert.equal(wallets.get(ref).status, 'SUSPENDED', 'freezing again finished it');
+    const back = await ok(unfreeze()); assert.deepEqual([back.status, back.restricted], ['active', false], 'no longer stored as restricted');
+    // A freeze reaches Fairsure only after the unfreeze: unfreezing again opens it, once.
+    intercept = async (one) => { if (one.method === 'PATCH' && one.body.status === 'SUSPENDED') { intercept = null; await ok(unfreeze({ as: second })); } return undefined; };
+    assert.equal((await ok(freeze())).status, 'active'); assert.equal(wallets.get(ref).status, 'SUSPENDED');
+    assert.equal((await require('../services/payroll/wallets').state(id)).restricted, true, 'nothing is paid from it meanwhile');
+    intercept = () => 'drop'; await refused(unfreeze(), 502, 'PAYROLL_PROVIDER_UNAVAILABLE'); intercept = null;
+    const mails = sent.length, open = await ok(unfreeze()); assert.deepEqual([open.status, open.restricted, wallets.get(ref).status], ['active', false, 'ACTIVE']);
+    const patches = calls.filter((one) => one.method === 'PATCH').length; await ok(unfreeze()); assert.equal(calls.filter((one) => one.method === 'PATCH').length, patches);
+    assert.equal(sent.length, mails, 'owners already know it works');
+    assert.equal(await m.IdentityAuditLog.count({ where: { target_id: id, action: 'platform.payroll.wallet_unfreeze_retried' } }), 1);
+  });
+
   test('STECHAD lists wallets by status from what is stored', async () => {
     const asked = calls.length, all = await ok(platform('/wallets?size=2', { as: viewer }));
     assert.equal(all.total, await m.PayrollWallet.count()); assert.equal(all.wallets.length, 2);
@@ -579,22 +647,28 @@ else {
   test('BVN, NIN and date of birth are in no answer, log line, audit, notice or email', async () => {
     const audits = JSON.stringify([await m.AuditLog.findAll(), await m.IdentityAuditLog.findAll()]), notices = JSON.stringify([sent, await m.Notification.findAll()]), logs = logged.join('\n');
     for (const [where, text] of Object.entries({ answers: answers.join('\n'), audits, notices, logs, stored: JSON.stringify([await m.PayrollApplication.findAll(), await m.PayrollWallet.findAll()]) })) {
-      assert.ok(text.length > 100 || where === 'logs', where); for (const secret of [BVN, NIN]) assert.equal(text.includes(secret), false, `${where} holds a BVN or NIN`);
+      assert.ok(text.length > 100 || where === 'logs', where); for (const secret of [BVN, NIN, BVN2, NIN2]) assert.equal(text.includes(secret), false, `${where} holds a BVN or NIN`);
     }
     for (const [where, text] of Object.entries({ audits, notices, logs })) assert.doesNotMatch(text, new RegExp(`${BORN}|31-Jan-1985|${ACCOUNT}`), where);
     assert.deepEqual((await m.AuditLog.findAll()).filter((row) => /^payroll(?!\.)/.test(row.action)), [], 'the generic model audits skip payroll');
     assert.deepEqual(logged.filter((line) => /Payroll (request|wallet|document)|Platform request failed/.test(line)), [], 'nothing failed on the way');
   });
 
-  test('startup accepts the new tables, and purging an organization erases its application, files and wallet only', async () => {
+  test('startup accepts the new tables, and purging an organization erases its application and files but keeps its wallet', async () => {
     const report = await require('../services/tenancyReadiness').assertTenancyReady(db);
     assert.equal(report.ok, true); assert.deepEqual(report.unclassifiedTables, []);
     const mine = (name) => name.startsWith(`organizations/${org.organization_id}/`), others = [...files.keys()].filter((name) => !mine(name)).length;
     assert.equal([...files.keys()].filter(mine).length, 3); const [applications, open] = [await m.PayrollApplication.count(), await m.PayrollWallet.count()];
+    await ok(platform(`/wallets/${org.organization_id}/freeze`, { body: { reason: 'Owner Olu under review' } })); const held = await walletOf(org);
     await m.Organization.update({ status: 'archived', purge_after: new Date(Date.now() - 1000) }, { where: { organization_id: org.organization_id } });
     assert.ok(await require('../services/organizationPurge').purge(org.organization_id));
-    for (const model of [m.PayrollApplication, m.PayrollApplicationDocument, m.PayrollWallet]) assert.equal(await model.count({ where: { organization_id: org.organization_id } }), 0, model.name);
+    for (const model of [m.PayrollApplication, m.PayrollApplicationDocument]) assert.equal(await model.count({ where: { organization_id: org.organization_id } }), 0, model.name);
     assert.deepEqual([[...files.keys()].filter(mine).length, files.size], [0, others]);
-    assert.deepEqual([await m.PayrollApplication.count(), await m.PayrollWallet.count()], [applications - 1, open - 1]);
+    assert.deepEqual([await m.PayrollApplication.count(), await m.PayrollWallet.count()], [applications - 1, open]);
+    // What finds the money stays, and STECHAD still sees whose it was; who froze it and why is only in its own audit log.
+    const kept = await walletOf(org); for (const key of ['external_ref', 'provider_wallet_id', 'account_number', 'bank_name', 'status', 'provider_frozen']) assert.equal(kept[key], held[key], key);
+    assert.deepEqual([kept.freeze_reason, kept.frozen_by_user_id], [null, null]);
+    const row = (await ok(platform('/wallets?status=frozen'))).wallets.find((one) => one.external_ref === held.external_ref); assert.deepEqual([row.organization.name, row.organization.status], ['Kora Studio', 'archived']);
+    await assert.rejects(m.Organization.destroy({ where: { organization_id: org.organization_id } }), 'the wallet still points at its organization');
   });
 }

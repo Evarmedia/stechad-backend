@@ -215,4 +215,4 @@ async function reopen(req, organizationId) {
   return view(req, organizationId);
 }
 
-module.exports = { MAX_FILE_BYTES, requireApplicant, paidPlan, paidPlanRequired, companyView, directorView, accountView, documentView, documentsOf, person, personName, view, save, saveWithdrawalAccount, upload, removeDocument, submit, reopen };
+module.exports = { MAX_FILE_BYTES, current, requireApplicant, paidPlan, paidPlanRequired, companyView, directorView, accountView, documentView, documentsOf, person, personName, view, save, saveWithdrawalAccount, upload, removeDocument, submit, reopen };

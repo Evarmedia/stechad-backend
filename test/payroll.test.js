@@ -102,9 +102,9 @@ test('opening and reading a wallet keep only its own facts, and tell a refusal f
   assert.deepEqual(await fairsure.createWallet(WALLET), kept); assert.equal(calls[0].body.dob, '05-Sep-1985');
   answer = () => ({ payload: { success: true, data: FACTS } });
   assert.deepEqual(await fairsure.findWallet('stechad-1'), kept); assert.equal(calls[1].url, '/api/v1/wallet/sub-users/stechad-1');
-  // What Fairsure leaves out must not overwrite what is stored.
+  // Reading a wallet back gives no tier, so none is returned and the stored one stays; no status means not held.
   answer = () => ({ payload: { data: { walletId: 'W-1', accountNumber: '9000000001' } } });
-  assert.deepEqual(await fairsure.findWallet('stechad-1'), { provider_wallet_id: 'W-1', account_number: '9000000001', bank_name: null });
+  assert.deepEqual(await fairsure.findWallet('stechad-1'), { provider_wallet_id: 'W-1', account_number: '9000000001', bank_name: null, spend_restricted: false });
   answer = () => ({ status: 409, payload: {} }); assert.equal(await fairsure.createWallet(WALLET), null);
   answer = () => ({ status: 404, payload: {} }); assert.equal(await fairsure.findWallet('stechad-1'), null);
   for (const [status, message, expected] of [[400, 'BVN 22212345678 and NIN invalid', /Check the BVN, NIN\.$/], [422, 'phoneNumber 08012345678 taken', /Check the phone number\.$/], [400, 'Ngozi Okafor rejected', /didn't say which/]]) {
@@ -118,6 +118,14 @@ test('opening and reading a wallet keep only its own facts, and tell a refusal f
   }
 });
 
+test('a wallet read back for a director is theirs only when Fairsure holds the same BVN and NIN', async () => {
+  const { bvn, nin } = WALLET, find = (data) => { answer = () => ({ payload: { data: { ...FACTS, ...data } } }); return fairsure.findWallet('stechad-1', { bvn, nin }); };
+  assert.equal((await find({})).provider_wallet_id, 'W-1'); assert.equal((await find({ bvn: Number(bvn) })).bvn, undefined);
+  for (const other of [{ bvn: '99988877766' }, { nin: '99988877755' }]) await assert.rejects(find(other), (error) => { assert.equal(error.code, 'PAYROLL_WALLET_MISMATCH'); assert.doesNotMatch(error.message, /\d{5}/); return true; });
+  for (const nothing of [{ bvn: undefined }, { nin: null }, { bvn: '' }, { nin: '333****5432' }]) await assert.rejects(find(nothing), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  answer = () => ({ status: 404, payload: {} }); assert.equal(await fairsure.findWallet('stechad-1', { bvn, nin }), null);
+});
+
 test('balances and transactions are whole kobo, and never those of another wallet', async () => {
   answer = () => ({ payload: { data: { balance: 1234.56, walletType: 'SUB_USER' } } });
   assert.equal(await fairsure.balance('stechad-1'), 123456); assert.equal(calls[0].url, '/api/v1/wallet/balance?externalUserRef=stechad-1');
@@ -125,18 +133,23 @@ test('balances and transactions are whole kobo, and never those of another walle
   answer = () => ({ payload: { data: { transactions: [{ transactionId: 7, type: 'REVERSAL', status: 'QUEUED', amount: 0.1, createdAt: 'soon' }], totalCount: 41 } } });
   assert.deepEqual(await fairsure.transactions('stechad-1', { page: 2, limit: 25 }), { transactions: [{ id: '7', type: 'other', status: 'pending', amount_minor: 10, charge_minor: 0, balance_after_minor: null, narration: null, created_at: null }], total: 41 });
   assert.match(calls.at(-1).url, /&page=1&size=25$/, "Fairsure's pages start at 0");
-  answer = () => ({ payload: { data: { transactions: [{ transactionId: 7, externalUserRef: 'another' }], totalCount: 1 } } });
-  await assert.rejects(fairsure.transactions('stechad-1', { page: 1, limit: 25 }), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  for (const row of [{ transactionId: 7, externalUserRef: 'another' }, { transactionId: 7, externalUserRef: null }, null, 'x', 7]) {
+    answer = () => ({ payload: { data: { transactions: [row], totalCount: 1 } } });
+    await assert.rejects(fairsure.transactions('stechad-1', { page: 1, limit: 25 }), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  }
 });
 
 test('a status change counts only when Fairsure confirms it', async () => {
   answer = () => ({ payload: { data: { status: 'SUSPENDED', bvn: WALLET.bvn } } });
   assert.equal(await fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), undefined); assert.deepEqual([calls[0].method, calls[0].body.status], ['PATCH', 'SUSPENDED']);
   await assert.rejects(fairsure.setWalletStatus('stechad-1', 'ACTIVE'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
+  for (const payload of [{ success: false, message: 'Not allowed' }, { success: true }, { success: true, data: null }]) { answer = () => ({ payload }); await assert.rejects(fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' }); }
   answer = () => ({ status: 500, payload: {} }); await assert.rejects(fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
 });
 
 test('numbers long enough to be an account, BVN or NIN are hidden from reasons', () => {
   const { hideNumbers } = require('../services/payroll/notices');
-  assert.equal(hideNumbers('BVN 222 1234 5678, account 0123456789 and RC 123456 from 2026'), 'BVN (number hidden), account (number hidden) and RC 123456 from 2026');
+  assert.equal(hideNumbers('BVN 222 1234 5678, account 0123456789 and RC 123456 from 2026'), 'BVN (hidden), account (hidden) and RC 123456 from 2026');
+  for (const split of ['222  1234  5678', '222 - 1234 - 5678', '222_1234_5678', '222 – 1234 – 5678', '2221234567 8', '222.1234.5678']) assert.equal(hideNumbers(`BVN: ${split}!`), 'BVN: (hidden)!', split);
+  const full = 'a0123456789'.repeat(90); assert.ok(hideNumbers(full).length <= full.length, 'it never outgrows its column');
 });

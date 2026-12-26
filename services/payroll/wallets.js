@@ -55,7 +55,7 @@ async function state(organizationId) {
 }
 function spending({ restricted, balance_minor }) {
   const limit_minor = limitMinor(), limit = limit_minor !== null && `₦${(limit_minor / 100).toLocaleString('en-NG')}`;
-  const overLimit = limit_minor !== null && (balance_minor === null || balance_minor > limit_minor);
+  const overLimit = limit_minor !== null && balance_minor !== null && balance_minor > limit_minor;
   let explanation = null;
   if (restricted) explanation = overLimit ? `FairsurePay allows no payments from this wallet while it holds more than ${limit}. Money can still come in. Contact STECHAD support to have the limit raised.` : 'FairsurePay has stopped payments from this wallet. Contact STECHAD support.';
   else if (limit) explanation = `Keep no more than ${limit} in this wallet. Above that, FairsurePay stops payments from it.`;
@@ -135,7 +135,8 @@ async function freeze(req) {
   return platformRow(organizationId);
 }
 // The other way round, so we never pay from a wallet Fairsure still holds. From the moment Fairsure is asked,
-// its side is unconfirmed until our side opens too.
+// its side is unconfirmed until our side opens too. A freeze can reach Fairsure after we unfroze, so for a wallet
+// that is already open here Fairsure's side is looked at, and opened again if it is held.
 async function unfreeze(req) {
   const { organizationId } = req.params, reason = notices.hideNumbers(authorization.reason(req.body?.reason));
   const wallet = await db.transaction(async (transaction) => {
@@ -144,21 +145,26 @@ async function unfreeze(req) {
     if (row.status === 'frozen') await row.update({ provider_frozen: false, revision: row.revision + 1 }, { transaction });
     return row;
   });
-  if (wallet.status === 'active') return platformRow(organizationId);
-  await fairsure.setWalletStatus(wallet.external_ref, 'ACTIVE');
-  const opened = await db.transaction(async (transaction) => {
-    const row = await lockOpen(organizationId, transaction);
-    if (row.revision !== wallet.revision) {
-      // Someone froze it again: that wins here, and Fairsure's side needs doing again.
-      if (row.status === 'frozen') await row.update({ provider_frozen: false, revision: row.revision + 1 }, { transaction });
-      return row.status === 'active';
+  // Reading a wallet back says it is restricted only when Fairsure's status isn't ACTIVE.
+  if (wallet.status === 'active' && !(await fairsure.findWallet(wallet.external_ref))?.spend_restricted) return platformRow(organizationId);
+  const problem = await fairsure.setWalletStatus(wallet.external_ref, 'ACTIVE').then(() => null, (error) => error);
+  const row = await db.transaction(async (transaction) => {
+    const now = await lockOpen(organizationId, transaction);
+    if (problem || now.revision !== wallet.revision) {
+      // No clear answer, or someone froze it again: it stays frozen here, and as Fairsure may have opened its
+      // side, a freeze confirmed meanwhile no longer counts.
+      if (now.status === 'frozen') await now.update({ provider_frozen: false, revision: now.revision + 1 }, { transaction });
+      return now;
     }
-    await row.update({ status: 'active', frozen_at: null, frozen_by_user_id: null, freeze_reason: null, revision: row.revision + 1 }, { transaction });
-    await record(req, organizationId, 'wallet_unfrozen', { reason }, transaction);
-    notices.tellOrganization(transaction, organizationId, 'active');
-    return true;
+    if (now.status === 'frozen') {
+      await record(req, organizationId, 'wallet_unfrozen', { reason }, transaction);
+      notices.tellOrganization(transaction, organizationId, 'active');
+    } else await authorization.audit(req.identity, 'platform.payroll.wallet_unfreeze_retried', 'Organization', organizationId, { reason }, transaction);
+    return now.update({ status: 'active', frozen_at: null, frozen_by_user_id: null, freeze_reason: null, revision: now.revision + 1 }, { transaction });
   });
-  if (!opened) throw fail(409, 'PAYROLL_CHANGED', 'Someone froze this wallet again. Reload to see it.');
+  if (problem) throw problem;
+  if (row.status === 'frozen') throw fail(409, 'PAYROLL_CHANGED', 'Someone froze this wallet again. Reload to see it.');
+  await refresh(row); // it was stored as restricted while Fairsure held it
   return platformRow(organizationId);
 }
 

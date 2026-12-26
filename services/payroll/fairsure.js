@@ -99,17 +99,25 @@ async function createWallet({ ref, company, firstName, lastName, email, phone, d
   if (status === 400 || status === 422) throw refused(payload);
   throw unavailable();
 }
-// The wallet under our reference, or null when Fairsure has none.
-async function findWallet(ref) {
+// The wallet under our reference, or null when Fairsure has none. Given the `director` { bvn, nin } it should be
+// for, it is only returned when Fairsure holds the same two numbers: one opened late, for details that were
+// rejected since, must not be taken for this one. No full numbers in the answer is no answer, not a match.
+async function findWallet(ref, director) {
   const { status, payload } = await request(`${SUB_USERS}/${encodeURIComponent(ref)}`);
   if (status === 404) return null;
   if (status !== 200) throw unavailable();
-  return walletFacts(payload?.data, ref);
+  const facts = walletFacts(payload?.data, ref);
+  if (director) {
+    const [bvn, nin] = [payload.data.bvn, payload.data.nin].map(String);
+    if (![bvn, nin].every((number) => /^\d{11}$/.test(number))) throw unavailable();
+    if (bvn !== director.bvn || nin !== director.nin) throw fail(409, 'PAYROLL_WALLET_MISMATCH', `FairsurePay already has a wallet for this organization (${ref}) with a different BVN or NIN, so nothing was approved. Ask the organization who its director is. If these details are right, have FairsurePay remove that wallet, then approve again. If not, reject this application so they can correct it.`);
+  }
+  return facts;
 }
-// ACTIVE or SUSPENDED. Resolves only when Fairsure confirms it.
+// ACTIVE or SUSPENDED. Resolves only when Fairsure answers with the status we asked for.
 async function setWalletStatus(ref, status) {
   const answer = await request(`${SUB_USERS}/${encodeURIComponent(ref)}/status`, { status, reason: 'Changed by STECHAD' }, 'PATCH');
-  if (answer.status !== 200 || (answer.payload?.data?.status ?? status) !== status) throw unavailable();
+  if (answer.status !== 200 || answer.payload?.data?.status !== status) throw unavailable();
 }
 async function balance(ref) {
   const { status, payload } = await request(statement('balance', ref));
@@ -133,7 +141,7 @@ async function transactions(ref, { page, limit }) {
   const { status, payload } = await request(statement('transactions', ref, `&page=${page - 1}&size=${limit}`));
   const rows = payload?.data?.transactions;
   // As with the balance: never show one organization another wallet's money.
-  if (status !== 200 || !Array.isArray(rows) || rows.some((row) => 'externalUserRef' in row && row.externalUserRef !== ref)) throw unavailable();
+  if (status !== 200 || !Array.isArray(rows) || rows.some((row) => typeof row !== 'object' || !row || ('externalUserRef' in row && row.externalUserRef !== ref))) throw unavailable();
   return { transactions: rows.map(transactionView), total: Number(payload.data.totalCount) || 0 };
 }
 

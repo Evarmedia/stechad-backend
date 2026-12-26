@@ -7,8 +7,9 @@ const { afterCommit } = require('../../utils/events');
 
 const models = () => require('../../models');
 const SCREEN = '/admin/payroll/wallet';
-// Reasons are typed by people, so an account number, BVN or NIN in one is hidden before it is kept or sent.
-const hideNumbers = (text) => text.replace(/\d(?:[\s.,/-]?\d){9,}/g, '(number hidden)');
+// Reasons are typed by people, so an account number, BVN or NIN in one is hidden before it is kept or sent,
+// however it was split up. What replaces it is shorter than any of them, so a reason never outgrows its column.
+const hideNumbers = (text) => text.replace(/\d(?:[\s.,/_–—-]{0,5}\d){9,}/g, '(hidden)');
 
 async function email(user, organizationName, { subject, heading, message, detail }, link) {
   await require('../../utils/sendEmail')({
