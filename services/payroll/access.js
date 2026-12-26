@@ -10,8 +10,8 @@ const models = () => require('../../models');
 async function platformEnabled(transaction) {
   return Boolean((await models().PayrollSettings.findByPk('platform', { transaction }))?.enabled);
 }
-async function rights(req) {
-  const granted = await require('../../utils/permissions').effectivePermissions(req.user);
+async function rights(req, transaction) {
+  const granted = await require('../../utils/permissions').effectivePermissions(req.user, { transaction });
   const can = (action) => granted.includes('hr.super_admin') || granted.includes(`hr.payroll.${action}`);
   return { can_prepare: can('prepare'), can_approve: can('approve'), is_payee: req.tenant.role.role_key !== 'talent' };
 }
@@ -39,16 +39,26 @@ async function requirePayee(req, { on = false } = {}) {
   if (on) await requireOn();
 }
 
-// An in-app notice to everyone holding one of these rights ('prepare', 'approve'), except the person who
-// caused it. Notices never carry amounts or account numbers.
-async function notifyHolders(organizationId, actions, exceptUserId, notice, transaction) {
+// Everyone here now who holds one of these rights ('prepare', 'approve'), except this person.
+async function otherHolders(organizationId, actions, exceptUserId, transaction) {
   const { select, payable, LEFT } = require('./people');
   const keys = ['hr.super_admin', ...actions.map((action) => `hr.payroll.${action}`)];
-  const holders = await select(`SELECT u.user_id ${payable()} AND NOT ${LEFT} AND r.permissions_managed AND jsonb_exists_any(r.permission_keys, ARRAY[:keys]::text[])`, { organizationId, keys }, transaction);
-  await notify(organizationId, holders.map((row) => row.user_id).filter((userId) => userId !== exceptUserId), notice, transaction);
+  const holders = await select(`SELECT u.user_id ${payable()} AND NOT ${LEFT} AND u.is_active AND r.permissions_managed AND jsonb_exists_any(r.permission_keys, ARRAY[:keys]::text[])`, { organizationId, keys }, transaction);
+  return holders.map((row) => row.user_id).filter((userId) => userId !== exceptUserId);
+}
+// Payroll needs a second person. Only an organization owner may stand in for one, and only while nobody else
+// here holds any of these rights.
+async function ownerAlone(organizationId, userId, actions, transaction) {
+  const owner = await models().OrganizationMembership.count({ where: { organization_id: organizationId, user_id: userId, status: 'active', membership_role: 'owner' }, transaction });
+  return Boolean(owner) && !(await otherHolders(organizationId, actions, userId, transaction)).length;
+}
+// An in-app notice to everyone holding one of these rights, except the person who caused it. Notices never
+// carry amounts or account numbers.
+async function notifyHolders(organizationId, actions, exceptUserId, notice, transaction) {
+  await notify(organizationId, await otherHolders(organizationId, actions, exceptUserId, transaction), notice, transaction);
 }
 async function notify(organizationId, userIds, { title, message, path, kind }, transaction) {
   await models().Notification.bulkCreate(userIds.map((user_id) => ({ organization_id: organizationId, user_id, title, message, type: 'info', action_url: path, metadata: { kind } })), { transaction });
 }
 
-module.exports = { status, requireOn, requirePayroll, requirePayee, notifyHolders, notify };
+module.exports = { FEATURE, platformEnabled, status, rights, requireOn, requirePayroll, requirePayee, ownerAlone, notifyHolders, notify };

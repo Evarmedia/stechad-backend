@@ -66,7 +66,16 @@ const PayrollRun = sequelize.define('PayrollRun', {
   returned_at: optional(DataTypes.DATE),
   return_reason: optional(DataTypes.STRING(500)),
   approver_user_id: optional(DataTypes.UUID),
+  approved_at: optional(DataTypes.DATE),
+  // Why nothing is being sent right now, while `paying`.
+  hold_code: optional(DataTypes.STRING(40)),
   hold_reason: optional(DataTypes.STRING(500)),
+  held_at: optional(DataTypes.DATE),
+  holds_told: optional(DataTypes.JSONB), // the holds people already heard about, until they are over
+  // The last Pay again: who asked and when, and its payslips while it waits for approval.
+  pay_again_by_user_id: optional(DataTypes.UUID),
+  pay_again_at: optional(DataTypes.DATE),
+  pay_again_payslips: optional(DataTypes.JSONB),
   revision: whole(0),
 }, { tableName: 'payroll_runs', ...timestamps });
 // One person's pay in a payroll, with a copy of everything it was worked out from (services/payroll/runs.js).
@@ -84,6 +93,33 @@ const PayrollPayslip = sequelize.define('PayrollPayslip', {
   calculation: { type: DataTypes.JSONB, allowNull: false },
   ...Object.fromEntries(['gross', 'paye', 'pension_employee', 'pension_employer', 'nhf', 'net'].map((name) => [`${name}_minor`, { type: DataTypes.BIGINT, allowNull: false }])),
   paid_at: optional(DataTypes.DATE),
+  told_at: optional(DataTypes.DATE), // when they heard their payslip is ready
   revision: whole(0),
 }, { tableName: 'payroll_payslips', ...timestamps });
-module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount, PayrollRun, PayrollPayslip };
+// One transfer from the organization's wallet (services/payroll/payments.js). The database refuses changes to its
+// amount, account and reference, a second live one for a payslip, and an unfinished one that nobody will look at.
+const PayrollPayment = sequelize.define('PayrollPayment', {
+  payment_id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  organization_id: { type: DataTypes.UUID, allowNull: false },
+  kind: { type: DataTypes.STRING(20), allowNull: false },
+  run_id: optional(DataTypes.UUID),
+  payslip_id: optional(DataTypes.UUID),
+  user_id: optional(DataTypes.UUID),
+  attempt: whole(1),
+  reference: { type: DataTypes.STRING(60), allowNull: false },
+  amount_minor: { type: DataTypes.BIGINT, allowNull: false },
+  fee_minor: optional(DataTypes.BIGINT),
+  bank: { type: DataTypes.JSONB, allowNull: false },
+  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'queued' },
+  provider_transaction_id: optional(DataTypes.STRING(100)),
+  failure_reason: optional(DataTypes.STRING(500)),
+  problem: optional(DataTypes.STRING(40)), // needs STECHAD: nothing else is sent for its payroll meanwhile
+  approved_by_user_id: optional(DataTypes.UUID),
+  approved_at: { type: DataTypes.DATE, allowNull: false },
+  sent_at: optional(DataTypes.DATE),
+  settled_at: optional(DataTypes.DATE),
+  checks: whole(0),
+  next_check_at: optional(DataTypes.DATE),
+  claimed_until: optional(DataTypes.DATE), // one worker at a time: whoever holds this talks to Fairsure
+}, { tableName: 'payroll_payments', ...timestamps });
+module.exports = { PayrollSettings, PayrollOrganizationSettings, PayrollPerson, PayrollBankAccount, PayrollRun, PayrollPayslip, PayrollPayment };

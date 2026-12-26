@@ -101,6 +101,7 @@ app.use('/api/', limiter);
 
 // Body parsing middleware
 app.use('/api/billing/webhooks', require('./routes/billingWebhook'));
+app.use('/api/payroll-webhooks', require('./routes/payrollWebhook'));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -225,6 +226,7 @@ const startServer = async () => {
     require('./services/organizationPurge').startScheduler();
     require('./services/accountPurge').startScheduler();
     require('./services/ai').startScheduler();
+    require('./services/payroll/payments').startScheduler();
 
     server.listen(PORT, () => {
       console.log(`Running in ${process.env.NODE_ENV} mode`);

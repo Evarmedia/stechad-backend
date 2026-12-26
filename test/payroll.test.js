@@ -147,6 +147,46 @@ test('a status change counts only when Fairsure confirms it', async () => {
   answer = () => ({ status: 500, payload: {} }); await assert.rejects(fairsure.setWalletStatus('stechad-1', 'SUSPENDED'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' });
 });
 
+const ORDER = { externalUserRef: 'stechad-1', reference: 'SAL-1', amountMinor: 24578800, bank: { bank_code: '000014', account_number: '0123456789' }, narration: 'Salary December 2026' };
+const RECORD = { transactionId: 'T-1', status: 'SUCCESS', amount: 245788, fee: 50, reference: 'SAL-1', gatewayResponse: 'Approved', walletType: 'MERCHANT_SUB_USER', externalUserRef: 'stechad-1' };
+const PAID = { status: 'succeeded', amount_minor: 24578800, fee_minor: 5000, wallet_ref: 'stechad-1', wallet_type: 'MERCHANT_SUB_USER', transaction_id: 'T-1', said: 'Approved' };
+test("a transfer carries the exact naira and the organization's reference, and is never sent without one", async () => {
+  answer = () => ({ status: 201, payload: { data: RECORD } });
+  assert.deepEqual(await fairsure.payout(ORDER), { record: PAID });
+  assert.deepEqual(calls, [{ method: 'POST', url: '/api/v1/payouts/single', key: 'wallet-key', body: { recipientAccountNumber: '0123456789', recipientBankCode: '000014', amount: 245788, merchantReference: 'SAL-1', narration: 'Salary December 2026', externalUserRef: 'stechad-1' } }]);
+  // Every kobo from ₦0.01 to ₦100, and the largest ones, are written with the digits they have.
+  const exact = (minor) => String(minor / 100) === `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`.replace(/\.?0+$/, '');
+  for (const [amountMinor, naira] of [[1, 0.01], [29, 0.29], [10, 0.1], [99999999, 999999.99], [100000000, 1000000]]) { calls = []; await fairsure.payout({ ...ORDER, amountMinor }); assert.equal(calls[0].body.amount, naira); }
+  for (let i = 1; i <= 10000; i += 1) for (const minor of [i, 100000001 - i]) assert.ok(exact(minor), String(minor));
+  calls = [];
+  for (const wrong of [{ externalUserRef: undefined }, { externalUserRef: null }, { externalUserRef: ' ' }, { reference: '' }, { amountMinor: 0 }, { amountMinor: -1 }, { amountMinor: 0.5 }, { amountMinor: '100' }, { amountMinor: NaN }]) await assert.rejects(fairsure.payout({ ...ORDER, ...wrong }), /A payout needs/);
+  assert.equal(calls.length, 0);
+  // Fairsure's bulk call takes the money from STECHAD's own wallet.
+  assert.doesNotMatch(require('node:fs').readFileSync(require.resolve('../services/payroll/fairsure'), 'utf8'), /payouts\/bulk/);
+});
+
+test('what Fairsure answers to a transfer: its record, a refusal that proves nothing moved, or no clear answer', async () => {
+  const said = (status, message) => { answer = () => ({ status, payload: { message, data: { recipientAccountNumber: '0123456789' } } }); return fairsure.payout(ORDER); };
+  for (const [status, message, refused] of [
+    [403, 'Wallet is spend-restricted: Balance of ₦399650.00 exceeds TIER_1 limit of ₦300000.00. Upgrade KYC to unlock spend.', 'wallet_restricted'], [400, "Sub-user 'stechad-1' is SUSPENDED. Outgoing payouts are suspended.", 'wallet_suspended'], [400, "Sub-user 'stechad-1' is TERMINATED. Outgoing payouts are suspended.", 'wallet_suspended'],
+    [422, 'Insufficient balance in wallet 0b9f. Available: 1980.00, Required: 50025.00 (Transfer: 50000 + Fee: 25.00)', 'wallet_short'], [422, 'Single payout amount 1000001 exceeds maximum permitted limit of 1000000.00', 'amount'],
+    [400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits', 'account'], [400, 'Validation failed: recipientBankCode recipientBankCode is required', 'account'],
+    // Anything else is for people to look at, however much it looks like one of those.
+    [404, "Sub-user wallet not found for externalUserRef 'stechad-1' under merchant 'M-1'", 'unknown'], [401, 'Invalid API key', 'unknown'], [404, 'Not found', 'unknown'], [400, undefined, 'unknown'],
+    [400, 'Beneficiary bank is unavailable, try again', 'unknown'], [400, 'recipientAccountNumber must be 10 digits', 'unknown'], [400, 'Validation failed: recipientAccountNumber recipientAccountNumber must be 10 digits, amount amount is required', 'unknown'],
+    [400, 'Validation failed: narration narration is too long for recipientBankCode', 'unknown'], [403, 'Validation failed: recipientBankCode recipientBankCode is required', 'unknown'], [422, 'Merchant has insufficient permissions', 'unknown'],
+    [422, 'Daily limit: Single payout amount 5 exceeds maximum permitted limit of 4', 'unknown'], [400, 'Merchant is suspended', 'unknown'],
+  ]) assert.deepEqual(await said(status, message), { refused }, `${status} ${message}`);
+  assert.deepEqual(await said(409, "Transaction with reference 'SAL-1' already processed."), { repeated: true });
+  const unclear = [{ status: 408 }, { status: 425 }, { status: 429 }, { status: 500 }, { status: 503 }, { raw: '<html>' }, { status: 302 }, { payload: { data: null } }, { payload: { data: { ...RECORD, reference: 'SAL-2' } } }];
+  for (const each of unclear) { answer = () => ({ payload: {}, ...each }); await assert.rejects(fairsure.payout(ORDER), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' }); }
+  // Looking it up: only a 404 means there is no record.
+  answer = () => ({ payload: { data: RECORD } }); assert.deepEqual(await fairsure.findPayout('SAL-1'), PAID); assert.equal(calls.at(-1).url, '/api/v1/payouts/SAL-1');
+  for (const [status, expected] of [['FAILED', 'failed'], ['REVERSED', 'failed'], ['PENDING', 'pending'], ['PROCESSING', 'pending'], ['PENDING_APPROVAL', 'pending'], [undefined, 'pending']]) { answer = () => ({ payload: { data: { ...RECORD, status } } }); assert.equal((await fairsure.findPayout('SAL-1')).status, expected); }
+  answer = () => ({ status: 404, payload: {} }); assert.equal(await fairsure.findPayout('SAL-1'), null);
+  for (const each of [...unclear, { status: 400 }, { status: 403 }]) { answer = () => ({ payload: {}, ...each }); await assert.rejects(fairsure.findPayout('SAL-1'), { code: 'PAYROLL_PROVIDER_UNAVAILABLE' }); }
+});
+
 test('numbers long enough to be an account, BVN or NIN are hidden from reasons', () => {
   const { hideNumbers } = require('../services/payroll/notices');
   assert.equal(hideNumbers('BVN 222 1234 5678, account 0123456789 and RC 123456 from 2026'), 'BVN (hidden), account (hidden) and RC 123456 from 2026');
