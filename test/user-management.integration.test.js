@@ -304,7 +304,7 @@ if (!url) {
     assert.equal((await invoice.reload()).status, "paid");
   });
 
-  test("two accounts approvals at once make one Zoho invoice, and nothing else is decided while it is being made", async (t) => {
+  test("two accounts approvals at once make one Zoho invoice, and nothing else is decided while it is being made", { timeout: 60000 }, async (t) => {
     const zoho = require("../utils/zohoService"); let calls = 0, answer;
     t.mock.method(zoho, "syncProjectInvoice", () => { calls += 1; return new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
     const decide = (row, action) => request(`staff/approvals/invoice/${row.invoice_id}`, "PUT", { action }, superAdmin);

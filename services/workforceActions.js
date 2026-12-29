@@ -390,14 +390,14 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project" && !record.zoho_invoice_id) {
     // Claim the invoice before calling Zoho, so two accounts approvals can't both create one there. Not a row lock: that would hold a database connection for the whole call.
     claimedAt = new Date();
-    const [claimed] = await Invoice.update({ zoho_synced_at: claimedAt }, { where: { invoice_id: requestId, status: "approved", zoho_invoice_id: null, zoho_synced_at: { [Op.or]: [null, { [Op.lt]: new Date(claimedAt - ZOHO_CLAIM_MS) }] } } });
+    const [claimed] = await Invoice.update({ zoho_synced_at: claimedAt }, { where: { invoice_id: requestId, status: "approved", zoho_invoice_id: null, zoho_synced_at: { [Op.or]: [null, { [Op.lt]: new Date(claimedAt - ZOHO_CLAIM_MS) }] } }, hooks: false }); // no audit entry: the approval itself is logged
     if (!claimed) throw fail(409, CHANGED);
     try {
       const zohoInvoice = await zohoService.syncProjectInvoice(record);
       updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
       updates.zoho_synced_at = new Date();
     } catch (zohoError) {
-      await Invoice.update({ zoho_synced_at: null }, { where: { invoice_id: requestId, zoho_invoice_id: null, zoho_synced_at: claimedAt } });
+      await Invoice.update({ zoho_synced_at: null }, { where: { invoice_id: requestId, zoho_invoice_id: null, zoho_synced_at: claimedAt }, hooks: false });
       throw fail(zohoError.code === "ZOHO_NOT_CONFIGURED" ? 409 : 502, "Zoho invoice sync failed; the accounts approval was not finalized", { detail: zohoError.message });
     }
   }
@@ -408,6 +408,9 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
     const current = await models[type].findOne({ where: { [idFields[type]]: requestId }, transaction, lock: transaction.LOCK.UPDATE });
     if (current?.status !== record.status || (type === "invoice" && !claimedAt && syncingToZoho(current))) throw fail(409, CHANGED);
     await record.update(updates, { transaction });
+  }).catch((error) => {
+    if (claimedAt) console.error(`Zoho invoice ${updates.zoho_invoice_id} was created for ${record.invoice_number}, but the approval was not saved. Check Zoho before approving again.`);
+    throw error;
   });
   if (type === "expense" && action === "approved") {
     await notifyPermissionHolders({ permissionKey: "verify_receipts", title: "Expense approved for receipt verification", message: `Expense claim ${record.expense_claim_id} is ready for accounts verification.`, actionUrl: "/approvals", metadata: { type, id: requestId, action } });
