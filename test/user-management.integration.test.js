@@ -307,6 +307,8 @@ if (!url) {
     const disputed = (who = approver) => request("staff/approvals/disputed", "GET", undefined, who);
     assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "disputed", notes: "Wrong amount" }, approver)).status, 200);
     assert.equal(await offered(invoice), undefined);
+    const undated = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "October", amount: 5, status: "disputed" });
+    assert.deepEqual((await disputed()).data.map((item) => item.id).filter((id) => [undated.invoice_id, invoice.invoice_id].includes(id)), [invoice.invoice_id, undated.invoice_id], "newest dispute first, undated ones last");
     const listed = (await disputed()).data.find((item) => item.id === invoice.invoice_id);
     assert.deepEqual([listed.status, listed.actions, listed.feedback, listed.amount], ["Disputed", ["approved"], "Wrong amount", 50]); assert.ok(listed.reviewed_by && listed.reviewed_at);
     const own = await models.Invoice.create({ submitted_by: approver.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 5, status: "disputed" });
