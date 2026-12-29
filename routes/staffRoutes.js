@@ -13,6 +13,7 @@ router.use(authenticate);
 // Common personal HR routes below remain available to other assigned personas.
 router.get("/dashboard", (req, res, next) => process.env.PRODUCT_ACCESS_ENFORCED === 'true' ? authorizePermission('hr.staff')(req, res, next) : next(), staffController.getDashboard);
 router.get("/approvals", authorizeAnyPermission("approve_leave", "approve_expenses", "verify_receipts", "approve_invoices"), staffController.getApprovalQueue);
+router.get("/approvals/disputed", authorizePermission("approve_invoices"), staffController.getDisputedInvoices);
 router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminController.reviewWorkforceApproval);
 router.get("/attendance", denySuperAdminPersonalWorkforce, staffController.getAttendance);
 router.post("/attendance/clock-in", denySuperAdminPersonalWorkforce, staffController.clockIn);

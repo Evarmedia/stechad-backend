@@ -249,6 +249,8 @@ const getDashboard = async (req, res) => {
 
 const getApprovalQueue = respond((req) => workforce.approvalQueue(req.user), { failure: "Failed to load approval queue" });
 
+const getDisputedInvoices = respond((req) => workforce.disputedInvoices(req.user), { failure: "Failed to load disputed invoices" });
+
 const getAttendance = respond((req) => workforce.attendance(req.user), { failure: "Failed to load attendance" });
 
 const clockIn = respond((req) => workforce.clockIn(req.user, req.body), { status: 201, message: "Clocked in successfully" });
@@ -892,6 +894,7 @@ const updateLiveLocation = async (req, res) => {
 module.exports = {
   getDashboard,
   getApprovalQueue,
+  getDisputedInvoices,
   getAttendance,
   clockIn,
   clockOut,

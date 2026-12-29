@@ -347,6 +347,8 @@ const holidays = ({ all = false } = {}) => Holiday.findAll({ where: all ? {} : {
 
 const ownerName = (person) => `${person?.first_name || ""} ${person?.last_name || ""}`.trim() || person?.email;
 
+const invoiceItem = (row, actions) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.invoice_number, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions, description: row.notes || null });
+
 // Requests waiting for this person's decision, by the approval permissions they hold; never their own.
 // `item` is the request in one line; title with its dates or amount is the same in parts, for pages that format them.
 async function approvalQueue(actor) {
@@ -364,8 +366,15 @@ async function approvalQueue(actor) {
       return { id: row.expense_claim_id, type: "expense", owner: ownerName(row.claimant), item: `${row.category}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.category, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["receipt_verified"] : ["approved", "rejected"], receipt_url: receiptUrl, description: row.description || null, receipt_name: row.receipt_original_name || null };
     }))));
   if (canInvoices) queries.push(Invoice.findAll({ where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("submitted_by", actor.user_id) }, include: [{ ...person, as: "submitter" }], order: [["created_at", "ASC"]] })
-    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.invoice_number, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["paid", "disputed"] : ["approved", "disputed"], description: row.notes || null }))));
+    .then((rows) => rows.map((row) => invoiceItem(row, row.status === "approved" ? ["paid", "disputed"] : ["approved", "disputed"]))));
   return (await Promise.all(queries)).flat();
+}
+
+// Disputed invoices, newest dispute first, to approve once they are settled. Apart from the queue: many never need another decision.
+async function disputedInvoices(actor) {
+  const person = { model: User, paranoid: false, attributes: ["first_name", "last_name", "email"] };
+  const rows = await Invoice.findAll({ where: { status: "disputed", ...notOwnedBy("submitted_by", actor.user_id) }, include: [{ ...person, as: "submitter" }, { ...person, as: "reviewer" }], order: [["reviewed_at", "DESC NULLS LAST"]] });
+  return rows.map((row) => ({ ...invoiceItem(row, ["approved"]), feedback: row.review_notes || null, reviewed_by: ownerName(row.reviewer) || null, reviewed_at: row.reviewed_at }));
 }
 
 async function reviewApproval(actor, type, requestId, { action, notes = "" } = {}) {
@@ -403,7 +412,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
 }
 
 module.exports = {
-  attendance, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, reviewApproval,
+  attendance, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, disputedInvoices, reviewApproval,
   // helpers the staff controller still uses
   titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
 };

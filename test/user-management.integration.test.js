@@ -303,6 +303,18 @@ if (!url) {
     // Each step in order: what is asked, and whether the invoice's status allows it. The old second approval is gone.
     for (const [action, expected] of [["accounts_approved", 400], ["paid", 409], ["approved", 200], ["approved", 409], ["disputed", 200], ["disputed", 409], ["paid", 409], ["approved", 200]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
     assert.deepEqual(await offered(invoice), ["paid", "disputed"]);
+    // A disputed invoice leaves the queue for its own list, with who disputed it and why, until it is approved again.
+    const disputed = (who = approver) => request("staff/approvals/disputed", "GET", undefined, who);
+    assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "disputed", notes: "Wrong amount" }, approver)).status, 200);
+    assert.equal(await offered(invoice), undefined);
+    const undated = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "October", amount: 5, status: "disputed" });
+    assert.deepEqual((await disputed()).data.map((item) => item.id).filter((id) => [undated.invoice_id, invoice.invoice_id].includes(id)), [invoice.invoice_id, undated.invoice_id], "newest dispute first, undated ones last");
+    const listed = (await disputed()).data.find((item) => item.id === invoice.invoice_id);
+    assert.deepEqual([listed.status, listed.actions, listed.feedback, listed.amount], ["Disputed", ["approved"], "Wrong amount", 50]); assert.ok(listed.reviewed_by && listed.reviewed_at);
+    const own = await models.Invoice.create({ submitted_by: approver.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 5, status: "disputed" });
+    assert.ok(!(await disputed()).data.some((item) => item.id === own.invoice_id), "nobody settles their own invoice");
+    const outsider = await createUser("staff"); await outsider.update({ workforce_permissions: ["approve_leave"] }); assert.equal((await disputed(outsider)).status, 403);
+    assert.equal(await decide(invoice, "approved"), 200); assert.ok(!(await disputed()).data.some((item) => item.id === invoice.invoice_id));
     for (const [action, expected] of [["paid", 200], ["paid", 409], ["approved", 409], ["disputed", 409]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
     assert.equal(await offered(invoice), undefined);
     const older = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "project", client_name: "Kora", period: "November", amount: 50, status: "accounts_approved" });
