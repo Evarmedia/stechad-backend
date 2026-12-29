@@ -42,6 +42,41 @@ else {
     assert.equal((await request('logout', {}, signed.data.token)).status, 200);
     assert.equal((await request('me', undefined, signed.data.token, 'GET')).status, 401);
   });
+  test('the list keeps every active device and the last 20 ended ones, and clearing removes only the caller\'s ended ones', async () => {
+    const { AuthSession, AuthRefreshToken, IdentityAuditLog } = require('../models');
+    const other = await User.create({ email: 'other-sessions@example.com', password: 'password6', role_id: user.role_id, is_verified: true });
+    const here = await login(), device = await login(), gone = await login();
+    assert.equal((await request(`sessions/${gone.data.session.session_id}`, undefined, here.data.token, 'DELETE')).status, 200);
+    const hour = 3600000, at = hours => new Date(Date.now() + hours * hour);
+    const make = (user_id, fields) => AuthSession.create({ user_id, session_version: 0, auth_method: 'password', created_at: at(-900), ...fields });
+    for (let i = 1; i <= 25; i++) await make(user.user_id, i % 2 ? { expires_at: at(-i) } : { expires_at: at(24), revoked_at: at(-i) });
+    const late = await make(user.user_id, { expires_at: at(-800), revoked_at: at(-0.5) });
+    const theirs = await make(other.user_id, { expires_at: at(-1) });
+
+    const listed = (await request('sessions', undefined, here.data.token, 'GET')).data.sessions;
+    const isEnded = s => !!s.revoked_at || new Date(s.expires_at) <= new Date();
+    const ended = listed.filter(isEnded), endTimes = ended.map(s => Math.min(...[s.revoked_at, s.expires_at].filter(Boolean).map(value => +new Date(value))));
+    assert.equal(ended.length, 20); assert.equal(ended[0].session_id, gone.data.session.session_id);
+    assert.deepEqual(endTimes, [...endTimes].sort((a, b) => b - a));
+    assert.ok(!ended.some(s => s.session_id === late.session_id));
+    const activeIds = [here, device].map(s => s.data.session.session_id);
+    assert.deepEqual(listed.filter(s => !isEnded(s)).map(s => s.session_id).sort(), [...activeIds].sort());
+
+    assert.equal((await request('sessions', undefined, undefined, 'DELETE')).status, 401);
+    const total = await AuthSession.count({ where: { user_id: user.user_id } });
+    const cleared = await request('sessions', undefined, here.data.token, 'DELETE');
+    assert.equal(cleared.status, 200); assert.equal(cleared.data.cleared, total - 2);
+    assert.deepEqual((await AuthSession.findAll({ where: { user_id: user.user_id } })).map(s => s.session_id).sort(), [...activeIds].sort());
+    assert.ok(await AuthSession.findByPk(theirs.session_id));
+    assert.equal(await AuthRefreshToken.count({ where: { session_id: gone.data.session.session_id } }), 0);
+    // Old credentials stay refused, the kept devices stay signed in.
+    assert.equal((await request('me', undefined, gone.data.token, 'GET')).status, 401);
+    assert.equal((await request('refresh-token', { refresh_token: gone.data.refreshToken })).status, 401);
+    for (const kept of [here, device]) assert.equal((await request('me', undefined, kept.data.token, 'GET')).status, 200);
+    const again = await request('sessions', undefined, here.data.token, 'DELETE'); assert.equal(again.data.cleared, 0);
+    const audits = await IdentityAuditLog.findAll({ where: { action: 'auth.session_history_cleared', actor_user_id: user.user_id } });
+    assert.equal(audits.length, 1); assert.deepEqual(audits[0].changes, { cleared: total - 2 });
+  });
   test('concurrent refresh has one winner and replay revokes only the affected device', async () => {
     const a = await login(), b = await login();
     const rotated = await Promise.all([request('refresh-token', { refresh_token: a.data.refreshToken }), request('refresh-token', { refresh_token: a.data.refreshToken })]);

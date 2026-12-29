@@ -73,6 +73,16 @@ async function revokeAllSessions(userId, { reason = 'logout_all', transaction } 
     require('../utils/events').afterCommit(transaction, () => require('../utils/events').disconnectUser(userId));
   });
 }
+const endedBy = now => ({ [Op.or]: [{ revoked_at: { [Op.ne]: null } }, { expires_at: { [Op.lte]: now } }] });
+// Credentials of a deleted session are refused exactly like those of a revoked one.
+// The audit entry stays, so clearing the list cannot hide that it happened.
+async function clearEndedSessions(user) {
+  return runWithoutTenant(() => sequelize.transaction(async transaction => {
+    const cleared = await AuthSession.destroy({ where: { user_id: user.user_id, ...endedBy(new Date()) }, transaction });
+    if (cleared) await require('../models').IdentityAuditLog.create({ actor_user_id: user.user_id, actor_name: user.email, action: 'auth.session_history_cleared', target_type: 'User', target_id: user.user_id, changes: { cleared } }, { transaction });
+    return cleared;
+  }));
+}
 // Both managed refresh operations use this lock order and eligibility check.
 // Their consumed-token policies stay with rotation and revocation respectively.
 async function lockManagedCredential(candidate, transaction) {
@@ -80,6 +90,7 @@ async function lockManagedCredential(candidate, transaction) {
   const user = initial && await User.unscoped().findByPk(initial.user_id, { transaction, lock: transaction.LOCK.UPDATE });
   if (!user) throw fail();
   const session = await AuthSession.findByPk(candidate.session_id, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!session) throw fail(); // cleared from the history since the first read
   validIdentity(user, session);
   const credential = await AuthRefreshToken.findByPk(candidate.token_hash, { transaction, lock: transaction.LOCK.UPDATE });
   if (session.revoked_at || new Date(session.expires_at) <= new Date() || new Date(credential.expires_at) <= new Date()) throw fail();
@@ -142,4 +153,4 @@ async function assertSessionStorageReady() {
   if (!validActivation(state)) throw fail('Managed session activation is invalid', 503, 'AUTH_SESSIONS_UNAVAILABLE');
   return { activated_at: state.activated_at, legacy_until: state.legacy_until };
 }
-module.exports = { revokeWithRefreshProof, assertSessionStorageReady, createSession, authenticateAccessToken, rotateRefreshToken, revokeSession, revokeAllSessions, sessionView: view };
+module.exports = { revokeWithRefreshProof, assertSessionStorageReady, createSession, authenticateAccessToken, rotateRefreshToken, revokeSession, revokeAllSessions, endedBy, clearEndedSessions, sessionView: view };

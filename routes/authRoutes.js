@@ -23,8 +23,9 @@ const { validateRegistration, validateLogin, validateEmail } = require('../middl
 const passport = require('passport');
 
 const router = express.Router();
-const { refreshLogout, refreshAccessToken, listSessions, deleteSession, logoutAll } = require('../controllers/sessionController');
+const { refreshLogout, refreshAccessToken, listSessions, deleteSession, clearSessionHistory, logoutAll } = require('../controllers/sessionController');
 router.get('/sessions', authenticateIdentity, listSessions);
+router.delete('/sessions', authenticateIdentity, clearSessionHistory);
 router.delete('/sessions/:sessionId', authenticateIdentity, deleteSession);
 router.post('/logout-all', refreshLogout(true), authenticateIdentity, logoutAll);
 
