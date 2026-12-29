@@ -18,6 +18,14 @@ const zohoService = require("../utils/zohoService");
 
 // What an expense claim must be before each decision, so a decided claim can't be decided again.
 const EXPENSE_FROM = { approved: ["pending"], rejected: ["pending"], receipt_verified: ["approved"], paid: ["approved", "receipt_verified"] };
+// The same for an invoice. An approved one can still be disputed, and a disputed one approved once it is settled.
+const INVOICE_FROM = { approved: ["pending", "disputed"], disputed: ["pending", "approved"], accounts_approved: ["approved"], paid: ["approved", "accounts_approved"] };
+// Longer than a Zoho sync can take (its requests time out after 55 seconds together), so a claim left by a crash frees itself.
+const ZOHO_CLAIM_MS = 2 * 60 * 1000;
+// A sync that has started but not finished: the time is set, the Zoho invoice isn't.
+const syncingToZoho = (invoice) => Boolean(!invoice.zoho_invoice_id && invoice.zoho_synced_at && Date.now() - new Date(invoice.zoho_synced_at) < ZOHO_CLAIM_MS);
+
+const CHANGED = "Someone else has just updated this request. Reload to see the latest.";
 
 const fail = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 
@@ -376,16 +384,20 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   if ((type === "invoice" ? record.submitted_by : record.user_id) === actor.user_id) throw fail(403, "Someone else must review your own request");
   if (type === "leave" && record.status !== "pending") throw fail(409, `This leave request has already been ${record.status}`); // e.g. an old assistant card after someone else decided
   if (type === "expense" && !EXPENSE_FROM[action].includes(record.status)) throw fail(409, record.status === "pending" ? "An expense claim must be approved first" : `This expense claim is already ${record.status.replace("_", " ")}`);
-  if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) throw fail(409, "This invoice has already completed accounts approval");
-  if (type === "invoice" && action === "accounts_approved" && record.status !== "approved") throw fail(409, "An invoice must be approved before accounts approval");
+  if (type === "invoice" && !INVOICE_FROM[action].includes(record.status)) throw fail(409, record.status === "pending" ? "An invoice must be approved first" : `This invoice is already ${record.status.replace("_", " ")}`);
   const updates = { status: action };
-  if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project") {
+  let claimedAt = null;
+  if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project" && !record.zoho_invoice_id) {
+    // Claim the invoice before calling Zoho, so two accounts approvals can't both create one there. Not a row lock: that would hold a database connection for the whole call.
+    claimedAt = new Date();
+    const [claimed] = await Invoice.update({ zoho_synced_at: claimedAt }, { where: { invoice_id: requestId, status: "approved", zoho_invoice_id: null, zoho_synced_at: { [Op.or]: [null, { [Op.lt]: new Date(claimedAt - ZOHO_CLAIM_MS) }] } } });
+    if (!claimed) throw fail(409, CHANGED);
     try {
-      // shortcut: runs before the lock below, so two accounts approvals at the same moment can make two Zoho invoices; claim the invoice first if that ever happens.
       const zohoInvoice = await zohoService.syncProjectInvoice(record);
       updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
       updates.zoho_synced_at = new Date();
     } catch (zohoError) {
+      await Invoice.update({ zoho_synced_at: null }, { where: { invoice_id: requestId, zoho_invoice_id: null, zoho_synced_at: claimedAt } });
       throw fail(zohoError.code === "ZOHO_NOT_CONFIGURED" ? 409 : 502, "Zoho invoice sync failed; the accounts approval was not finalized", { detail: zohoError.message });
     }
   }
@@ -394,7 +406,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   await sequelize.transaction(async (transaction) => {
     // Someone else may have decided since the read above: the row lock lets one decision through.
     const current = await models[type].findOne({ where: { [idFields[type]]: requestId }, transaction, lock: transaction.LOCK.UPDATE });
-    if (current?.status !== record.status) throw fail(409, "Someone else has just updated this request. Reload to see the latest.");
+    if (current?.status !== record.status || (type === "invoice" && !claimedAt && syncingToZoho(current))) throw fail(409, CHANGED);
     await record.update(updates, { transaction });
   });
   if (type === "expense" && action === "approved") {
