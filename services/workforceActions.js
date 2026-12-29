@@ -381,6 +381,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   const updates = { status: action };
   if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project") {
     try {
+      // shortcut: runs before the lock below, so two accounts approvals at the same moment can make two Zoho invoices; claim the invoice first if that ever happens.
       const zohoInvoice = await zohoService.syncProjectInvoice(record);
       updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
       updates.zoho_synced_at = new Date();

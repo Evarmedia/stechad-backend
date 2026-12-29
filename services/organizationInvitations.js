@@ -29,7 +29,7 @@ async function createInvitation({ actor, organizationId, input, transaction, aut
     const hrIntent = process.env.PRODUCT_ACCESS_ENFORCED !== 'true' || authority === 'hr' || input.hr_access_requested === true;
     const identifier = input.role_id || input.role || 'staff';
     const role = hrIntent ? await Role.findOne({ where: { organization_id: organizationId, ...(isUUID(identifier) ? { role_id: identifier } : { role_key: identifier }) }, transaction: tx }) : null;
-    if (hrIntent && (!role || role.role_key === 'super_admin')) throw fail('A valid non-super-admin HR role in this organization is required', 400);
+    if (hrIntent && (!role || role.role_key === 'super_admin')) throw fail('Choose an HR role in this organization that can be given by invitation', 400);
     if (hrIntent && authority === 'hr') await requireProtectedRoleAuthority(actor, organizationId, role, tx);
     if (hrIntent && process.env.PRODUCT_ACCESS_ENFORCED === 'true' && !await require('../models').OrganizationProduct.findOne({ where: { organization_id: organizationId, product_key: 'hr', status: 'active' }, transaction: tx })) throw fail('HR activation is required', 409, 'PRODUCT_ACTIVATION_REQUIRED');
     if (!hrIntent && ['department_id', 'job_title', 'employee_id', 'role', 'role_id'].some((key) => input[key] != null)) throw fail('HR fields require explicit HR enrollment intent', 400);

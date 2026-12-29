@@ -1,3 +1,4 @@
+const { STANDARD_ROLES } = require('./hrProductPermissions');
 const { Op } = require('sequelize');
 const { Organization, OrganizationMembership, HRProfile, Role } = require('../models');
 const sequelize = require('../config/database');
@@ -53,8 +54,8 @@ async function sessionView(user, organizationId) {
         Object.assign(data, await runWithTenant(context, () => require('../modules/hr/identity').formatUserResponse(hr)));
       } catch (error) { if (error.status !== 403) throw error; }
     }
-    // What this organization calls its manager role, for the screens that name it (data.role is null without HR access).
-    if (data.role) data.manager_role_name = (await require('../models').Role.findOne({ where: { organization_id: active, role_key: 'project_manager' }, attributes: ['name'] }))?.name || null;
+    // What this organization calls the standard HR roles, for the screens that name them (data.role is null without HR access).
+    if (data.role) data.role_names = Object.fromEntries((await Role.findAll({ where: { organization_id: active, role_key: STANDARD_ROLES }, attributes: ['role_key', 'name'] })).map((role) => [role.role_key, role.name]));
     // The plan's HR features, so the app shows nothing the plan doesn't include.
     const features = active && organizations.find((org) => org.organization_id === active).status === 'active' ? await require('./billing/subscriptions').enabledFeatures(active) : [];
     // Talent who joined from a talent page wait for approval with no HR access; the app shows them that.

@@ -242,7 +242,7 @@ const getDashboard = async (req, res) => {
       .status(500)
       .json({
         success: false,
-        message: "Failed to load staff dashboard",
+        message: "Failed to load your dashboard",
         error: error.message,
       });
   }
@@ -699,14 +699,14 @@ const getProfile = async (req, res) => {
     if (!user)
       return res
         .status(404)
-        .json({ success: false, message: "Staff profile not found" });
+        .json({ success: false, message: "Your profile was not found" });
     return res.json({ success: true, data: await formatStaffProfile(user) });
   } catch (error) {
     return res
       .status(500)
       .json({
         success: false,
-        message: "Failed to load staff profile",
+        message: "Failed to load your profile",
         error: error.message,
       });
   }
@@ -769,7 +769,7 @@ const updateProfile = async (req, res) => {
       .status(500)
       .json({
         success: false,
-        message: "Failed to update staff profile",
+        message: "Failed to update your profile",
         error: error.message,
       });
   }

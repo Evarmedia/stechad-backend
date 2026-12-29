@@ -167,7 +167,7 @@ async function deleteUser(id, actor) {
     const user = await User.findByPk(id, { transaction, lock: { level: transaction.LOCK.UPDATE, of: User } });
     requireDirectoryTarget(user);
     if (user.user_id === actor.user_id) throw Object.assign(new Error("You cannot delete your own account"), { status: 409 });
-    if (getRoleKey(user) === "super_admin") throw Object.assign(new Error("The sole Super Admin cannot be deleted"), { status: 409 });
+    if (getRoleKey(user) === "super_admin") throw Object.assign(new Error(`The sole ${user.role?.name || "Super Admin"} cannot be deleted`), { status: 409 });
     await user.update({ deleted_by_user_id: actor.user_id, session_version: user.session_version + 1 }, { transaction });
     await user.destroy({ transaction, audit: false });
     await recordAudit({ action: "user.soft_delete", target_type: "User", target_id: id, actor }, transaction);

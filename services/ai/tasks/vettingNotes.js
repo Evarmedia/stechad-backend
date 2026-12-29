@@ -38,7 +38,7 @@ const clean = (items) => [...new Set((items || []).map((item) => String(item).tr
 async function prepare({ organizationId, userId, talentId }) {
   if (!organizationId) throw Object.assign(new Error('Select an organization first.'), { status: 409, code: 'ORGANIZATION_REQUIRED' });
   const talent = isUUID(talentId) && await Talent.findOne({ where: { talent_id: talentId, organization_id: organizationId } });
-  if (!talent) throw Object.assign(new Error('Talent not found.'), { status: 404, code: 'TALENT_NOT_FOUND' });
+  if (!talent) throw Object.assign(new Error('Profile not found.'), { status: 404, code: 'TALENT_NOT_FOUND' });
   let file;
   if (talent.cv_object_name) {
     // A CV recorded but gone from storage, or not really a PDF: prepare the notes from the profile alone.

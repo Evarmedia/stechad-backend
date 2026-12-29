@@ -83,6 +83,9 @@ else {
     await first.update({ roles: called('Project Manager') }); await migrate(); await migrate();
     assert.equal(await latest(), 2); assert.deepEqual((await versions()).map((row) => row.roles), [called('Project Manager'), current]);
     assert.deepEqual((await request(base() + '/access')).data.roles, roles);
+    const later = await models.Organization.create({ slug: 'gamma', name: 'Gamma' }); await models.OrganizationMembership.create({ organization_id: later.organization_id, user_id: owner.user_id, membership_role: 'owner' });
+    const activated = (await request(`/api/organizations/${later.organization_id}/products/hr/activate`, {})).data;
+    assert.equal(activated.activation.template_version, 2); assert.equal(activated.roles.find((r) => r.role_key === 'project_manager').name, 'Manager');
     // Back to one version for the tests below.
     await models.ProductRoleTemplate.destroy({ where: { product_key: 'hr', version: 2 } }); await models.Product.update({ template_version: 1 }, { where: { product_key: 'hr' } }); await first.update({ roles: current });
   });

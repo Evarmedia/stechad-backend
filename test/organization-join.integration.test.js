@@ -127,7 +127,7 @@ else {
     const disabled = await join(requester, codeB); assert.equal(disabled.status, 404); assert.equal(disabled.body.code, 'JOIN_CODE_INVALID');
   });
 
-  test('renaming the manager role refreshes everyone in that organization, renaming another role only the people who hold it', async () => {
+  test('renaming a standard role refreshes everyone in that organization, any other change only the people who hold it', async () => {
     const events = require('../utils/events'), told = [], roles = {}, enforced = process.env.PRODUCT_ACCESS_ENFORCED;
     process.env.PRODUCT_ACCESS_ENFORCED = 'false'; // these organizations have HR profiles but no activated product
     for (const [org, key] of [[orgA, 'staff'], [orgA, 'project_manager'], [orgB, 'staff']]) roles[`${org.slug}:${key}`] = await models.Role.create({ organization_id: org.organization_id, role_key: key, name: `${key} at ${org.slug}` });
@@ -141,7 +141,7 @@ else {
     try {
       assert.deepEqual(await rename(roles['join-a:project_manager'], { name: 'Team Lead' }), [events.userRoom(member.user_id, orgA.organization_id)]);
       assert.deepEqual(await rename(roles['join-a:project_manager'], { description: 'Leads a team' }), [], 'nobody holds it');
-      assert.deepEqual(await rename(roles['join-b:staff'], { name: 'Crew' }), [events.userRoom(otherOwner.user_id, orgB.organization_id)]);
+      assert.deepEqual(await rename(roles['join-b:staff'], { description: 'Site crew' }), [events.userRoom(otherOwner.user_id, orgB.organization_id)]);
     } finally { events.setRealtime(undefined); if (enforced === undefined) delete process.env.PRODUCT_ACCESS_ENFORCED; else process.env.PRODUCT_ACCESS_ENFORCED = enforced; }
   });
 }

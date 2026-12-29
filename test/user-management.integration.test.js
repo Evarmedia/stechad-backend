@@ -167,7 +167,7 @@ if (!url) {
     assert.ok(await Notification.findOne({ where: { user_id: member.user_id, title: "Holiday calendar updated", action_url: "/dashboard/staff/holidays" } }));
     await require("../utils/holidayNotifications").sendUpcomingHolidayNotifications(); assert.ok(await Notification.findOne({ where: { user_id: member.user_id, title: "Holiday in 1 day" } }));
     const policy = require("../utils/chatPolicy"); const contacts = await User.findAll({ where: await policy.contactFilter(member.user_id) }); assert.ok(contacts.some((user) => user.user_id === staff.user_id));
-    await assert.rejects(policy.contactFilter(member.user_id, "group"), /Only admins and PMs/);
+    await assert.rejects(policy.contactFilter(member.user_id, "group"), /does not include creating or managing groups/);
     assert.ok((await User.findAll({ where: await policy.contactFilter(staff.user_id) })).some((user) => user.user_id === member.user_id));
     assert.equal((await request(`admin/workforce/users/${member.user_id}`, "PUT", { role: "project_manager" })).status, 200); assert.ok(await models.ProjectManager.findOne({ where: { user_id: member.user_id } }));
     assert.equal((await request(`admin/workforce/users/${member.user_id}`, "PUT", { role_id: role.role_id, is_active: false })).status, 200);
@@ -288,6 +288,13 @@ if (!url) {
     for (const action of ["receipt_verified", "paid"]) assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)).status, 409, `${action} before approval`);
     const together = await Promise.all(["approved", "rejected"].map((action) => request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)));
     assert.deepEqual(together.map((row) => row.status).sort(), [200, 409], "two decisions at once: only one counts");
+    // Someone else's decision is saved after this request has read the row but before it saves its own.
+    for (const [type, row] of [["leave", await models.LeaveRequest.create({ user_id: other.user_id, leave_type: "Annual", start_date: "2026-12-04", end_date: "2026-12-04" })], ["expense", await models.ExpenseClaim.create({ user_id: other.user_id, category: "Fuel", amount: 5, expense_date: "2026-11-21" })]]) {
+      const theirs = await db.transaction(); await row.update({ status: "rejected" }, { transaction: theirs });
+      const late = request(`staff/approvals/${type}/${row[row.constructor.primaryKeyAttribute]}`, "PUT", { action: "approved" }, approver);
+      await new Promise((resolve) => setTimeout(resolve, 700)); await theirs.commit();
+      const answer = await late; assert.equal(answer.status, 409, type); assert.match(answer.message, /Someone else has just updated/); assert.equal((await row.reload()).status, "rejected");
+    }
     const decided = (await fresh.reload()).status;
     assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action: decided === "approved" ? "rejected" : "approved" }, approver)).status, 409);
     const invoice = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 50 });

@@ -73,7 +73,7 @@ async function pick(actor, person) {
   const exact = people.filter((entry) => entry.name.toLowerCase() === wanted);
   const matches = exact.length ? exact : people.filter((entry) => entry.name.toLowerCase().includes(wanted));
   if (matches.length > 1) throw fail(`More than one person matches: ${matches.slice(0, 5).map((entry) => entry.name).join(', ')}. Which one?`);
-  if (!matches.length) throw fail(`"${person}" isn't someone whose attendance you can see. You can see your own, your direct reports' and, as an HR admin, anyone's in the organization.`);
+  if (!matches.length) throw fail(`"${person}" isn't someone whose attendance you can see. You can see your own, your direct reports' and, if you administer HR, anyone's in the organization.`);
   return { ...matches[0], self: matches[0].id === actor.user_id };
 }
 
@@ -97,7 +97,7 @@ async function check(actor, { person, everyone, month } = {}) {
   if (everyone) {
     const { admin, people } = await reachable(actor);
     const others = people.filter((entry) => entry.id !== actor.user_id);
-    if (!others.length) throw fail(admin ? 'Nobody else is active in this organization.' : 'Only HR admins and people with direct reports can check everyone. You can check your own attendance.');
+    if (!others.length) throw fail(admin ? 'Nobody else is active in this organization.' : 'Only people who administer HR or have direct reports can check everyone. You can check your own attendance.');
     const data = await records(others.map((entry) => entry.id), when);
     const reviews = others.map((entry) => {
       const rows = data.rows.filter((row) => row.user_id === entry.id);
