@@ -147,10 +147,11 @@ else {
     const make = async (slug) => {
       const org = await models.Organization.create({ slug, name: slug }), roles = {};
       for (const key of ['super_admin', 'admin', 'staff', 'talent']) roles[key] = await models.Role.create({ organization_id: org.organization_id, role_key: key, name: key, is_system: true });
-      const add = async (name, role, { department, status = 'active', attendance, day = today } = {}) => {
+      const add = async (name, role, { department, status = 'active', attendance, day = today, old = false } = {}) => {
         const user = await models.User.create({ email: `${name}@${slug}.test`, first_name: name, role_id: roles[role].role_id });
         const membership = await models.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id, membership_role: 'member', status });
         await models.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: user.user_id, role_id: roles[role].role_id, department_id: department?.department_id, job_title: `${name} title` });
+        if (old) await models.User.update({ created_at: new Date('2020-01-01') }, { where: { user_id: user.user_id }, silent: true });
         if (attendance) await models.Attendance.create({ organization_id: org.organization_id, user_id: user.user_id, work_date: day, clock_in: new Date(), status: attendance });
         return user;
       };
@@ -162,7 +163,7 @@ else {
     await home.add('manager', 'admin', { attendance: 'late' });
     await home.add('seller', 'staff', { department: sales, attendance: 'completed' });
     await home.add('absentee', 'staff', { department: sales, attendance: 'absent' });
-    await home.add('earlier', 'staff', { department: sales, attendance: 'present', day: yesterday });
+    await home.add('earlier', 'staff', { department: sales, attendance: 'present', day: yesterday, old: true }); // an old account that joined last
     await home.add('leaver', 'staff', { department: sales, status: 'suspended' });
     await home.add('candidate', 'talent');
     await away.add('outsider', 'staff', { attendance: 'present' });
@@ -183,6 +184,12 @@ else {
     assert.deepEqual(applications, { pending: 2, in_progress: 2, accepted: 1, rejected: 1 });
     assert.equal(statistics.totalApplications, 6); assert.equal(statistics.newApplicationsThisMonth, 6); assert.equal(statistics.totalJobs, 2); assert.equal(statistics.openJobs, 1);
     assert.equal(recentActivity.recentJobs.length, 2);
+    const usage = require('../services/billing/subscriptions'), { requireAccess } = usage;
+    usage.requireAccess = async (id, product, { feature } = {}) => { if (['hr.recruitment', 'hr.projects'].includes(feature)) throw Object.assign(new Error('Not in the plan'), { status: 403, code: 'FEATURE_NOT_ENTITLED' }); };
+    try {
+      const limited = await request('/admin/dashboard', home.org, {}, boss); assert.equal(limited.status, 200, JSON.stringify(limited.body));
+      assert.equal(limited.body.data.people.present, 2); assert.equal(limited.body.data.applications, null); assert.equal(limited.body.data.statistics.totalJobs, null); assert.equal(limited.body.data.statistics.totalProjects, null); assert.deepEqual(limited.body.data.recentActivity, { recentTalents: [], recentJobs: [], recentProjects: [] });
+    } finally { usage.requireAccess = requireAccess; }
     const empty = await models.Organization.create({ slug: 'dash-empty', name: 'Empty' });
     const role = await models.Role.create({ organization_id: empty.organization_id, role_key: 'super_admin', name: 'Super Admin', is_system: true });
     const membership = await models.OrganizationMembership.create({ organization_id: empty.organization_id, user_id: boss.user_id, membership_role: 'owner' });

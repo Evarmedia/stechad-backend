@@ -22,6 +22,7 @@ const {
   Role,
   Notification,
 } = require("../services/hrModels");
+const { HRProfile } = require("../models");
 const { Op, fn, col, where } = require("sequelize");
 const { notOwnedBy } = require("../utils/approvalQueue");
 const sendEmail = require("../utils/sendEmail");
@@ -63,16 +64,20 @@ const presentToday = async () => new Set((await Attendance.findAll({
 })).map((entry) => entry.user_id));
 
 // The People page's directory in figures: no super admins or talents. Only active people are expected to clock in.
-async function peopleOverview() {
-  const [people, present] = await Promise.all([
+async function peopleOverview(organizationId) {
+  const [people, present, profiles] = await Promise.all([
     User.findAll({
       where: directoryWhere(true),
-      order: [["created_at", "DESC"]],
       attributes: ["user_id", "first_name", "last_name", "email", "employee_id", "job_title", "department_id", "is_active", "created_at"],
       include: [ROLE_INCLUDE, { model: Department, as: "department", attributes: ["department_id", "name"] }],
     }),
     presentToday(),
+    organizationId ? HRProfile.findAll({ where: { organization_id: organizationId }, attributes: ["user_id", "created_at"], raw: true }) : [],
   ]);
+  // An account can be older than its place in this organization, so the HR profile says when someone joined.
+  const joined = new Map(profiles.map((profile) => [profile.user_id, profile.created_at]));
+  const joinedAt = (person) => joined.get(person.user_id) || person.created_at;
+  people.sort((x, y) => joinedAt(y) - joinedAt(x));
   const active = people.filter((person) => person.is_active);
   const departments = new Map();
   for (const person of active) {
@@ -96,10 +101,16 @@ async function peopleOverview() {
       job_title: person.job_title,
       department: person.department?.name || "Unassigned",
       present: present.has(person.user_id),
-      joined_at: person.created_at,
+      joined_at: joinedAt(person),
     })),
   };
 }
+
+// Recruitment and projects can be outside the plan. The rest of the dashboard still loads without them.
+const ifInPlan = (query, otherwise = null) => query.catch((error) => {
+  if (error.code === "FEATURE_NOT_ENTITLED") return otherwise;
+  throw error;
+});
 
 // Get admin dashboard overview
 const getDashboard = async (req, res) => {
@@ -109,9 +120,9 @@ const getDashboard = async (req, res) => {
     const softDeletedUsers = await User.count({ paranoid: false, where: { deleted_at: { [Op.ne]: null } } });
     const totalTalents = await Talent.count({ include: [{ model: User, as: "user", required: true }] });
     const totalProjectManagers = await ProjectManager.count({ include: [{ model: User, as: "user", required: true }] });
-    const totalJobs = await Job.count();
-    const totalApplications = await Application.count();
-    const totalProjects = await Project.count();
+    const totalJobs = await ifInPlan(Job.count());
+    const totalApplications = await ifInPlan(Application.count());
+    const totalProjects = await ifInPlan(Project.count());
 
     // Get recent activity
     const recentTalents = await Talent.findAll({
@@ -135,7 +146,7 @@ const getDashboard = async (req, res) => {
       ],
     });
 
-    const recentJobs = await Job.findAll({
+    const recentJobs = await ifInPlan(Job.findAll({
       limit: 5,
       order: [["created_at", "DESC"]],
       include: [
@@ -145,12 +156,12 @@ const getDashboard = async (req, res) => {
           attributes: ["first_name", "last_name"],
         },
       ],
-    });
+    }), []);
 
-    const recentProjects = await Project.findAll({
+    const recentProjects = await ifInPlan(Project.findAll({
       limit: 3,
       order: [["created_at", "DESC"]],
-    });
+    }), []);
 
     // Get growth metrics (last 30 days)
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -159,21 +170,21 @@ const getDashboard = async (req, res) => {
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
     });
 
-    const newJobsThisMonth = await Job.count({
+    const newJobsThisMonth = await ifInPlan(Job.count({
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
-    });
+    }));
 
     const [openJobs, newApplicationsThisMonth, byStatus, people] = await Promise.all([
-      Job.count({ where: { status: "active" } }),
-      Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } }),
-      Application.count({ group: ["status"] }),
-      peopleOverview(),
+      ifInPlan(Job.count({ where: { status: "active" } })),
+      ifInPlan(Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } })),
+      ifInPlan(Application.count({ group: ["status"] })),
+      peopleOverview(req.tenant?.organizationId),
     ]);
     const applicationsIn = (...statuses) => byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + Number(row.count), 0);
 
     const dashboardData = {
       people,
-      applications: {
+      applications: byStatus && {
         pending: applicationsIn("pending"),
         in_progress: applicationsIn("reviewed", "shortlisted"),
         accepted: applicationsIn("accepted"),
