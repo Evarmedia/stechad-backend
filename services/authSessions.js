@@ -90,6 +90,7 @@ async function lockManagedCredential(candidate, transaction) {
   const user = initial && await User.unscoped().findByPk(initial.user_id, { transaction, lock: transaction.LOCK.UPDATE });
   if (!user) throw fail();
   const session = await AuthSession.findByPk(candidate.session_id, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!session) throw fail(); // cleared from the history since the first read
   validIdentity(user, session);
   const credential = await AuthRefreshToken.findByPk(candidate.token_hash, { transaction, lock: transaction.LOCK.UPDATE });
   if (session.revoked_at || new Date(session.expires_at) <= new Date() || new Date(credential.expires_at) <= new Date()) throw fail();
