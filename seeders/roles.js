@@ -6,7 +6,7 @@ const { Role } = require("../models");
 const SYSTEM_ROLES = Object.freeze([
   { role_key: "super_admin", name: "Super Admin", description: "Full HR administration access within this organization." },
   { role_key: "admin", name: "Admin", description: "HR and workforce administration access within this organization." },
-  { role_key: "project_manager", name: "Project Manager", description: "Project, hiring, team, and delivery management access." },
+  { role_key: "project_manager", name: "Manager", description: "Project, hiring, team, and delivery management access." },
   { role_key: "talent", name: "Talent", description: "Engineering talent profile and project delivery access." },
   { role_key: "staff", name: "Staff", description: "Workforce self-service access." },
 ]);

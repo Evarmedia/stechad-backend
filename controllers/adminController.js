@@ -1187,7 +1187,7 @@ const getProjectManagers = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to get project managers",
+      message: "Failed to get the people who manage projects",
       error: error.message,
     });
   }
@@ -1340,12 +1340,12 @@ const getProjectManagerDetails = async (req, res) => {
     if (!uuidValidate(project_managers_id)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid project manager ID format. It must be a valid UUID.",
+        message: "Invalid profile ID format. It must be a valid UUID.",
       });
     }
 
     const identity = await ProjectManager.findByPk(project_managers_id, { include: [{ model: User, as: "user", paranoid: false, attributes: ["user_id"] }] });
-    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Project manager not found" });
+    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Profile not found" });
 
     // Use the correct aliases in the include section
     const projectManager = await ProjectManager.findOne({
@@ -1369,7 +1369,7 @@ const getProjectManagerDetails = async (req, res) => {
     if (!projectManager || getRoleKey(projectManager.user) === "super_admin") {
       return res.status(404).json({
         success: false,
-        message: "Project manager not found",
+        message: "Profile not found",
       });
     }
 
@@ -1380,7 +1380,7 @@ const getProjectManagerDetails = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: "Failed to get project manager details",
+      message: "Failed to get profile details",
       error: error.message,
     });
   }

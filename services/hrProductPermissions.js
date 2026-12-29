@@ -14,7 +14,7 @@ const resources = {
 const capabilityLabels = {
   'hr.super_admin': 'Manage HR roles and protected settings',
   'hr.admin': 'HR administration (broad workspace access)',
-  'hr.project_manager': 'Project manager workspace (assigned projects)',
+  'hr.project_manager': 'Workspace for assigned projects',
   'hr.talent': 'Talent workspace and applications',
   'hr.staff': 'Staff self-service workspace',
   'hr.recruitment': 'Recruitment workspace',
@@ -51,5 +51,5 @@ function legacyRolePermissions(role, configured = [], personal = []) {
   }).map((entry) => entry.permission_key);
   return normalizeProductPermissions([...new Set([...(surfaces[known ? key : 'staff'] || []), ...(resources[known ? key : 'staff'] || []), ...granular, ...(!known ? role.permission_keys || [] : []), ...personal].map((value) => value === 'create_project' ? 'create_projects' : value))]);
 }
-const templateRoles = ['super_admin', 'admin', 'project_manager', 'talent', 'staff'].map((role_key) => ({ template_key: role_key, role_key, name: { super_admin: 'Super Admin', admin: 'Admin', project_manager: 'Project Manager', talent: 'Talent', staff: 'Staff' }[role_key], description: null, permission_keys: legacyRolePermissions(role_key) }));
+const templateRoles = ['super_admin', 'admin', 'project_manager', 'talent', 'staff'].map((role_key) => ({ template_key: role_key, role_key, name: { super_admin: 'Super Admin', admin: 'Admin', project_manager: 'Manager', talent: 'Talent', staff: 'Staff' }[role_key], description: null, permission_keys: legacyRolePermissions(role_key) }));
 module.exports = { catalog, isProtectedRole, normalizeProductPermissions, legacyRolePermissions, templateRoles };

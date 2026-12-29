@@ -126,4 +126,22 @@ else {
     assert.equal((await request(`/api/organizations/${orgB.organization_id}/join-code`, otherOwner, { enabled: false }, 'PATCH')).status, 200);
     const disabled = await join(requester, codeB); assert.equal(disabled.status, 404); assert.equal(disabled.body.code, 'JOIN_CODE_INVALID');
   });
+
+  test('renaming the manager role refreshes everyone in that organization, renaming another role only the people who hold it', async () => {
+    const events = require('../utils/events'), told = [], roles = {}, enforced = process.env.PRODUCT_ACCESS_ENFORCED;
+    process.env.PRODUCT_ACCESS_ENFORCED = 'false'; // these organizations have HR profiles but no activated product
+    for (const [org, key] of [[orgA, 'staff'], [orgA, 'project_manager'], [orgB, 'staff']]) roles[`${org.slug}:${key}`] = await models.Role.create({ organization_id: org.organization_id, role_key: key, name: `${key} at ${org.slug}` });
+    for (const [user, org] of [[member, orgA], [otherOwner, orgB]]) {
+      const membership = await models.OrganizationMembership.findOne({ where: { user_id: user.user_id, organization_id: org.organization_id } });
+      await models.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: user.user_id, role_id: roles[`${org.slug}:staff`].role_id });
+    }
+    events.setRealtime({ to: (room) => ({ emit: (event) => { if (event === 'account_updated') told.push(room); } }) });
+    // Events are sent after the commit, so wait a moment for them.
+    const rename = async (role, values) => { told.length = 0; await role.update(values, { audit: false }); await new Promise((resolve) => setTimeout(resolve, 200)); return [...told]; };
+    try {
+      assert.deepEqual(await rename(roles['join-a:project_manager'], { name: 'Team Lead' }), [events.userRoom(member.user_id, orgA.organization_id)]);
+      assert.deepEqual(await rename(roles['join-a:project_manager'], { description: 'Leads a team' }), [], 'nobody holds it');
+      assert.deepEqual(await rename(roles['join-b:staff'], { name: 'Crew' }), [events.userRoom(otherOwner.user_id, orgB.organization_id)]);
+    } finally { events.setRealtime(undefined); if (enforced === undefined) delete process.env.PRODUCT_ACCESS_ENFORCED; else process.env.PRODUCT_ACCESS_ENFORCED = enforced; }
+  });
 }

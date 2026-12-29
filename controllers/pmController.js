@@ -29,7 +29,7 @@ const getDashboard = async (req, res) => {
     if (!projectManager) {
       return res.status(404).json({
         success: false,
-        message: "Project manager profile not found",
+        message: "Your project profile was not found",
       });
     }
 
@@ -231,7 +231,7 @@ const updateProfile = async (req, res) => {
     if (!projectManager) {
       return res.status(404).json({
         success: false,
-        message: "Project manager profile not found",
+        message: "Your project profile was not found",
       });
     }
 
@@ -445,7 +445,7 @@ const getPmProjects = async (req, res) => {
     if (!pm) {
       return res.status(404).json({
         success: false,
-        message: "Project manager profile not found",
+        message: "Your project profile was not found",
       });
     }
 

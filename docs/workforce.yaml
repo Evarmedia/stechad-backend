@@ -12,7 +12,7 @@ components:
       properties:
         role_id: { type: string, format: uuid }
         role_key: { type: string, pattern: '^[a-z][a-z0-9_]*$', example: project_manager }
-        name: { type: string, example: Project Manager }
+        name: { type: string, example: Manager }
         description: { type: string, nullable: true }
         is_system:
           type: boolean
@@ -332,7 +332,7 @@ paths:
     post:
       tags: [Workforce Admin]
       summary: Invite a workforce member
-      description: Reserves a unique employee ID using the configured EMPLOYEE_ID_PREFIX followed by four digits, persists a one-hour invitation, and sends the acceptance email. Allowed roles are Admin, Project Manager, and Staff.
+      description: Reserves a unique employee ID using the configured EMPLOYEE_ID_PREFIX followed by four digits, persists a one-hour invitation, and sends the acceptance email. Allowed roles are Admin, Manager, and Staff.
       requestBody:
         required: true
         content:
@@ -600,7 +600,7 @@ paths:
     put:
       tags: [Workforce Admin]
       summary: Update the workforce role permission matrix
-      description: Enables or disables a permission for Admin, Project Manager, or Staff. Super Admin remains enabled.
+      description: Enables or disables a permission for Admin, Manager, or Staff. Super Admin remains enabled.
       parameters:
         - in: path
           name: role_permission_id
@@ -755,7 +755,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get attendance history and monthly summary
-      description: Available to authenticated workforce roles, including Project Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets.
+      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets.
       responses:
         '200':
           description: Attendance data retrieved successfully.
@@ -766,7 +766,7 @@ paths:
     post:
       tags: [Staff]
       summary: Clock in for the current workforce day
-      description: Creates today's attendance entry for the authenticated workforce user. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the Project Manager dashboard clock widget.
+      description: Creates today's attendance entry for the authenticated workforce user. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the Manager dashboard clock widget.
       requestBody:
         required: false
         content:
@@ -780,7 +780,7 @@ paths:
     post:
       tags: [Staff]
       summary: Clock out and submit the daily work summary
-      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. This endpoint also powers the Project Manager dashboard clock widget.
+      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. This endpoint also powers the Manager dashboard clock widget.
       requestBody:
         required: true
         content:

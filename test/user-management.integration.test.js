@@ -279,6 +279,17 @@ if (!url) {
     assert.equal((await Notification.findOne({ where: { user_id: approver.user_id, title: "Expense approved for receipt verification" }, order: [["created_at", "DESC"]] })).action_url, "/approvals");
     assert.equal((await request(`staff/approvals/expense/${claim.expense_claim_id}`, "PUT", { action: "receipt_verified" }, approver)).status, 200);
     await claim.reload(); assert.equal(claim.accounts_verified_by, approver.user_id);
+    for (const action of ["approved", "rejected", "receipt_verified"]) {
+      const again = await request(`staff/approvals/expense/${claim.expense_claim_id}`, "PUT", { action }, approver);
+      assert.equal(again.status, 409, action); assert.match(again.message, /already receipt verified/);
+    }
+    assert.equal((await claim.reload()).status, "receipt_verified");
+    const fresh = await models.ExpenseClaim.create({ user_id: other.user_id, category: "Meals", amount: 10, expense_date: "2026-11-20" });
+    for (const action of ["receipt_verified", "paid"]) assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)).status, 409, `${action} before approval`);
+    const together = await Promise.all(["approved", "rejected"].map((action) => request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)));
+    assert.deepEqual(together.map((row) => row.status).sort(), [200, 409], "two decisions at once: only one counts");
+    const decided = (await fresh.reload()).status;
+    assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action: decided === "approved" ? "rejected" : "approved" }, approver)).status, 409);
     const invoice = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 50 });
     assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "accounts_approved" }, approver)).status, 409);
     assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "approved" }, approver)).status, 200);

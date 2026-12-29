@@ -113,8 +113,10 @@ function installAuditing(models) {
     });
   });
   models.Role.addHook("afterUpdate", async (role, options) => {
+    // Everyone's screens show the manager role's name, not only the people who hold it.
+    const everyone = role.role_key === "project_manager" && role.changed("name");
     const users = role.organization_id
-      ? await models.HRProfile.findAll({ where: { role_id: role.role_id, organization_id: role.organization_id }, attributes: ['user_id'], transaction: options.transaction })
+      ? await models.HRProfile.findAll({ where: { ...(everyone ? {} : { role_id: role.role_id }), organization_id: role.organization_id }, attributes: ['user_id'], transaction: options.transaction })
       : await models.User.findAll({ where: { role_id: role.role_id }, attributes: ["user_id"], transaction: options.transaction });
     const { afterCommit, emitUser } = require("./events");
     afterCommit(options.transaction, async () => { for (const user of users) await require('./events').emitToUser(require('./events').getRealtime(), user.user_id, 'account_updated', {}, role.organization_id); });

@@ -423,7 +423,7 @@ const getProjectInvoices = async (req, res) => {
         .json({
           success: false,
           message:
-            "Project invoice summaries are only available to project managers",
+            "Your role does not include project invoice summaries",
         });
     const manager = await ProjectManager.findOne({
       where: { user_id: req.user.user_id },
@@ -431,7 +431,7 @@ const getProjectInvoices = async (req, res) => {
     if (!manager)
       return res
         .status(404)
-        .json({ success: false, message: "Project manager profile not found" });
+        .json({ success: false, message: "Your project profile was not found" });
     const [projects, invoices] = await Promise.all([
       Project.findAll({
         where: {
@@ -487,7 +487,7 @@ const getCompletedProjectsForInvoice = async (req, res) => {
         .json({
           success: false,
           message:
-            "Completed project billing is only available to project managers",
+            "Your role does not include billing for completed projects",
         });
     }
 
@@ -497,7 +497,7 @@ const getCompletedProjectsForInvoice = async (req, res) => {
     if (!manager)
       return res
         .status(404)
-        .json({ success: false, message: "Project manager profile not found" });
+        .json({ success: false, message: "Your project profile was not found" });
 
     const projects = await Project.findAll({
       where: {
@@ -535,7 +535,7 @@ const submitProjectInvoice = async (req, res) => {
         .status(403)
         .json({
           success: false,
-          message: "Only project managers can submit project invoices",
+          message: "Your role does not include submitting project invoices",
         });
     const {
       project_id,

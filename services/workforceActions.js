@@ -16,6 +16,9 @@ const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/k
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
 const zohoService = require("../utils/zohoService");
 
+// What an expense claim must be before each decision, so a decided claim can't be decided again.
+const EXPENSE_FROM = { approved: ["pending"], rejected: ["pending"], receipt_verified: ["approved"], paid: ["approved", "receipt_verified"] };
+
 const fail = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 
 const titleCase = (value = "") =>
@@ -372,6 +375,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   if (!record) throw fail(404, "Approval request not found");
   if ((type === "invoice" ? record.submitted_by : record.user_id) === actor.user_id) throw fail(403, "Someone else must review your own request");
   if (type === "leave" && record.status !== "pending") throw fail(409, `This leave request has already been ${record.status}`); // e.g. an old assistant card after someone else decided
+  if (type === "expense" && !EXPENSE_FROM[action].includes(record.status)) throw fail(409, record.status === "pending" ? "An expense claim must be approved first" : `This expense claim is already ${record.status.replace("_", " ")}`);
   if (type === "invoice" && (record.status === "paid" || (record.status === "accounts_approved" && action !== "paid"))) throw fail(409, "This invoice has already completed accounts approval");
   if (type === "invoice" && action === "accounts_approved" && record.status !== "approved") throw fail(409, "An invoice must be approved before accounts approval");
   const updates = { status: action };
@@ -386,7 +390,12 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   }
   if (["approved", "rejected", "disputed"].includes(action)) Object.assign(updates, { reviewed_by: actor.user_id, reviewed_at: new Date(), review_notes: notes || null });
   if (type === "expense" && action === "receipt_verified") Object.assign(updates, { accounts_verified_by: actor.user_id, accounts_verified_at: new Date() });
-  await record.update(updates);
+  await sequelize.transaction(async (transaction) => {
+    // Someone else may have decided since the read above: the row lock lets one decision through.
+    const current = await models[type].findOne({ where: { [idFields[type]]: requestId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (current?.status !== record.status) throw fail(409, "Someone else has just updated this request. Reload to see the latest.");
+    await record.update(updates, { transaction });
+  });
   if (type === "expense" && action === "approved") {
     await notifyPermissionHolders({ permissionKey: "verify_receipts", title: "Expense approved for receipt verification", message: `Expense claim ${record.expense_claim_id} is ready for accounts verification.`, actionUrl: "/approvals", metadata: { type, id: requestId, action } });
   }
