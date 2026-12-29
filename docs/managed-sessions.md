@@ -12,8 +12,9 @@ All security tables are global, are excluded from tenant ownership/backfill and 
 
 ## HTTP contract
 
-- `GET /api/auth/sessions` returns `data.current_session_id` and up to 100 recent sessions with `session_id`, timestamps, `auth_method`, `user_agent` and `current`.
+- `GET /api/auth/sessions` returns `data.current_session_id` and the active sessions (up to 100) followed by the 20 most recently ended ones (signed out or expired), with `session_id`, timestamps, `auth_method`, `user_agent` and `current`.
 - `DELETE /api/auth/sessions/:sessionId` revokes an owned device; `data` contains `revoked` and `current_session`.
+- `DELETE /api/auth/sessions` permanently removes all of the caller's ended sessions, not only the 20 listed; `data.cleared` is the count. Active sessions are untouched. The identity audit log records `auth.session_history_cleared`.
 - `POST /api/auth/logout` revokes the current managed session. A legacy session has no device identity, so logout invalidates its account version.
 - `POST /api/auth/logout-all` invalidates all sessions and legacy tokens for that global identity.
 - `POST /api/auth/refresh-token` retains `{refresh_token}` input and `data.token`/`data.refreshToken` output, adding session metadata.
