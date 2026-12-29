@@ -727,6 +727,18 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Success' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /staff/approvals/disputed:
+    get:
+      tags: [Staff]
+      summary: Get disputed invoices
+      description: Requires approve_invoices and leaves out the caller's own. Items look like the approval queue's, with feedback, reviewed_by and reviewed_at from the dispute. Approve one with the endpoint below.
+      responses:
+        '200':
+          description: Disputed invoices retrieved successfully.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Success' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /staff/approvals/{type}/{request_id}:
     put:
       tags: [Staff]
