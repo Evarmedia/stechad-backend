@@ -36,6 +36,7 @@ const crypto = require("crypto");
 const sequelize = require("../config/database");
 const zohoService = require("../utils/zohoService");
 const { reviewApproval } = require("../services/workforceActions");
+const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
@@ -55,6 +56,12 @@ const sanitizeKpiCriteria = (criteria) => {
     });
 };
 
+// Recruitment and projects can be outside the plan. The rest of the dashboard still loads without them.
+const ifInPlan = (query, otherwise = null) => query.catch((error) => {
+  if (error.code === "FEATURE_NOT_ENTITLED") return otherwise;
+  throw error;
+});
+
 // Get admin dashboard overview
 const getDashboard = async (req, res) => {
   try {
@@ -63,9 +70,9 @@ const getDashboard = async (req, res) => {
     const softDeletedUsers = await User.count({ paranoid: false, where: { deleted_at: { [Op.ne]: null } } });
     const totalTalents = await Talent.count({ include: [{ model: User, as: "user", required: true }] });
     const totalProjectManagers = await ProjectManager.count({ include: [{ model: User, as: "user", required: true }] });
-    const totalJobs = await Job.count();
-    const totalApplications = await Application.count();
-    const totalProjects = await Project.count();
+    const totalJobs = await ifInPlan(Job.count());
+    const totalApplications = await ifInPlan(Application.count());
+    const totalProjects = await ifInPlan(Project.count());
 
     // Get recent activity
     const recentTalents = await Talent.findAll({
@@ -89,7 +96,7 @@ const getDashboard = async (req, res) => {
       ],
     });
 
-    const recentJobs = await Job.findAll({
+    const recentJobs = await ifInPlan(Job.findAll({
       limit: 5,
       order: [["created_at", "DESC"]],
       include: [
@@ -99,12 +106,12 @@ const getDashboard = async (req, res) => {
           attributes: ["first_name", "last_name"],
         },
       ],
-    });
+    }), []);
 
-    const recentProjects = await Project.findAll({
+    const recentProjects = await ifInPlan(Project.findAll({
       limit: 3,
       order: [["created_at", "DESC"]],
-    });
+    }), []);
 
     // Get growth metrics (last 30 days)
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -113,11 +120,26 @@ const getDashboard = async (req, res) => {
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
     });
 
-    const newJobsThisMonth = await Job.count({
+    const newJobsThisMonth = await ifInPlan(Job.count({
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
-    });
+    }));
+
+    const [openJobs, newApplicationsThisMonth, byStatus, people] = await Promise.all([
+      ifInPlan(Job.count({ where: { status: "active" } })),
+      ifInPlan(Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } })),
+      ifInPlan(Application.count({ group: ["status"] })),
+      peopleOverview(),
+    ]);
+    const applicationsIn = (...statuses) => byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + Number(row.count), 0);
 
     const dashboardData = {
+      people,
+      applications: byStatus && {
+        pending: applicationsIn("pending"),
+        in_progress: applicationsIn("reviewed", "shortlisted"),
+        accepted: applicationsIn("accepted"),
+        rejected: applicationsIn("rejected"),
+      },
       statistics: {
         totalUsers,
         softDeletedUsers,
@@ -128,6 +150,8 @@ const getDashboard = async (req, res) => {
         totalProjects,
         newUsersThisMonth,
         newJobsThisMonth,
+        openJobs,
+        newApplicationsThisMonth,
       },
       recentActivity: {
         recentTalents,
@@ -282,9 +306,7 @@ const getWorkforce = async (req, res) => {
       Role.findAll({ where: { role_key: { [Op.notIn]: process.env.PRODUCT_ACCESS_ENFORCED === "true" ? ["talent"] : ["talent", "super_admin"] } }, order: [["name", "ASC"]] }),
     ]);
 
-    const today = new Date().toISOString().slice(0, 10);
-    const attendanceToday = await Attendance.findAll({ where: { work_date: today, status: { [Op.notIn]: ["absent", "cancelled"] } }, attributes: ["user_id"] });
-    const presentUserIds = new Set(attendanceToday.map((entry) => entry.user_id));
+    const presentUserIds = await presentToday();
     const staffDirectory = allUsers.map((user) => {
       const roleKey = getRoleKey(user);
       const browserLocation = user.location_sharing_enabled

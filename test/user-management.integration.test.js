@@ -246,6 +246,7 @@ if (!url) {
         const queue = await request("staff/approvals", "GET", undefined, user);
         assert.equal(queue.status, 200); assert.ok(ids.every((id) => queue.data.some((item) => item.id === id)));
         assert.ok(queue.data.every((item) => item.type === type));
+        for (const item of queue.data) assert.equal(item.item, type === "leave" ? `${item.title}: ${item.start_date} – ${item.end_date}` : `${item.title}: ${item.currency} ${item.amount.toFixed(2)}`);
         if (permission === "verify_receipts") assert.ok(queue.data.every((item) => item.actions.every((action) => action === "receipt_verified")));
         if (permission === "approve_expenses") assert.ok(queue.data.every((item) => !item.actions.includes("receipt_verified")));
         for (const path of ["workforce/management/users", "workforce/management/departments", "workforce/management/kpis"]) assert.equal((await request(path, "GET", undefined, user)).status, 403);
