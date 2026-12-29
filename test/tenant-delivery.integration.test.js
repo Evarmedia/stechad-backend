@@ -113,13 +113,4 @@ else {
     assert.equal((await request('/' + id + '/messages')).data.messages.length, 0);
     assert.equal(await models.ChatUserState.count({ where: { organization_id: orgA.organization_id } }), 0);
   });
-  test('another organization cannot invoke the legacy Zoho credentials', async (t) => {
-    for (const name of ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORGANIZATION_ID', 'ZOHO_DEFAULT_ITEM_ID']) process.env[name] = 'test-legacy-only';
-    const post = t.mock.method(require('axios'), 'post', async () => { throw new Error('Unexpected external credential use'); });
-    const result = await runWithTenant(bContext, () => require('../utils/zohoService').getOrganizationMetrics());
-    assert.deepEqual(result, { configured: false, organization: null });
-    assert.equal(post.mock.callCount(), 0);
-    await assert.rejects(runWithTenant(bContext, () => require('../utils/zohoService').syncProjectInvoice({ invoice_type: 'project' })), /not configured|organization/i);
-    assert.equal(post.mock.callCount(), 0);
-  });
 }

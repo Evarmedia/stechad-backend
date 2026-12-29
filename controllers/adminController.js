@@ -34,7 +34,6 @@ const { toTextArray } = require("../utils/helpers");
 const { formatUserResponse } = require("../modules/hr/identity");
 const crypto = require("crypto");
 const sequelize = require("../config/database");
-const zohoService = require("../utils/zohoService");
 const { reviewApproval } = require("../services/workforceActions");
 const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
@@ -394,32 +393,6 @@ const getWorkforce = async (req, res) => {
       ...invoiceItems,
     ];
 
-    const activeStaff = staffDirectory.filter((member) => member.status === "Active").length;
-    const latestKpiScores = kpis.map((kpi) => kpi.appraisals?.[0]?.overall_score).filter((score) => score !== undefined && score !== null).map(Number);
-    const avgKpi = latestKpiScores.length ? Math.round(latestKpiScores.reduce((sum, score) => sum + score, 0) / latestKpiScores.length) : 0;
-    const trackedStaff = staffDirectory.filter((member) => member.status === "Active" && member.roleKey !== "super_admin");
-    const presentWorkforce = trackedStaff.filter((member) => presentUserIds.has(member.id)).length;
-    const attendanceRate = trackedStaff.length ? Math.min(100, Math.round((presentWorkforce / trackedStaff.length) * 100)) : 0;
-    let zoho = { configured: false, organization: null };
-    if (zohoService.isConfigured()) {
-      try {
-        zoho = await zohoService.getOrganizationMetrics();
-      } catch (error) {
-        zoho = { configured: true, organization: null, error: error.message };
-      }
-    }
-    const zohoMetrics = zoho.organization ? [
-      { label: "Zoho organization", value: zoho.organization.name, delta: zoho.organization.currency_code || "Connected" },
-      { label: "Zoho invoices", value: String(zoho.invoiceCount || 0), delta: "First 200 current records" },
-      { label: "Zoho invoiced total", value: `${zoho.organization.currency_code || ""} ${Number(zoho.invoicedTotal || 0).toLocaleString()}`.trim(), delta: "Synced from Zoho Books" },
-      { label: "Zoho receivables", value: `${zoho.organization.currency_code || ""} ${Number(zoho.outstandingReceivables || 0).toLocaleString()}`.trim(), delta: "Outstanding balance" },
-    ] : [
-      { label: "Active workforce", value: String(activeStaff), delta: "Live platform data" },
-      { label: "Attendance today", value: `${attendanceRate}%`, delta: `${presentWorkforce} clocked in` },
-      { label: "Open approvals", value: String(approvalsQueue.length), delta: "Live workflow data" },
-      { label: "Average KPI score", value: `${avgKpi}%`, delta: `${latestKpiScores.length} scored assignments` },
-    ];
-
     return res.json({
       success: true,
       data: {
@@ -446,8 +419,6 @@ const getWorkforce = async (req, res) => {
             status: kpi.status,
           };
         }),
-        zohoMetrics,
-        zoho,
         permissions: permissions.map((permission) => ({
           id: permission.role_permission_id,
           key: permission.permission_key,

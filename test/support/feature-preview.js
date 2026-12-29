@@ -21,7 +21,6 @@ async function start() {
   await require("../../migrations/20261119090000-user-management").up(db.getQueryInterface(), Sequelize);
   await require("../../migrations/20261119110000-custom-role-permissions").up(db.getQueryInterface(), Sequelize);
   require("../../utils/audit").installAuditing(models);
-  require("../../utils/zohoService").isConfigured = () => false;
   const roles = {};
   for (const role_key of ["super_admin", "admin", "project_manager", "staff", "talent", "custom"]) roles[role_key] = await models.Role.create({ role_key, name: role_key.replaceAll("_", " "), is_system: role_key !== "custom" });
   const users = {};

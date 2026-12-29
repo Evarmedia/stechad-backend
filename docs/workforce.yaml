@@ -189,7 +189,7 @@ components:
       properties:
         action:
           type: string
-          enum: [approved, rejected, disputed, receipt_verified, accounts_approved, paid]
+          enum: [approved, rejected, disputed, receipt_verified, paid]
           description: Valid actions depend on the request type and its current workflow state.
         notes: { type: string, nullable: true }
     RolePermissionUpdate:
@@ -318,7 +318,7 @@ paths:
     get:
       tags: [Workforce Admin]
       summary: Get the workforce operations dashboard
-      description: Returns the staff directory, departments, open approval queue, holidays, KPI library, role-permission matrix, and Zoho or local workforce metrics.
+      description: Returns the staff directory, departments, open approval queue, holidays, KPI library, and role-permission matrix.
       responses:
         '200':
           description: Workforce operations data retrieved successfully.
@@ -911,7 +911,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ProjectInvoiceSubmissionRequest' }
       responses:
-        '201': { description: Project invoice summary submitted to accounts review. }
+        '201': { description: Project invoice summary submitted for approval. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

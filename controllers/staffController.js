@@ -85,7 +85,6 @@ const formatInvoice = (invoice) => ({
   type: invoice.invoice_type,
   status: titleCase(invoice.status),
   feedback: invoice.review_notes || "",
-  zohoInvoiceId: invoice.zoho_invoice_id,
   createdAt: invoice.created_at,
 });
 
@@ -606,7 +605,7 @@ const submitProjectInvoice = async (req, res) => {
       .status(201)
       .json({
         success: true,
-        message: "Project invoice summary submitted to accounts review",
+        message: "Project invoice summary submitted for approval",
         data: {
           ...formatInvoice(invoice),
           project: project.title,

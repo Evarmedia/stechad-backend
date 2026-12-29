@@ -298,10 +298,16 @@ if (!url) {
     const decided = (await fresh.reload()).status;
     assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action: decided === "approved" ? "rejected" : "approved" }, approver)).status, 409);
     const invoice = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 50 });
-    assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "accounts_approved" }, approver)).status, 409);
-    assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "approved" }, approver)).status, 200);
-    assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "accounts_approved" }, approver)).status, 200);
-    assert.equal((await request(`staff/approvals/invoice/${invoice.invoice_id}`, "PUT", { action: "disputed" }, approver)).status, 409);
+    const decide = async (row, action) => (await request(`staff/approvals/invoice/${row.invoice_id}`, "PUT", { action }, approver)).status;
+    const offered = async (row) => (await request("staff/approvals", "GET", undefined, approver)).data.find((item) => item.id === row.invoice_id)?.actions;
+    // Each step in order: what is asked, and whether the invoice's status allows it. The old second approval is gone.
+    for (const [action, expected] of [["accounts_approved", 400], ["paid", 409], ["approved", 200], ["approved", 409], ["disputed", 200], ["disputed", 409], ["paid", 409], ["approved", 200]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
+    assert.deepEqual(await offered(invoice), ["paid", "disputed"]);
+    for (const [action, expected] of [["paid", 200], ["paid", 409], ["approved", 409], ["disputed", 409]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
+    assert.equal(await offered(invoice), undefined);
+    const older = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "project", client_name: "Kora", period: "November", amount: 50, status: "accounts_approved" });
+    for (const [action, expected] of [["approved", 409], ["disputed", 409], ["paid", 200]]) assert.equal(await decide(older, action), expected, `${action} on an invoice from the old second approval`);
+    assert.equal((await invoice.reload()).status, "paid");
   });
 
   test("only the Super Admin is left out of personal attendance and expenses; admins clock in and claim like employees", async () => {

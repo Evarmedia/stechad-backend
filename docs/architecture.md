@@ -24,7 +24,6 @@ flowchart LR
     ORM --> DB[(PostgreSQL)]
     CT --> GCS[Google Cloud Storage]
     CT --> MAIL[SMTP email]
-    CT --> ZOHO[Zoho Books]
     CT --> GEO[Geoapify]
     E --> OAUTH[Google OAuth]
 ```
