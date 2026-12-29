@@ -22,7 +22,6 @@ const {
   Role,
   Notification,
 } = require("../services/hrModels");
-const { HRProfile } = require("../models");
 const { Op, fn, col, where } = require("sequelize");
 const { notOwnedBy } = require("../utils/approvalQueue");
 const sendEmail = require("../utils/sendEmail");
@@ -37,9 +36,9 @@ const crypto = require("crypto");
 const sequelize = require("../config/database");
 const zohoService = require("../utils/zohoService");
 const { reviewApproval } = require("../services/workforceActions");
+const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
-const { getWorkforceMoment } = require("../utils/attendanceScheduler");
 const { buildLocationLabel } = require("../utils/geoapify");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
 const { ROLE_INCLUDE, getRoleKey, findRoleByIdentifier, findRoleByKey, isWorkforceRole, directoryWhere, requireDirectoryTarget, personalFeaturePath } = require("../utils/roleUtils");
@@ -56,55 +55,6 @@ const sanitizeKpiCriteria = (criteria) => {
       return { id, title: String(criterion.title).trim() };
     });
 };
-
-// Everyone who clocked in on the current attendance day, the Lagos day clock-ins are saved under.
-const presentToday = async () => new Set((await Attendance.findAll({
-  where: { work_date: getWorkforceMoment().format("YYYY-MM-DD"), status: { [Op.notIn]: ["absent", "cancelled"] } },
-  attributes: ["user_id"],
-})).map((entry) => entry.user_id));
-
-// The People page's directory in figures: no super admins or talents. Only active people are expected to clock in.
-async function peopleOverview(organizationId) {
-  const [people, present, profiles] = await Promise.all([
-    User.findAll({
-      where: directoryWhere(true),
-      attributes: ["user_id", "first_name", "last_name", "email", "employee_id", "job_title", "department_id", "is_active", "created_at"],
-      include: [ROLE_INCLUDE, { model: Department, as: "department", attributes: ["department_id", "name"] }],
-    }),
-    presentToday(),
-    organizationId ? HRProfile.findAll({ where: { organization_id: organizationId }, attributes: ["user_id", "created_at"], raw: true }) : [],
-  ]);
-  // An account can be older than its place in this organization, so the HR profile says when someone joined.
-  const joined = new Map(profiles.map((profile) => [profile.user_id, profile.created_at]));
-  const joinedAt = (person) => joined.get(person.user_id) || person.created_at;
-  people.sort((x, y) => joinedAt(y) - joinedAt(x));
-  const active = people.filter((person) => person.is_active);
-  const departments = new Map();
-  for (const person of active) {
-    const name = person.department?.name || "Unassigned";
-    const row = departments.get(name) || { name, total: 0, present: 0 };
-    row.total += 1;
-    if (present.has(person.user_id)) row.present += 1;
-    departments.set(name, row);
-  }
-  const rows = [...departments.values()].sort((x, y) => y.total - x.total || x.name.localeCompare(y.name));
-  return {
-    total: people.length,
-    inactive: people.length - active.length,
-    active: active.length,
-    present: rows.reduce((sum, row) => sum + row.present, 0),
-    departments: rows,
-    newest: active.slice(0, 4).map((person) => ({
-      id: person.user_id,
-      name: `${person.first_name || ""} ${person.last_name || ""}`.trim() || person.email,
-      employee_id: person.employee_id,
-      job_title: person.job_title,
-      department: person.department?.name || "Unassigned",
-      present: present.has(person.user_id),
-      joined_at: joinedAt(person),
-    })),
-  };
-}
 
 // Recruitment and projects can be outside the plan. The rest of the dashboard still loads without them.
 const ifInPlan = (query, otherwise = null) => query.catch((error) => {
@@ -178,7 +128,7 @@ const getDashboard = async (req, res) => {
       ifInPlan(Job.count({ where: { status: "active" } })),
       ifInPlan(Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } })),
       ifInPlan(Application.count({ group: ["status"] })),
-      peopleOverview(req.tenant?.organizationId),
+      peopleOverview(),
     ]);
     const applicationsIn = (...statuses) => byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + Number(row.count), 0);
 
