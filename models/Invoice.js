@@ -29,6 +29,7 @@ Invoice.init(
     review_notes: { type: DataTypes.TEXT, allowNull: true },
     reviewed_by: { type: DataTypes.UUID, allowNull: true },
     reviewed_at: { type: DataTypes.DATE, allowNull: true },
+    // Zoho is no longer connected; these keep the numbers of invoices it already has.
     zoho_invoice_id: { type: DataTypes.STRING, allowNull: true },
     zoho_synced_at: { type: DataTypes.DATE, allowNull: true },
     created_at: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },

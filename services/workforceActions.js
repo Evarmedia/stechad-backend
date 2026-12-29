@@ -14,18 +14,12 @@ const { getWorkforceMoment, isAttendanceDayClosed, reconcileUnclosedAttendance, 
 const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
-const zohoService = require("../utils/zohoService");
 
 // What an expense claim must be before each decision, so a decided claim can't be decided again.
 const EXPENSE_FROM = { approved: ["pending"], rejected: ["pending"], receipt_verified: ["approved"], paid: ["approved", "receipt_verified"] };
 // The same for an invoice. An approved one can still be disputed, and a disputed one approved once it is settled.
-const INVOICE_FROM = { approved: ["pending", "disputed"], disputed: ["pending", "approved"], accounts_approved: ["approved"], paid: ["approved", "accounts_approved"] };
-// Longer than a Zoho sync can take (its requests time out after 55 seconds together), so a claim left by a crash frees itself.
-const ZOHO_CLAIM_MS = 2 * 60 * 1000;
-// A sync that has started but not finished: the time is set, the Zoho invoice isn't.
-const syncingToZoho = (invoice) => Boolean(!invoice.zoho_invoice_id && invoice.zoho_synced_at && Date.now() - new Date(invoice.zoho_synced_at) < ZOHO_CLAIM_MS);
-
-const CHANGED = "Someone else has just updated this request. Reload to see the latest.";
+// "accounts_approved" is a second approval that no longer exists; invoices that had it can still be marked paid.
+const INVOICE_FROM = { approved: ["pending", "disputed"], disputed: ["pending", "approved"], paid: ["approved", "accounts_approved"] };
 
 const fail = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 
@@ -370,14 +364,14 @@ async function approvalQueue(actor) {
       return { id: row.expense_claim_id, type: "expense", owner: ownerName(row.claimant), item: `${row.category}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.category, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["receipt_verified"] : ["approved", "rejected"], receipt_url: receiptUrl, description: row.description || null, receipt_name: row.receipt_original_name || null };
     }))));
   if (canInvoices) queries.push(Invoice.findAll({ where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("submitted_by", actor.user_id) }, include: [{ ...person, as: "submitter" }], order: [["created_at", "ASC"]] })
-    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.invoice_number, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["accounts_approved"] : ["approved", "disputed"], description: row.notes || null }))));
+    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.invoice_number, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["paid", "disputed"] : ["approved", "disputed"], description: row.notes || null }))));
   return (await Promise.all(queries)).flat();
 }
 
 async function reviewApproval(actor, type, requestId, { action, notes = "" } = {}) {
   const models = { leave: LeaveRequest, expense: ExpenseClaim, invoice: Invoice };
   const idFields = { leave: "leave_request_id", expense: "expense_claim_id", invoice: "invoice_id" };
-  const allowedActions = { leave: ["approved", "rejected"], expense: ["approved", "rejected", "receipt_verified", "paid"], invoice: ["approved", "disputed", "accounts_approved", "paid"] };
+  const allowedActions = { leave: ["approved", "rejected"], expense: ["approved", "rejected", "receipt_verified", "paid"], invoice: ["approved", "disputed", "paid"] };
   if (!models[type] || !allowedActions[type].includes(action)) throw fail(400, "Invalid approval type or action");
   const record = await models[type].findOne({ where: { [idFields[type]]: requestId } });
   if (!record) throw fail(404, "Approval request not found");
@@ -386,31 +380,13 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
   if (type === "expense" && !EXPENSE_FROM[action].includes(record.status)) throw fail(409, record.status === "pending" ? "An expense claim must be approved first" : `This expense claim is already ${record.status.replace("_", " ")}`);
   if (type === "invoice" && !INVOICE_FROM[action].includes(record.status)) throw fail(409, record.status === "pending" ? "An invoice must be approved first" : `This invoice is already ${record.status.replace("_", " ")}`);
   const updates = { status: action };
-  let claimedAt = null;
-  if (type === "invoice" && action === "accounts_approved" && record.invoice_type === "project" && !record.zoho_invoice_id) {
-    // Claim the invoice before calling Zoho, so two accounts approvals can't both create one there. Not a row lock: that would hold a database connection for the whole call.
-    claimedAt = new Date();
-    const [claimed] = await Invoice.update({ zoho_synced_at: claimedAt }, { where: { invoice_id: requestId, status: "approved", zoho_invoice_id: null, zoho_synced_at: { [Op.or]: [null, { [Op.lt]: new Date(claimedAt - ZOHO_CLAIM_MS) }] } }, hooks: false }); // no audit entry: the approval itself is logged
-    if (!claimed) throw fail(409, CHANGED);
-    try {
-      const zohoInvoice = await zohoService.syncProjectInvoice(record);
-      updates.zoho_invoice_id = String(zohoInvoice.invoice_id);
-      updates.zoho_synced_at = new Date();
-    } catch (zohoError) {
-      await Invoice.update({ zoho_synced_at: null }, { where: { invoice_id: requestId, zoho_invoice_id: null, zoho_synced_at: claimedAt }, hooks: false });
-      throw fail(zohoError.code === "ZOHO_NOT_CONFIGURED" ? 409 : 502, "Zoho invoice sync failed; the accounts approval was not finalized", { detail: zohoError.message });
-    }
-  }
   if (["approved", "rejected", "disputed"].includes(action)) Object.assign(updates, { reviewed_by: actor.user_id, reviewed_at: new Date(), review_notes: notes || null });
   if (type === "expense" && action === "receipt_verified") Object.assign(updates, { accounts_verified_by: actor.user_id, accounts_verified_at: new Date() });
   await sequelize.transaction(async (transaction) => {
     // Someone else may have decided since the read above: the row lock lets one decision through.
     const current = await models[type].findOne({ where: { [idFields[type]]: requestId }, transaction, lock: transaction.LOCK.UPDATE });
-    if (current?.status !== record.status || (type === "invoice" && !claimedAt && syncingToZoho(current))) throw fail(409, CHANGED);
+    if (current?.status !== record.status) throw fail(409, "Someone else has just updated this request. Reload to see the latest.");
     await record.update(updates, { transaction });
-  }).catch((error) => {
-    if (claimedAt) console.error(`Zoho invoice ${updates.zoho_invoice_id} was created for ${record.invoice_number}, but the approval was not saved. Check Zoho before approving again.`);
-    throw error;
   });
   if (type === "expense" && action === "approved") {
     await notifyPermissionHolders({ permissionKey: "verify_receipts", title: "Expense approved for receipt verification", message: `Expense claim ${record.expense_claim_id} is ready for accounts verification.`, actionUrl: "/approvals", metadata: { type, id: requestId, action } });
@@ -419,7 +395,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
     user_id: type === "invoice" ? record.submitted_by : record.user_id,
     title: `${type.charAt(0).toUpperCase() + type.slice(1)} update`,
     message: `Your ${type} request is now ${action.replace("_", " ")}.${notes ? ` ${notes}` : ""}`,
-    type: ["approved", "receipt_verified", "accounts_approved", "paid"].includes(action) ? "success" : "warning",
+    type: ["approved", "receipt_verified", "paid"].includes(action) ? "success" : "warning",
     action_url: type === "leave" ? "/dashboard/staff/leave" : type === "expense" ? "/dashboard/staff/expenses" : "/dashboard/staff/invoices",
     metadata: { type, id: requestId, action },
   });

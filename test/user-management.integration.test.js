@@ -299,30 +299,15 @@ if (!url) {
     assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action: decided === "approved" ? "rejected" : "approved" }, approver)).status, 409);
     const invoice = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "staff", period: "November", amount: 50 });
     const decide = async (row, action) => (await request(`staff/approvals/invoice/${row.invoice_id}`, "PUT", { action }, approver)).status;
-    // Each step in order: what is asked, and whether the invoice's status allows it.
-    for (const [action, expected] of [["accounts_approved", 409], ["paid", 409], ["approved", 200], ["approved", 409], ["disputed", 200], ["disputed", 409], ["accounts_approved", 409], ["paid", 409], ["approved", 200], ["accounts_approved", 200], ["accounts_approved", 409], ["approved", 409], ["disputed", 409], ["paid", 200], ["paid", 409], ["approved", 409], ["disputed", 409]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
+    const offered = async (row) => (await request("staff/approvals", "GET", undefined, approver)).data.find((item) => item.id === row.invoice_id)?.actions;
+    // Each step in order: what is asked, and whether the invoice's status allows it. The old second approval is gone.
+    for (const [action, expected] of [["accounts_approved", 400], ["paid", 409], ["approved", 200], ["approved", 409], ["disputed", 200], ["disputed", 409], ["paid", 409], ["approved", 200]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
+    assert.deepEqual(await offered(invoice), ["paid", "disputed"]);
+    for (const [action, expected] of [["paid", 200], ["paid", 409], ["approved", 409], ["disputed", 409]]) assert.equal(await decide(invoice, action), expected, `${action} when ${(await invoice.reload()).status}`);
+    assert.equal(await offered(invoice), undefined);
+    const older = await models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "project", client_name: "Kora", period: "November", amount: 50, status: "accounts_approved" });
+    for (const [action, expected] of [["approved", 409], ["disputed", 409], ["paid", 200]]) assert.equal(await decide(older, action), expected, `${action} on an invoice from the old second approval`);
     assert.equal((await invoice.reload()).status, "paid");
-  });
-
-  test("two accounts approvals at once make one Zoho invoice, and nothing else is decided while it is being made", { timeout: 60000 }, async (t) => {
-    const zoho = require("../utils/zohoService"); let calls = 0, answer;
-    t.mock.method(zoho, "syncProjectInvoice", () => { calls += 1; return new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
-    const decide = (row, action) => request(`staff/approvals/invoice/${row.invoice_id}`, "PUT", { action }, superAdmin);
-    const project = () => models.Invoice.create({ submitted_by: other.user_id, invoice_number: randomUUID(), invoice_type: "project", client_name: "Kora", period: "November", amount: 50, status: "approved" });
-    const started = async (count) => { for (let i = 0; i < 200 && calls < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 20)); assert.equal(calls, count); };
-    const row = await project();
-    const first = decide(row, "accounts_approved"); await started(1);
-    for (const action of ["accounts_approved", "disputed", "paid"]) { const late = await decide(row, action); assert.equal(late.status, 409, action); assert.match(late.message, /Someone else has just updated/); }
-    answer.resolve({ invoice_id: "zoho-1" });
-    assert.equal((await first).status, 200); await row.reload(); assert.equal(calls, 1); assert.equal(row.status, "accounts_approved"); assert.equal(row.zoho_invoice_id, "zoho-1");
-    // A failed sync lets go of the invoice at once.
-    const failing = await project(); const failed = decide(failing, "accounts_approved"); await started(2);
-    answer.reject(new Error("Zoho is down")); assert.equal((await failed).status, 502);
-    await failing.reload(); assert.equal(failing.status, "approved"); assert.equal(failing.zoho_synced_at, null);
-    // A claim left behind by a crash runs out.
-    await failing.update({ zoho_synced_at: new Date(Date.now() - 60 * 1000) }); assert.equal((await decide(failing, "accounts_approved")).status, 409); assert.equal(calls, 2);
-    await failing.update({ zoho_synced_at: new Date(Date.now() - 3 * 60 * 1000) }); const again = decide(failing, "accounts_approved"); await started(3);
-    answer.resolve({ invoice_id: "zoho-2" }); assert.equal((await again).status, 200); assert.equal((await failing.reload()).zoho_invoice_id, "zoho-2");
   });
 
   test("only the Super Admin is left out of personal attendance and expenses; admins clock in and claim like employees", async () => {

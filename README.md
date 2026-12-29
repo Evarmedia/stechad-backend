@@ -33,7 +33,7 @@ The STECHAD backend is the REST and realtime API for the STECHAD talent, project
 - Direct and group chat with typing indicators, presence, read receipts, and message history
 - Notifications, analytics, audit logs, and data exports
 - Google OAuth, OTP/password recovery, access tokens, refresh tokens, and session invalidation
-- Google Cloud Storage uploads and Zoho Books billing integrations
+- Google Cloud Storage uploads
 
 ## Technology Stack
 
@@ -73,7 +73,6 @@ flowchart LR
     CHAT --> MODELS
     CTRL --> GCS[Google Cloud Storage]
     CTRL --> MAIL[Email providers]
-    CTRL --> ZOHO[Zoho Books]
     CTRL --> GEO[Geoapify]
 ```
 
@@ -88,7 +87,7 @@ For a detailed code-level architecture, data model, startup sequence, and permis
 - PostgreSQL 15 or newer
 - A Google Cloud Storage bucket and credentials for file features
 - SMTP or Mailjet credentials for email features
-- Optional: Google OAuth credentials, Zoho Books OAuth credentials, and a Geoapify API key
+- Optional: Google OAuth credentials and a Geoapify API key
 
 ## Local Setup
 
@@ -200,16 +199,6 @@ The development GCS helper looks for `config/googleServiceKey.json`. The product
 | `TRUST_PROXY` | Proxy hops in front of the app for client IPs and `https` (default `1` in production, none elsewhere) |
 | `GEOAPIFY_API_KEY` | Reverse-geocoding API key |
 | `GEOAPIFY_TIMEOUT_MS` | Reverse-geocoding timeout |
-
-The `.env.example` file also documents Zoho Books variables:
-
-- `ZOHO_CLIENT_ID`
-- `ZOHO_CLIENT_SECRET`
-- `ZOHO_REFRESH_TOKEN`
-- `ZOHO_ORGANIZATION_ID`
-- `ZOHO_DEFAULT_ITEM_ID`
-- `ZOHO_ACCOUNTS_URL`
-- `ZOHO_API_BASE_URL`
 
 Super-admin seeding requires:
 
@@ -360,10 +349,6 @@ Nodemailer and Node Mailjet support account verification, password recovery, inv
 ### Google OAuth
 
 Passport Google OAuth provides browser-based sign-in. Configure the Google client credentials and allow the deployed backend callback URL in Google Cloud.
-
-### Zoho Books
-
-The backend includes invoice integration using the Zoho Books OAuth refresh-token flow. Configure the organization, item, account URL, and API base URL for the organization's data center.
 
 ### Geoapify
 

@@ -85,7 +85,6 @@ const formatInvoice = (invoice) => ({
   type: invoice.invoice_type,
   status: titleCase(invoice.status),
   feedback: invoice.review_notes || "",
-  zohoInvoiceId: invoice.zoho_invoice_id,
   createdAt: invoice.created_at,
 });
 
