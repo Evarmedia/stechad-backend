@@ -28,11 +28,11 @@ async function scheduleInterview(req, res) {
 
     // Load entities & derive denorm fields
     const talent = await Talent.findOne({ where: { talent_id }, include: [{ model: User, as: 'user' }] });
-    if (!talent) return res.status(404).json({ success: false, message: 'Talent not found' });
+    if (!talent) return res.status(404).json({ success: false, message: 'Profile not found' });
 
     const pm = await ProjectManager.findOne({ where: { user_id: req.user.user_id }, include: [{ model: User, as: 'user' }] });
     if (!pm && !await hasHRCapability(req.user, 'hr.recruitment.manage_all', ['admin', 'super_admin'])) {
-      return res.status(403).json({ success: false, message: 'Only a PM or Admin can schedule' });
+      return res.status(403).json({ success: false, message: 'Your role does not include scheduling interviews' });
     }
 
     const job = await Job.findOne({ where: { jobs_id: job_id } });
@@ -265,10 +265,10 @@ async function updateInterview(req, res) {
     if (isTalent) {
       // talents can only mark their own interview as completed/cancelled; cannot reschedule date_time
       if (status && !['completed', 'cancelled'].includes(status)) {
-        return res.status(403).json({ success: false, message: 'Talents can only cancel, contact a PM or your interviewer with Date and time you like to recschedule to via email' });
+        return res.status(403).json({ success: false, message: 'You can only complete or cancel an interview. To reschedule, email your interviewer the date and time you would like' });
       }
       if (date_time) {
-        return res.status(403).json({ success: false, message: 'Talents cannot reschedule date/time' });
+        return res.status(403).json({ success: false, message: 'Your role does not include rescheduling interviews' });
       }
     } else if (!(isPM || isAdmin)) {
       return res.status(403).json({ success: false, message: 'Forbidden' });

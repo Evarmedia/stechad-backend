@@ -35,7 +35,7 @@ async function requirePayroll(req, { prepare = false } = {}) {
 }
 // A person's own pay pages, which don't depend on the plan.
 async function requirePayee(req, { on = false } = {}) {
-  if (!(await rights(req)).is_payee) throw fail(403, 'PAYROLL_FORBIDDEN', 'Payroll is for staff');
+  if (!(await rights(req)).is_payee) throw fail(403, 'PAYROLL_FORBIDDEN', 'Your role has no payslips or bank details in payroll');
   if (on) await requireOn();
 }
 

@@ -92,21 +92,21 @@ const AREAS = {
   },
   talent_pool: {
     label: 'Talent pool', feature: 'hr.core', from: '{talents} tal', table: 'tal',
-    metrics: { talents: { label: 'Talents', sql: 'COUNT(*)', date: 'COALESCE(tal.consented_at, tal.created_at)' } },
+    metrics: { talents: { label: 'Talent pool members', sql: 'COUNT(*)', date: 'COALESCE(tal.consented_at, tal.created_at)' } },
     dimensions: {
       pool_status: { label: 'Pool status', sql: label('tal.pool_status', 'Legacy') },
       vetted: { label: 'Vetted', sql: "CASE WHEN tal.is_vetted THEN 'Vetted' ELSE 'Not vetted' END" },
       availability: { label: 'Availability', sql: label('tal.availability') },
       skill_level: { label: 'Skill level', sql: label('tal.skill_level') },
     },
-    suggestions: ['How many talents joined the pool each month, vetted or not?'],
+    suggestions: ['How many people joined the talent pool each month, vetted or not?'],
   },
   projects: {
     label: 'Projects', feature: 'hr.projects', table: 'prj',
     from: `{projects} prj LEFT JOIN (SELECT projects_id, COUNT(*) AS assigned FROM {talent_project} WHERE organization_id = :org GROUP BY projects_id) tpc ON tpc.projects_id = prj.projects_id`,
     metrics: {
       projects: { label: 'Projects', sql: 'COUNT(*)', date: 'prj.created_at' },
-      talent_assigned: { label: 'Talent assigned', sql: 'SUM(COALESCE(tpc.assigned, 0))', date: 'prj.created_at' },
+      talent_assigned: { label: 'People assigned', sql: 'SUM(COALESCE(tpc.assigned, 0))', date: 'prj.created_at' },
       average_progress: { label: 'Average progress (%)', sql: 'ROUND(AVG(prj.progress)::numeric, 1)', date: 'prj.created_at', average: true },
     },
     dimensions: { status: { label: 'Status', sql: label('prj.status') }, priority: { label: 'Priority', sql: label('prj.priority') } },

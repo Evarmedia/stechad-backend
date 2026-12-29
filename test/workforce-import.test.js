@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { byHeaders, mask, normalize, codeFor } = require('../services/workforceImport');
+const { byHeaders, mask, normalize, pickRole, codeFor } = require('../services/workforceImport');
 
 test('header matching fills the obvious columns, each field once', () => {
   assert.deepEqual(byHeaders(['E-mail', 'First Name', 'Surname', 'Dept', 'Position', 'Notes', 'Email']), ['email', 'first_name', 'last_name', 'department', 'job_title', '', '']);
@@ -24,4 +24,13 @@ test('department codes are unique and come from the name', () => {
   assert.equal(codeFor('Operations', taken), 'OPERAT2');
   assert.equal(codeFor('Field Ops', taken), 'FIELDO');
   assert.equal(codeFor('!!!', taken), 'DEPT');
+});
+
+test('a role is found by its current name first, then by its key, and blank means the staff role', () => {
+  const roles = [{ role_key: 'project_manager', name: 'Staff' }, { role_key: 'staff', name: 'Crew' }, { role_key: 'admin', name: 'Admin' }];
+  assert.equal(pickRole('', roles).role_key, 'staff');
+  assert.equal(pickRole('crew', roles).role_key, 'staff');
+  assert.equal(pickRole('Staff', roles).role_key, 'project_manager');
+  assert.equal(pickRole('Project manager', roles).role_key, 'project_manager');
+  assert.equal(pickRole('Pilot', roles), undefined);
 });

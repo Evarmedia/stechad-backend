@@ -82,7 +82,7 @@ const getAllProjects = async (req, res) => {
       if (!pm) {
         return res.status(404).json({
           success: false,
-          message: "Project manager profile not found",
+          message: "Your project profile was not found",
         });
       }
 
@@ -184,7 +184,7 @@ const getProjectManagerProjects = async (req, res) => {
     if (!projectManager) {
       return res.status(404).json({
         success: false,
-        message: "Project manager profile not found",
+        message: "Your project profile was not found",
       });
     }
 
@@ -218,7 +218,7 @@ const getProjectManagerProjects = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to get project manager's projects",
+      message: "Failed to get your projects",
       error: error.message,
     });
   }
@@ -298,12 +298,12 @@ const createProject = async (req, res) => {
   try {
     const { title, description, talent_ids = [], status = "planning", priority = "medium", progress = 0, team = [], tasks = [], start_date, deadline, feedback, project_manager_id, project_managers_id } = req.body;
     if (typeof title !== "string" || !title.trim()) return res.status(400).json({ success: false, message: "Project title is required" });
-    if (!["planning", "in_progress", "completed", "on_hold", "cancelled"].includes(status) || !["low", "medium", "high", "critical"].includes(priority) || !Number.isInteger(progress) || progress < 0 || progress > 100 || !Array.isArray(team) || team.some((member) => typeof member !== "string") || !Array.isArray(tasks) || !Array.isArray(talent_ids)) return res.status(400).json({ success: false, message: "Invalid project status, priority, progress, team, tasks, or talent assignments" });
+    if (!["planning", "in_progress", "completed", "on_hold", "cancelled"].includes(status) || !["low", "medium", "high", "critical"].includes(priority) || !Number.isInteger(progress) || progress < 0 || progress > 100 || !Array.isArray(team) || team.some((member) => typeof member !== "string") || !Array.isArray(tasks) || !Array.isArray(talent_ids)) return res.status(400).json({ success: false, message: "Invalid project status, priority, progress, team, tasks, or people assigned" });
     for (const date of [start_date, deadline].filter(Boolean)) if (typeof date !== "string" || !Number.isFinite(Date.parse(date))) return res.status(400).json({ success: false, message: "Project dates must be valid dates" });
     if (start_date && deadline && new Date(start_date) > new Date(deadline)) return res.status(400).json({ success: false, message: "Project deadline must be after its start date" });
     const adminAccess = await hasHRCapability(req.user, 'hr.projects.manage_all', ['admin', 'super_admin']);
     const managerAccess = await hasHRCapability(req.user, 'hr.projects.manage_assigned', ['project_manager']);
-    if (!(adminAccess || managerAccess) && (project_manager_id || project_managers_id || talent_ids.length)) return res.status(403).json({ success: false, message: "Project creation does not grant manager or talent assignment access" });
+    if (!(adminAccess || managerAccess) && (project_manager_id || project_managers_id || talent_ids.length)) return res.status(403).json({ success: false, message: "Your role does not include assigning people to projects" });
     const project = await require("../config/database").transaction(async (transaction) => {
       if (process.env.BILLING_ENFORCED === 'true') await require('../services/productAccess').lockOrganization(req.tenant.organizationId, transaction);
       await require("../utils/reporting").lockHierarchy(transaction);
@@ -314,15 +314,15 @@ const createProject = async (req, res) => {
         if (assigned) {
           require("../utils/http").requireUuid(assigned);
           manager = await ProjectManager.findOne({ where: { [Op.or]: [{ project_managers_id: assigned }, { user_id: assigned }] }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "project_manager" } }] }], transaction });
-          if (!manager) throw Object.assign(new Error("Assigned project manager is unavailable"), { status: 400 });
+          if (!manager) throw Object.assign(new Error("The person assigned to manage this project is unavailable"), { status: 400 });
         }
       } else if (managerAccess) {
         manager = await ProjectManager.findOne({ where: { user_id: req.user.user_id }, transaction });
-        if (!manager) throw Object.assign(new Error("Project manager profile not found"), { status: 403 });
+        if (!manager) throw Object.assign(new Error("Your project profile was not found"), { status: 403 });
       }
       const ids = [...new Set(talent_ids)]; ids.forEach(require("../utils/http").requireUuid);
       const talents = ids.length ? await Talent.findAll({ where: { talent_id: ids }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "talent" } }] }], transaction }) : [];
-      if (talents.length !== ids.length) throw Object.assign(new Error("One or more assigned talents are unavailable"), { status: 400 });
+      if (talents.length !== ids.length) throw Object.assign(new Error("One or more assigned people are unavailable"), { status: 400 });
       const row = await Project.create({ title: title.trim(), description, status, priority, progress, team, tasks, start_date: start_date || null, deadline: deadline || null, feedback, created_by_user_id: req.user.user_id, project_managers_id: manager?.project_managers_id || null }, { transaction });
       if (talents.length) await assignTalents(row, talents, transaction);
       return row;
@@ -373,21 +373,21 @@ const updateProject = async (req, res) => {
         if (assigned) {
           require("../utils/http").requireUuid(assigned);
           const manager = await ProjectManager.findOne({ where: { [Op.or]: [{ project_managers_id: assigned }, { user_id: assigned }] }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "project_manager" } }] }], transaction });
-          if (!manager) fail("Assigned project manager is unavailable");
+          if (!manager) fail("The person assigned to manage this project is unavailable");
           updates.project_managers_id = manager.project_managers_id;
         }
       }
       let talents;
       if (req.body.talent_ids !== undefined) {
-        if (!(adminAccess || managerAccess)) fail("Talent reassignment requires management access", 403);
-        if (!Array.isArray(req.body.talent_ids)) fail("Talent assignments must be an array");
+        if (!(adminAccess || managerAccess)) fail("Your role does not include assigning people to projects", 403);
+        if (!Array.isArray(req.body.talent_ids)) fail("The people assigned must be a list");
         const ids = [...new Set(req.body.talent_ids)]; ids.forEach(require("../utils/http").requireUuid);
         talents = ids.length ? await Talent.findAll({ where: { talent_id: ids }, include: [{ model: User, as: "user", required: true, where: { is_active: true }, include: [{ ...require("../utils/roleUtils").ROLE_INCLUDE, where: { role_key: "talent" } }] }], transaction }) : [];
-        if (talents.length !== ids.length) fail("One or more assigned talents are unavailable");
+        if (talents.length !== ids.length) fail("One or more assigned people are unavailable");
       }
       if (["planning", "in_progress", "on_hold"].includes(updates.status || project.status)) {
-        if (project.project_managers_id && updates.project_managers_id === undefined && !project.project_manager?.user?.is_active) fail("Reassign the unavailable project manager before activating this project");
-        if (!talents && project.talents?.some((talent) => !talent.user?.is_active)) fail("Reassign unavailable talents before activating this project");
+        if (project.project_managers_id && updates.project_managers_id === undefined && !project.project_manager?.user?.is_active) fail("The person managing this project is unavailable. Assign someone else before activating it");
+        if (!talents && project.talents?.some((talent) => !talent.user?.is_active)) fail("Replace the unavailable people before activating this project");
       }
       const start = updates.start_date === undefined ? project.start_date : updates.start_date;
       const deadline = updates.deadline === undefined ? project.deadline : updates.deadline;

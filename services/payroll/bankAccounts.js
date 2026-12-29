@@ -39,7 +39,7 @@ async function saveMine(actor, organizationId, input) {
   await db.transaction(async (transaction) => {
     // One request at a time per person. The bank lookup can take seconds, so access is checked again here.
     const member = await OrganizationMembership.findOne({ where: { ...owner, status: 'active' }, transaction, lock: transaction.LOCK.UPDATE });
-    if (!member) throw fail(403, 'PAYROLL_FORBIDDEN', 'Payroll is for staff');
+    if (!member) throw fail(403, 'PAYROLL_FORBIDDEN', 'Your role has no payslips or bank details in payroll');
     await requireOn(transaction);
     const active = await PayrollBankAccount.findOne({ where: { ...owner, status: 'active' }, transaction });
     if (active?.bank_code === account.bank_code && active.account_number === account.account_number) throw fail(400, 'PAYROLL_BANK_UNCHANGED', 'You are already paid into this account');

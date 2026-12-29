@@ -4,7 +4,7 @@ const isAdmin = (user) => ["admin", "super_admin"].includes(roleKeyOf(user));
 const isSuperAdmin = (user) => roleKeyOf(user) === "super_admin";
 
 function requirePersonalWorkforce(user) {
-  if (isSuperAdmin(user)) throw Object.assign(new Error("Personal attendance and expenses are unavailable for the Super Admin account"), { status: 403 });
+  if (isSuperAdmin(user)) throw Object.assign(new Error("Personal attendance and expenses are unavailable for your role"), { status: 403 });
 }
 
 function denySuperAdminPersonalWorkforce(req, res, next) {

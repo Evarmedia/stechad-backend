@@ -7,7 +7,7 @@ const { SECRET_COLUMN } = require('../dataExport');
 
 const fail = (message) => Object.assign(new Error(message), { status: 409 }); // the AI reads it and tells the person
 const fullName = (user) => `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email || 'Unnamed person';
-const label = (key) => key === '*' ? 'Everything (Super Admin)' : catalog.find((entry) => entry.permission_key === key)?.name || key;
+const label = (key) => key === '*' ? 'Everything' : catalog.find((entry) => entry.permission_key === key)?.name || key;
 const isAdmin = (actor) => hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
 // The Roles page is for super admins only; other HR admins change role permissions on Workforce's Permissions tab.
 const rolesPage = async (actor) => await hasHRCapability(actor, 'hr.super_admin', ['super_admin']) ? '/admin/roles' : '/admin/workforce?tab=permissions';
@@ -23,7 +23,7 @@ async function findPerson(actor, person, admin) {
   const wanted = String(person || '').trim().toLowerCase();
   const self = !wanted || ['me', 'myself', 'i', 'mine'].includes(wanted) || wanted === fullName(actor).toLowerCase();
   if (self) return User.findByPk(actor.user_id);
-  if (!admin) throw fail('You can ask about your own access. HR admins can ask about anyone in the organization.');
+  if (!admin) throw fail('You can ask about your own access. People who administer HR can ask about anyone in the organization.');
   const people = await User.findAll({ where: { is_active: true } });
   const exact = people.filter((user) => fullName(user).toLowerCase() === wanted || String(user.email).toLowerCase() === wanted);
   const matches = exact.length ? exact : people.filter((user) => fullName(user).toLowerCase().includes(wanted));
@@ -69,7 +69,7 @@ function cleanChanges(value, depth = 0) {
 }
 
 async function audit(actor, { person, action, from, to } = {}) {
-  if (!await isAdmin(actor)) throw fail('Only HR admins can read the audit log.');
+  if (!await isAdmin(actor)) throw fail('Only people who administer HR can read the audit log.');
   const { AuditLog, User } = require('../hrModels');
   const day = /^\d{4}-\d{2}-\d{2}$/;
   if ((from && !day.test(from)) || (to && !day.test(to))) throw fail('Dates must be YYYY-MM-DD.');

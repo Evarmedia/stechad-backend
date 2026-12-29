@@ -134,7 +134,7 @@ function decide(actor, organizationId, talentId, input = {}) {
     if (decision === 'approve') {
       if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
         const role = await m.Role.findOne({ where: { organization_id: organizationId, product_key: 'hr', role_key: 'talent', is_system: true }, transaction });
-        if (!role) throw fail(409, 'TALENT_POOL_UNAVAILABLE', 'The talent role is missing in HR. Contact STECHAD support.');
+        if (!role) throw fail(409, 'TALENT_POOL_UNAVAILABLE', 'The role for talent pool members is missing in HR. Contact STECHAD support.');
         await require('./productAccess').setAssignment({ actor, organizationId, membershipId: member.membership_id, roleId: role.role_id, transaction, authority: 'talent_page' });
       }
       await talent.update({ pool_status: 'approved', pool_decided_at: now, pool_decided_by_user_id: actor.user_id }, { transaction });

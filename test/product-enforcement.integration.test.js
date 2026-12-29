@@ -47,11 +47,15 @@ else {
     await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: custom.data.role.role_id, status: 'active' }, 'PUT');
     assert.equal((await request('/api/admin/roles', undefined, 'GET', staff)).status, 200, 'custom Staff persona receives explicit admin role capability');
     const me = await request('/api/auth/me', undefined, 'GET', staff); assert.equal(me.data.user.role_details.permissions_managed, true); assert.equal(me.data.user.effective_permissions.includes('*'), false);
+    assert.deepEqual(me.data.user.role_names, { super_admin: 'Super Admin', admin: 'Admin', project_manager: 'Manager', talent: 'Talent', staff: 'Staff' });
+    const managerRole = activated.data.roles.find((r) => r.role_key === 'project_manager');
+    for (const [role, name] of [[managerRole, 'Team Lead'], [staffRole, 'Crew']]) assert.equal((await request(base() + '/roles/' + role.role_id, { name }, 'PATCH')).status, 200);
+    assert.deepEqual((await request('/api/auth/me', undefined, 'GET', staff)).data.user.role_names, { super_admin: 'Super Admin', admin: 'Admin', project_manager: 'Team Lead', talent: 'Talent', staff: 'Crew' }, 'screens follow the names the organization chose');
     await request(base() + '/roles/' + custom.data.role.role_id, { permission_keys: [] }, 'PATCH');
     assert.equal((await request('/api/admin/roles', undefined, 'GET', staff)).status, 403);
     await request(base() + '/assignments/' + staffMembership.membership_id, { role_id: custom.data.role.role_id, status: 'revoked' }, 'PUT');
     assert.equal((await request('/api/staff/holidays', undefined, 'GET', staff)).code, 'PRODUCT_ASSIGNMENT_REQUIRED');
-    const identity = await request('/api/auth/me', undefined, 'GET', staff); assert.equal(identity.status, 200); assert.equal(identity.data.user.role, null);
+    const identity = await request('/api/auth/me', undefined, 'GET', staff); assert.equal(identity.status, 200); assert.equal(identity.data.user.role, null); assert.equal(identity.data.user.role_names, undefined);
   });
   test('custom project capabilities govern real routes and preserve creator/resource restrictions', async () => {
     const custom = await request(base() + '/roles', { name: 'Project supervisor', permission_keys: ['hr.projects.manage_all'] });

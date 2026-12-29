@@ -16,7 +16,7 @@ const canManage = async (chat, userId, role, transaction) => {
 async function requireManager(chat, userId, transaction) {
   if (!await canManage(chat, userId, await actorRole(userId, transaction), transaction))
     throw chatError(
-      "Only the group creator, while an admin or PM, can manage this group",
+      "Only the group creator can manage this group, while their role includes managing groups",
       403,
     );
 }
@@ -44,7 +44,7 @@ async function contactFilter(userId, context = "direct", transaction) {
   const enforced = process.env.PRODUCT_ACCESS_ENFORCED === 'true';
   const permissions = enforced ? await require('./permissions').effectivePermissions(actor, { transaction }) : [];
   if (context === 'group' && !(enforced ? permissions.includes('hr.chat.manage_groups') : managerRoles.includes(role)))
-    throw chatError("Only admins and PMs can create or manage groups", 403);
+    throw chatError("Your role does not include creating or managing groups", 403);
   if (enforced ? permissions.includes('hr.chat.contacts_all') : ['admin', 'super_admin'].includes(role)) return eligibleContacts({});
   const roles =
     (enforced ? permissions.includes('hr.chat.contacts_project_manager') : role === 'project_manager')

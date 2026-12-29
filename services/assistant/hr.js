@@ -111,7 +111,7 @@ const actions = [
   },
   {
     name: 'explain_access', label: 'roles and permissions',
-    description: 'Explains access from the organization\'s role and permission records. No input: the person\'s own role and permissions, and for HR admins every role with its permissions and head count (for "who can approve expenses?"). person: a name (HR admins only, anyone else can ask about themselves). role: a role name, for "what can a Project Manager do?". Answer from these records only. To suggest a change, say it in words ("give Team Leads the Approve leave permission"); you cannot change roles or permissions.',
+    description: 'Explains access from the organization\'s role and permission records. No input: the person\'s own role and permissions, and for HR admins every role with its permissions and head count (for "who can approve expenses?"). person: a name (HR admins only, anyone else can ask about themselves). role: a role name, for "what can a Manager do?". Answer from these records only. To suggest a change, say it in words ("give Team Leads the Approve leave permission"); you cannot change roles or permissions.',
     input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, role: { type: 'string' } } },
     suggestion: 'What can I do in Stechad?',
     allowed: async () => true,
@@ -126,7 +126,7 @@ const actions = [
   },
   {
     name: 'project_status', label: 'project status',
-    description: 'For admins and project managers: how their open projects are doing. Fixed rules have already flagged each project as overdue, behind or stalled (the rules are in the data); on hold projects are listed apart, and on_track counts the rest. Lead with what needs attention (overdue first, then behind, then stalled), naming each project with its deadline and progress, then say how many are on track. Do not judge projects yourself beyond these flags. You cannot change anything.',
+    description: 'For admins and people who manage projects: how their open projects are doing. Fixed rules have already flagged each project as overdue, behind or stalled (the rules are in the data); on hold projects are listed apart, and on_track counts the rest. Lead with what needs attention (overdue first, then behind, then stalled), naming each project with its deadline and progress, then say how many are on track. Do not judge projects yourself beyond these flags. You cannot change anything.',
     input: none, suggestion: 'How are my projects doing?',
     allowed: async (actor, { organizationId }) => await require('./projects').canSee(actor) && planHas(organizationId, 'hr.projects'),
     run: (actor) => require('./projects').status(actor),

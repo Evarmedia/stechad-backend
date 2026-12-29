@@ -20,7 +20,7 @@ async function updateUser(req, res) {
     await lockHierarchy(transaction);
     const row = await User.findByPk(id, { transaction });
     requireDirectoryTarget(row);
-    if (row.role?.role_key === "talent") throw Object.assign(new Error("Employment editing is unavailable for talent accounts"), { status: 400 });
+    if (row.role?.role_key === "talent") throw Object.assign(new Error("Employment editing is unavailable for this person's role"), { status: 400 });
     const changesReporting = ["department_id", "reports_to_user_id", "reporting_manager_mode"].some((key) => Object.hasOwn(req.body, key));
     const updates = { ...req.body, ...(changesReporting ? await reportingUpdates(row, req.body, transaction) : {}) };
     if (Object.hasOwn(req.body, "employee_id")) updates.employee_id = await require("../utils/employeeId").validateEmployeeId(req.body.employee_id, id, transaction);

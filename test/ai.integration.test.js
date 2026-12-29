@@ -655,7 +655,7 @@ else {
 
     await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { person: 'Mia Member', month })), { status: 409, message: /isn't someone whose attendance you can see/ }, 'staff cannot check their manager');
     await assert.rejects(within(raeSelf, () => review.summaries(raeSelf.actor, { person: 'Mia' })), { status: 409 });
-    await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { everyone: true })), { status: 409, message: /Only HR admins and people with direct reports/ });
+    await assert.rejects(within(raeSelf, () => review.check(raeSelf.actor, { everyone: true })), { status: 409, message: /Only people who administer HR or have direct reports/ });
     assert.equal((await within(raeSelf, () => review.summaries(raeSelf.actor, {}))).person, 'you', 'everyone can summarise their own work');
     assert.equal((await within(raeSelf, () => review.check(raeSelf.actor, { person: 'Rae Report', month }))).person, 'you', 'your own name means you');
 

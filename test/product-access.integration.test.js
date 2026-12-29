@@ -73,6 +73,23 @@ else {
     assert.equal((await request(base() + '/roles/' + superadmin.role_id, { permission_keys: ['hr.super_admin'] }, 'PATCH')).code, 'LAST_HR_ADMIN_REQUIRED');
   });
 
+  test('new organizations get a role called Manager, from a new template version that touches no organization', async () => {
+    const roles = (await request(base() + '/access')).data.roles; assert.equal(roles.find((r) => r.role_key === 'project_manager').name, 'Manager');
+    const migrate = () => require('../migrations/20261229100000-manager-role-name').up(db.getQueryInterface());
+    const latest = async () => (await models.Product.findByPk('hr')).template_version, versions = () => models.ProductRoleTemplate.findAll({ where: { product_key: 'hr' }, order: [['version', 'ASC']] });
+    await migrate(); assert.equal(await latest(), 1, 'a new installation already has the name');
+    const [first] = await versions(), current = structuredClone(first.roles), called = (name) => current.map((r) => (r.role_key === 'project_manager' ? { ...r, name } : r));
+    await first.update({ roles: called('Site lead') }); await migrate(); assert.equal(await latest(), 1, 'a name someone chose is kept');
+    await first.update({ roles: called('Project Manager') }); await migrate(); await migrate();
+    assert.equal(await latest(), 2); assert.deepEqual((await versions()).map((row) => row.roles), [called('Project Manager'), current]);
+    assert.deepEqual((await request(base() + '/access')).data.roles, roles);
+    const later = await models.Organization.create({ slug: 'gamma', name: 'Gamma' }); await models.OrganizationMembership.create({ organization_id: later.organization_id, user_id: owner.user_id, membership_role: 'owner' });
+    const activated = (await request(`/api/organizations/${later.organization_id}/products/hr/activate`, {})).data;
+    assert.equal(activated.activation.template_version, 2); assert.equal(activated.roles.find((r) => r.role_key === 'project_manager').name, 'Manager');
+    // Back to one version for the tests below.
+    await models.ProductRoleTemplate.destroy({ where: { product_key: 'hr', version: 2 } }); await models.Product.update({ template_version: 1 }, { where: { product_key: 'hr' } }); await first.update({ roles: current });
+  });
+
   test('MFA platform provisioning has no membership, versioned templates require preview and preserve unselected copies', async () => {
     const operator = await models.User.create({ email: 'platform@products.test', role_id: legacyRole.role_id, is_verified: true });
     const accessToken = (await require('../services/authSessions').createSession(operator)).token;

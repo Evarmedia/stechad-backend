@@ -45,7 +45,7 @@ const completeOnboarding = async (req, res) => {
       // console.error('🔴 [BACKEND] Talent profile not found for user:', req.user.user_id);
       return res.status(404).json({
         success: false,
-        message: "Talent profile not found",
+        message: "Your profile was not found",
       });
     }
     // console.log('  ✓ Talent profile found:', talent.talent_id);
@@ -347,7 +347,7 @@ const getTalents = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: "Failed to get talents",
+      message: "Failed to get the talent pool",
       error: error.message,
     });
   }
@@ -367,7 +367,7 @@ const getDashboard = async (req, res) => {
     if (!talent) {
       return res.status(404).json({
         success: false,
-        message: "Talent profile not found",
+        message: "Your profile was not found",
       });
     }
 
@@ -481,7 +481,7 @@ const updateProfile = async (req, res) => {
       );
       return res
         .status(404)
-        .json({ success: false, message: "Talent profile not found" });
+        .json({ success: false, message: "Your profile was not found" });
     }
 
     // console.log("✅ [updateProfile] Talent found, id:", talent.talents_id);
@@ -766,7 +766,7 @@ const applyForJob = async (req, res) => {
     if (!talent) {
       return res.status(403).json({
         success: false,
-        message: "Only talents can apply for jobs",
+        message: "Your role does not include applying for jobs",
       });
     }
 
@@ -840,7 +840,7 @@ const getApplications = async (req, res) => {
     if (!talent) {
       return res.status(404).json({
         success: false,
-        message: "Talent profile not found",
+        message: "Your profile was not found",
       });
     }
 
@@ -918,7 +918,7 @@ const getProjects = async (req, res) => {
     if (!talent) {
       return res.status(404).json({
         success: false,
-        message: "Talent profile not found",
+        message: "Your profile was not found",
       });
     }
 
@@ -982,7 +982,7 @@ const getProjectDetails = async (req, res) => {
   try {
     const projects_id = req.params.projects_id || req.params.id;
     const talent = await Talent.findOne({ where: { user_id: req.user.user_id } });
-    if (!talent) return res.status(404).json({ success: false, message: 'Talent profile not found' });
+    if (!talent) return res.status(404).json({ success: false, message: 'Your profile was not found' });
     const project = await Project.findOne({
       where: { projects_id },
       include: [

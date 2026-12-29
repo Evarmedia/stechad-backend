@@ -44,6 +44,10 @@ else {
     await require('../seeders/roles').seedSystemRoles({ organizationId: org.organization_id });
     assert.equal((await role.reload()).name, 'Customized', 'startup role migration retains managed custom names');
 
+    const older = await m.Role.findOne({ where: { organization_id: org.organization_id, role_key: 'project_manager' } }); assert.equal(older.name, 'Manager');
+    await older.update({ name: 'Project Manager', permissions_managed: false }); await require('../seeders/roles').seedSystemRoles({ organizationId: org.organization_id });
+    assert.equal((await older.reload()).name, 'Project Manager', 'the new default name is for new roles only'); await older.update({ permissions_managed: true });
+
     const changedRole = await m.Role.create({ organization_id: org.organization_id, role_key: 'custom_hr_role', name: 'Custom HR role', permissions_managed: true, permission_keys: ['hr.staff'] });
     await db.query(`UPDATE "${schema}"."hr_profiles" SET role_id=$1 WHERE hr_profile_id=$2`, { bind: [changedRole.role_id, profile.hr_profile_id] });
     const mismatch = await command('verify', true);

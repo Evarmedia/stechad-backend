@@ -567,19 +567,19 @@ const updateWorkforceUser = async (req, res) => {
     }
     if ((nextRoleKey === "super_admin" || currentRoleKey === "super_admin") && !await require('../utils/permissions').hasHRCapability(req.user, 'hr.users.manage_protected', ['super_admin'], { transaction })) {
       await transaction.rollback();
-      return res.status(403).json({ success: false, message: "Only a super admin can manage super admin access" });
+      return res.status(403).json({ success: false, message: "Your role does not include managing protected HR accounts" });
     }
     if (nextRoleKey === "super_admin" && currentRoleKey !== "super_admin") {
       await transaction.rollback();
-      return res.status(409).json({ success: false, message: "Only one Super Admin may exist. Create the account with the manual Super Admin seed command." });
+      return res.status(409).json({ success: false, message: `Only one ${nextRole.name} may exist. Create the account with the manual seed command.` });
     }
     if (currentRoleKey === "super_admin" && nextRoleKey !== "super_admin") {
       await transaction.rollback();
-      return res.status(409).json({ success: false, message: "The sole Super Admin cannot be assigned a different role" });
+      return res.status(409).json({ success: false, message: `The sole ${user.role?.name || "Super Admin"} cannot be assigned a different role` });
     }
     if (currentRoleKey === "super_admin" && req.body.is_active !== undefined && !Boolean(req.body.is_active)) {
       await transaction.rollback();
-      return res.status(409).json({ success: false, message: "The sole Super Admin cannot be deactivated" });
+      return res.status(409).json({ success: false, message: `The sole ${user.role?.name || "Super Admin"} cannot be deactivated` });
     }
     const fields = ["first_name", "last_name", "phone_number", "employee_id", "department_id", "job_title", "reports_to_user_id", "employment_type", "hire_date", "leave_allowance_days", "country", "city", "current_assignment", "work_region"];
     const updates = Object.fromEntries(fields.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field] || null]));
@@ -651,7 +651,7 @@ const createKpi = async (req, res) => {
     const criteria = sanitizeKpiCriteria(req.body.criteria);
     if (!assigned_to_user_id || !title || !criteria.length) return res.status(400).json({ success: false, message: "Assignee, title, and at least one success criterion are required" });
     const assignee = await User.findByPk(assigned_to_user_id);
-    if (!assignee || !assignee.is_active || !isWorkforceRole(assignee)) return res.status(404).json({ success: false, message: "Staff assignee not found" });
+    if (!assignee || !assignee.is_active || !isWorkforceRole(assignee)) return res.status(404).json({ success: false, message: "Assignee not found" });
     if (!["Monthly", "Quarterly", "Annual"].includes(review_cycle)) return res.status(400).json({ success: false, message: "Review cycle must be Monthly, Quarterly, or Annual" });
     const kpi = await Kpi.create({
       assigned_to_user_id,
@@ -678,7 +678,7 @@ const updateKpi = async (req, res) => {
     const updates = Object.fromEntries(fields.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field]]));
     if (updates.assigned_to_user_id !== undefined && updates.assigned_to_user_id !== kpi.assigned_to_user_id) {
       const assignee = await User.findByPk(updates.assigned_to_user_id);
-      if (!assignee?.is_active || !isWorkforceRole(assignee)) return res.status(404).json({ success: false, message: "Staff assignee not found" });
+      if (!assignee?.is_active || !isWorkforceRole(assignee)) return res.status(404).json({ success: false, message: "Assignee not found" });
     }
     if (req.body.criteria !== undefined) {
       const criteria = sanitizeKpiCriteria(req.body.criteria);
@@ -905,7 +905,7 @@ const updateProfile = async (req, res) => {
     if (!admin) {
       return res
         .status(404)
-        .json({ success: false, message: "Admin profile not found" });
+        .json({ success: false, message: "Your profile was not found" });
     }
 
     const {
@@ -1012,7 +1012,7 @@ const getTalentDetails = async (req, res) => {
     const { talent_id } = req.params;
 
     const identity = await Talent.findByPk(talent_id, { include: [{ model: User, as: "user", paranoid: false, attributes: ["user_id"] }] });
-    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Talent not found" });
+    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Profile not found" });
 
     const talent = await Talent.findOne({
       where: { talent_id },
@@ -1030,7 +1030,7 @@ const getTalentDetails = async (req, res) => {
     if (!talent || getRoleKey(talent.user || await User.findByPk(talent.user_id, { paranoid: false })) === "super_admin") {
       return res.status(404).json({
         success: false,
-        message: "Talent not found",
+        message: "Profile not found",
       });
     }
 
@@ -1041,7 +1041,7 @@ const getTalentDetails = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: "Failed to get talent details",
+      message: "Failed to get profile details",
       error: error.message,
     });
   }
@@ -1057,7 +1057,7 @@ const updateTalentVetting = async (req, res) => {
     if (!talent || getRoleKey(talent.user || await User.findByPk(talent.user_id, { paranoid: false })) === "super_admin") {
       return res.status(404).json({
         success: false,
-        message: "Talent not found",
+        message: "Profile not found",
       });
     }
 
@@ -1087,8 +1087,8 @@ const updateTalentVetting = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: is_vetted
-        ? "Talent vetted successfully"
-        : "Talent vetting removed",
+        ? "Profile vetted successfully"
+        : "Vetting removed",
       data: updatedTalent,
     });
   } catch (error) {
@@ -1096,7 +1096,7 @@ const updateTalentVetting = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to update talent vetting status",
+      message: "Failed to update vetting status",
       error: error.message,
     });
   }
@@ -1187,7 +1187,7 @@ const getProjectManagers = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to get project managers",
+      message: "Failed to get the people who manage projects",
       error: error.message,
     });
   }
@@ -1340,12 +1340,12 @@ const getProjectManagerDetails = async (req, res) => {
     if (!uuidValidate(project_managers_id)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid project manager ID format. It must be a valid UUID.",
+        message: "Invalid profile ID format. It must be a valid UUID.",
       });
     }
 
     const identity = await ProjectManager.findByPk(project_managers_id, { include: [{ model: User, as: "user", paranoid: false, attributes: ["user_id"] }] });
-    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Project manager not found" });
+    if (!identity || getRoleKey(identity.user) === "super_admin") return res.status(404).json({ success: false, message: "Profile not found" });
 
     // Use the correct aliases in the include section
     const projectManager = await ProjectManager.findOne({
@@ -1369,7 +1369,7 @@ const getProjectManagerDetails = async (req, res) => {
     if (!projectManager || getRoleKey(projectManager.user) === "super_admin") {
       return res.status(404).json({
         success: false,
-        message: "Project manager not found",
+        message: "Profile not found",
       });
     }
 
@@ -1380,7 +1380,7 @@ const getProjectManagerDetails = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: "Failed to get project manager details",
+      message: "Failed to get profile details",
       error: error.message,
     });
   }
@@ -1439,7 +1439,7 @@ const getTalentVetting = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: "Failed to get talents pending vetting",
+      message: "Failed to get profiles pending vetting",
       error: error.message,
     });
   }
