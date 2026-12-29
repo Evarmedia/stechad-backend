@@ -97,7 +97,7 @@ const exportTalents = async (req, res) => {
       ].join('\n');
 
       res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename=talents.csv');
+      res.setHeader('Content-Disposition', 'attachment; filename=talent-pool.csv');
       return res.send(csvContent);
     }
 

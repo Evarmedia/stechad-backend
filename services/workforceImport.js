@@ -94,6 +94,12 @@ async function context(actor, organizationId, emails) {
 }
 const isProtected = (role) => process.env.PRODUCT_ACCESS_ENFORCED === 'true' && require('./hrProductPermissions').isProtectedRole(role);
 
+// Names win over keys, so a role renamed to another role's old name still matches what the sheet says. Blank is always the staff role.
+function pickRole(text, roles) {
+  const wanted = text.toLowerCase();
+  return roles.find((role) => wanted && role.name.toLowerCase() === wanted) || roles.find((role) => role.role_key === (wanted || 'staff').replace(/\s+/g, '_'));
+}
+
 function checkRow(values, known, seen) {
   const out = (status, reason) => ({ status, reason, values });
   if (!values.email) return out('fix', 'Email address is missing.');
@@ -101,8 +107,7 @@ function checkRow(values, known, seen) {
   if (seen.has(values.email)) return out('skip', 'This email appears earlier in the file.');
   seen.add(values.email);
   for (const key of ['first_name', 'last_name', 'job_title', 'department', 'role']) if (values[key].length > MAX_TEXT) return out('fix', `${key.replace('_', ' ')} is longer than ${MAX_TEXT} characters.`);
-  const wanted = (values.role || 'staff').toLowerCase();
-  const role = known.roles.find((entry) => entry.name.toLowerCase() === wanted || entry.role_key === wanted.replace(/\s+/g, '_'));
+  const role = pickRole(values.role, known.roles);
   if (!role) return out('fix', `There is no "${values.role}" role. Roles: ${known.roles.map((entry) => entry.name).join(', ')}.`);
   if (isProtected(role) && !known.protectedAllowed) return out('fix', `You can't invite people with the ${role.name} role.`);
   values.role = role.name;
@@ -115,7 +120,7 @@ function checkRow(values, known, seen) {
   return { ...out('ready', ''), role_id: role.role_id, department_id: department?.department_id || null, new_department: Boolean(values.department && !department) };
 }
 
-const requireStaffManagement = async (actor) => { if (!await hasPermission(actor, 'manage_staff')) throw fail('You need the Manage staff permission to import staff.', 403); };
+const requireStaffManagement = async (actor) => { if (!await hasPermission(actor, 'manage_staff')) throw fail('You need the Manage staff permission to import people.', 403); };
 const requireRows = (rows, max) => {
   if (!Array.isArray(rows) || !rows.length) throw fail('There are no rows to import.');
   if (rows.length > max) throw fail(`Import up to ${max} rows at a time.`);
@@ -179,4 +184,4 @@ async function finish(actor, { totals } = {}, { organizationId }) {
   return { recorded: true };
 }
 
-module.exports = { columns, check, send, finish, byHeaders, mask, normalize, codeFor, task, FIELDS, MAX_ROWS, BATCH, EXPIRES_HOURS };
+module.exports = { columns, check, send, finish, byHeaders, mask, normalize, pickRole, codeFor, task, FIELDS, MAX_ROWS, BATCH, EXPIRES_HOURS };
