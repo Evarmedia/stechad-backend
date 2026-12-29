@@ -141,6 +141,56 @@ else {
     const missingActor = await models.Invoice.create({ organization_id: a.organization_id, invoice_type: 'staff', invoice_number: 'HISTORY-NO-ACTOR', period: 'History retained', amount: 7, submitted_by: null });
     const approvals = await request('/admin/workforce', a); assert.equal(approvals.status, 200, JSON.stringify(approvals.body)); assert.ok(JSON.stringify(approvals.body).includes(missingActor.invoice_id));
   });
+  test('the admin dashboard counts people, today\'s attendance and applications in its own organization only', async () => {
+    const { getWorkforceMoment } = require('../utils/attendanceScheduler');
+    const today = getWorkforceMoment().format('YYYY-MM-DD'), yesterday = getWorkforceMoment().subtract(1, 'day').format('YYYY-MM-DD');
+    const make = async (slug) => {
+      const org = await models.Organization.create({ slug, name: slug }), roles = {};
+      for (const key of ['super_admin', 'admin', 'staff', 'talent']) roles[key] = await models.Role.create({ organization_id: org.organization_id, role_key: key, name: key, is_system: true });
+      const add = async (name, role, { department, status = 'active', attendance, day = today } = {}) => {
+        const user = await models.User.create({ email: `${name}@${slug}.test`, first_name: name, role_id: roles[role].role_id });
+        const membership = await models.OrganizationMembership.create({ organization_id: org.organization_id, user_id: user.user_id, membership_role: 'member', status });
+        await models.HRProfile.create({ organization_id: org.organization_id, membership_id: membership.membership_id, user_id: user.user_id, role_id: roles[role].role_id, department_id: department?.department_id, job_title: `${name} title` });
+        if (attendance) await models.Attendance.create({ organization_id: org.organization_id, user_id: user.user_id, work_date: day, clock_in: new Date(), status: attendance });
+        return user;
+      };
+      return { org, add };
+    };
+    const home = await make('dash-home'), away = await make('dash-away');
+    const sales = await models.Department.create({ organization_id: home.org.organization_id, name: 'Sales', code: 'SAL' });
+    const boss = await home.add('boss', 'super_admin');
+    await home.add('manager', 'admin', { attendance: 'late' });
+    await home.add('seller', 'staff', { department: sales, attendance: 'completed' });
+    await home.add('absentee', 'staff', { department: sales, attendance: 'absent' });
+    await home.add('earlier', 'staff', { department: sales, attendance: 'present', day: yesterday });
+    await home.add('leaver', 'staff', { department: sales, status: 'suspended' });
+    await home.add('candidate', 'talent');
+    await away.add('outsider', 'staff', { attendance: 'present' });
+    for (const [place, title, status, applications] of [[home, 'Open', 'active', ['pending', 'pending', 'reviewed', 'shortlisted', 'accepted']], [home, 'Closed', 'closed', ['rejected']], [away, 'Away', 'active', ['pending']]]) {
+      const own = { organization_id: place.org.organization_id };
+      const job = await models.Job.create({ ...own, title, company: 'Co', location: 'Lagos', description: title, status, posted_by: boss.user_id });
+      for (const state of applications) {
+        const user = await models.User.create({ email: `${randomUUID()}@applicant.test`, role_id: aRole.role_id });
+        const talent = await models.Talent.create({ ...own, user_id: user.user_id });
+        await models.Application.create({ ...own, job_id: job.jobs_id, job_title: title, talent_id: talent.talent_id, user_id: user.user_id, status: state });
+      }
+    }
+    const result = await request('/admin/dashboard', home.org, {}, boss); assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { people, applications, statistics, recentActivity } = result.body.data;
+    const { newest, ...figures } = people;
+    assert.deepEqual(figures, { total: 5, inactive: 1, active: 4, present: 2, departments: [{ name: 'Sales', total: 3, present: 1 }, { name: 'Unassigned', total: 1, present: 1 }] });
+    assert.deepEqual(newest.map((row) => [row.name, row.job_title, row.department, row.present]), [['earlier', 'earlier title', 'Sales', false], ['absentee', 'absentee title', 'Sales', false], ['seller', 'seller title', 'Sales', true], ['manager', 'manager title', 'Unassigned', true]]);
+    assert.deepEqual(applications, { pending: 2, in_progress: 2, accepted: 1, rejected: 1 });
+    assert.equal(statistics.totalApplications, 6); assert.equal(statistics.newApplicationsThisMonth, 6); assert.equal(statistics.totalJobs, 2); assert.equal(statistics.openJobs, 1);
+    assert.equal(recentActivity.recentJobs.length, 2);
+    const empty = await models.Organization.create({ slug: 'dash-empty', name: 'Empty' });
+    const role = await models.Role.create({ organization_id: empty.organization_id, role_key: 'super_admin', name: 'Super Admin', is_system: true });
+    const membership = await models.OrganizationMembership.create({ organization_id: empty.organization_id, user_id: boss.user_id, membership_role: 'owner' });
+    await models.HRProfile.create({ organization_id: empty.organization_id, membership_id: membership.membership_id, user_id: boss.user_id, role_id: role.role_id });
+    const none = await request('/admin/dashboard', empty, {}, boss); assert.equal(none.status, 200, JSON.stringify(none.body));
+    assert.deepEqual(none.body.data.people, { total: 0, inactive: 0, active: 0, present: 0, departments: [], newest: [] });
+    assert.deepEqual(none.body.data.applications, { pending: 0, in_progress: 0, accepted: 0, rejected: 0 });
+  });
   test('becoming the Super Admin cancels attendance only in that organization, promotion to admin keeps it, and preferences remain independent', async () => {
     const staffRole = await models.Role.create({ organization_id: a.organization_id, role_key: 'staff', name: 'Staff', is_system: true });
     assert.equal((await request(`/admin/workforce/users/${employee.user_id}`, a, { method: 'PUT', body: JSON.stringify({ role_id: staffRole.role_id }) })).status, 200);

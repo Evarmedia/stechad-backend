@@ -719,7 +719,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get the caller's approval queue
-      description: Returns only approval items supported by the caller's effective leave, expense, receipt-verification, or invoice permissions.
+      description: Returns only approval items supported by the caller's effective leave, expense, receipt-verification, or invoice permissions. Each item has title plus start_date and end_date (leave) or amount and currency (expense, invoice); item is the same in one line.
       responses:
         '200':
           description: Approval queue retrieved successfully.

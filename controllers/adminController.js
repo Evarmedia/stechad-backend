@@ -38,6 +38,7 @@ const zohoService = require("../utils/zohoService");
 const { reviewApproval } = require("../services/workforceActions");
 const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
+const { getWorkforceMoment } = require("../utils/attendanceScheduler");
 const { buildLocationLabel } = require("../utils/geoapify");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
 const { ROLE_INCLUDE, getRoleKey, findRoleByIdentifier, findRoleByKey, isWorkforceRole, directoryWhere, requireDirectoryTarget, personalFeaturePath } = require("../utils/roleUtils");
@@ -54,6 +55,51 @@ const sanitizeKpiCriteria = (criteria) => {
       return { id, title: String(criterion.title).trim() };
     });
 };
+
+// Everyone who clocked in on the current attendance day, the Lagos day clock-ins are saved under.
+const presentToday = async () => new Set((await Attendance.findAll({
+  where: { work_date: getWorkforceMoment().format("YYYY-MM-DD"), status: { [Op.notIn]: ["absent", "cancelled"] } },
+  attributes: ["user_id"],
+})).map((entry) => entry.user_id));
+
+// The People page's directory in figures: no super admins or talents. Only active people are expected to clock in.
+async function peopleOverview() {
+  const [people, present] = await Promise.all([
+    User.findAll({
+      where: directoryWhere(true),
+      order: [["created_at", "DESC"]],
+      attributes: ["user_id", "first_name", "last_name", "email", "employee_id", "job_title", "department_id", "is_active", "created_at"],
+      include: [ROLE_INCLUDE, { model: Department, as: "department", attributes: ["department_id", "name"] }],
+    }),
+    presentToday(),
+  ]);
+  const active = people.filter((person) => person.is_active);
+  const departments = new Map();
+  for (const person of active) {
+    const name = person.department?.name || "Unassigned";
+    const row = departments.get(name) || { name, total: 0, present: 0 };
+    row.total += 1;
+    if (present.has(person.user_id)) row.present += 1;
+    departments.set(name, row);
+  }
+  const rows = [...departments.values()].sort((x, y) => y.total - x.total || x.name.localeCompare(y.name));
+  return {
+    total: people.length,
+    inactive: people.length - active.length,
+    active: active.length,
+    present: rows.reduce((sum, row) => sum + row.present, 0),
+    departments: rows,
+    newest: active.slice(0, 4).map((person) => ({
+      id: person.user_id,
+      name: `${person.first_name || ""} ${person.last_name || ""}`.trim() || person.email,
+      employee_id: person.employee_id,
+      job_title: person.job_title,
+      department: person.department?.name || "Unassigned",
+      present: present.has(person.user_id),
+      joined_at: person.created_at,
+    })),
+  };
+}
 
 // Get admin dashboard overview
 const getDashboard = async (req, res) => {
@@ -117,7 +163,22 @@ const getDashboard = async (req, res) => {
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
     });
 
+    const [openJobs, newApplicationsThisMonth, byStatus, people] = await Promise.all([
+      Job.count({ where: { status: "active" } }),
+      Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } }),
+      Application.count({ group: ["status"] }),
+      peopleOverview(),
+    ]);
+    const applicationsIn = (...statuses) => byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + Number(row.count), 0);
+
     const dashboardData = {
+      people,
+      applications: {
+        pending: applicationsIn("pending"),
+        in_progress: applicationsIn("reviewed", "shortlisted"),
+        accepted: applicationsIn("accepted"),
+        rejected: applicationsIn("rejected"),
+      },
       statistics: {
         totalUsers,
         softDeletedUsers,
@@ -128,6 +189,8 @@ const getDashboard = async (req, res) => {
         totalProjects,
         newUsersThisMonth,
         newJobsThisMonth,
+        openJobs,
+        newApplicationsThisMonth,
       },
       recentActivity: {
         recentTalents,
@@ -282,9 +345,7 @@ const getWorkforce = async (req, res) => {
       Role.findAll({ where: { role_key: { [Op.notIn]: process.env.PRODUCT_ACCESS_ENFORCED === "true" ? ["talent"] : ["talent", "super_admin"] } }, order: [["name", "ASC"]] }),
     ]);
 
-    const today = new Date().toISOString().slice(0, 10);
-    const attendanceToday = await Attendance.findAll({ where: { work_date: today, status: { [Op.notIn]: ["absent", "cancelled"] } }, attributes: ["user_id"] });
-    const presentUserIds = new Set(attendanceToday.map((entry) => entry.user_id));
+    const presentUserIds = await presentToday();
     const staffDirectory = allUsers.map((user) => {
       const roleKey = getRoleKey(user);
       const browserLocation = user.location_sharing_enabled

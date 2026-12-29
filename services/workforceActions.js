@@ -343,22 +343,23 @@ const holidays = ({ all = false } = {}) => Holiday.findAll({ where: all ? {} : {
 const ownerName = (person) => `${person?.first_name || ""} ${person?.last_name || ""}`.trim() || person?.email;
 
 // Requests waiting for this person's decision, by the approval permissions they hold; never their own.
+// `item` is the request in one line; title with its dates or amount is the same in parts, for pages that format them.
 async function approvalQueue(actor) {
   const [canLeave, canExpenses, canVerifyReceipts, canInvoices] = await Promise.all(["approve_leave", "approve_expenses", "verify_receipts", "approve_invoices"].map((key) => hasPermission(actor, key)));
   const person = { model: User, paranoid: false, attributes: ["first_name", "last_name", "email"] };
   const queries = [];
   if (canLeave) queries.push(LeaveRequest.findAll({ where: { status: "pending", ...notOwnedBy("user_id", actor.user_id) }, include: [{ ...person, as: "requester" }], order: [["created_at", "ASC"]] })
-    .then((rows) => rows.map((row) => ({ id: row.leave_request_id, type: "leave", owner: ownerName(row.requester), item: `${row.leave_type}: ${row.start_date} – ${row.end_date}`, status: titleCase(row.status), actions: ["approved", "rejected"], description: row.reason || null }))));
+    .then((rows) => rows.map((row) => ({ id: row.leave_request_id, type: "leave", owner: ownerName(row.requester), item: `${row.leave_type}: ${row.start_date} – ${row.end_date}`, title: row.leave_type, start_date: row.start_date, end_date: row.end_date, status: titleCase(row.status), actions: ["approved", "rejected"], description: row.reason || null }))));
   if (canExpenses || canVerifyReceipts) queries.push(ExpenseClaim.findAll({ where: { status: { [Op.in]: canExpenses && canVerifyReceipts ? ["pending", "approved"] : canExpenses ? ["pending"] : ["approved"] }, ...notOwnedBy("user_id", actor.user_id) }, include: [{ ...person, as: "claimant" }], order: [["created_at", "ASC"]] })
     .then((rows) => Promise.all(rows.map(async (row) => {
       let receiptUrl = null;
       if (row.receipt_object_name) {
         try { receiptUrl = await getV4ReadSignedUrl(row.receipt_object_name, 3600); } catch (error) { console.error("Failed to sign expense receipt URL:", error.message); }
       }
-      return { id: row.expense_claim_id, type: "expense", owner: ownerName(row.claimant), item: `${row.category}: ${row.currency} ${Number(row.amount).toFixed(2)}`, status: titleCase(row.status), actions: row.status === "approved" ? ["receipt_verified"] : ["approved", "rejected"], receipt_url: receiptUrl, description: row.description || null, receipt_name: row.receipt_original_name || null };
+      return { id: row.expense_claim_id, type: "expense", owner: ownerName(row.claimant), item: `${row.category}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.category, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["receipt_verified"] : ["approved", "rejected"], receipt_url: receiptUrl, description: row.description || null, receipt_name: row.receipt_original_name || null };
     }))));
   if (canInvoices) queries.push(Invoice.findAll({ where: { status: { [Op.in]: ["pending", "approved"] }, ...notOwnedBy("submitted_by", actor.user_id) }, include: [{ ...person, as: "submitter" }], order: [["created_at", "ASC"]] })
-    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, status: titleCase(row.status), actions: row.status === "approved" ? ["accounts_approved"] : ["approved", "disputed"], description: row.notes || null }))));
+    .then((rows) => rows.map((row) => ({ id: row.invoice_id, type: "invoice", owner: ownerName(row.submitter), item: `${row.invoice_number}: ${row.currency} ${Number(row.amount).toFixed(2)}`, title: row.invoice_number, amount: Number(row.amount), currency: row.currency, status: titleCase(row.status), actions: row.status === "approved" ? ["accounts_approved"] : ["approved", "disputed"], description: row.notes || null }))));
   return (await Promise.all(queries)).flat();
 }
 

@@ -22,6 +22,7 @@ router.use(authenticate, authorize('super_admin', 'admin'));
  * /admin/dashboard:
  *   get:
  *     summary: Get admin dashboard overview
+ *     description: People and today's attendance by department, applications by stage, totals with 30-day growth, and the latest talents, jobs and projects.
  *     tags: [Admin]
  *     responses:
  *       200:
