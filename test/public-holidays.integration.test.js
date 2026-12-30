@@ -46,7 +46,7 @@ else {
     assert.ok((await h.ok(platform('', { as: viewer }))).holidays.length);
     await h.refused(platform('', { as: viewer, body: { name: 'Day', date: day(30) } }), 403, 'PLATFORM_ACCESS_DENIED');
     await h.refused(platform('', { as: kora.owner }), 403, 'PLATFORM_ACCESS_DENIED');
-    for (const body of [{ name: ' ', date: day(30) }, { name: 'Day', date: '2027-02-30' }, { name: 'Day' }, { name: 'x'.repeat(121), date: day(30) }, { name: 'Day', date: day(30), expected: 'no' }]) await h.refused(platform('', { body }), 400, 'HOLIDAY_INVALID');
+    for (const body of [{ name: ' ', date: day(30) }, { name: 'Day', date: '2027-02-30' }, { name: 'Day', date: '0027-03-10' }, { name: 'Day' }, { name: 'x'.repeat(121), date: day(30) }, { name: 'Day', date: day(30), expected: 'no' }]) await h.refused(platform('', { body }), 400, 'HOLIDAY_INVALID');
     await h.refused(platform('/nothing', { method: 'DELETE' }), 404, 'HOLIDAY_NOT_FOUND');
   });
 
@@ -81,6 +81,18 @@ else {
     assert.equal((await holidaysOf(kora, { name: 'Declared day' })).length, 0); assert.equal(await listed('Declared day'), undefined);
   });
 
+  test('a clock-in being saved while a holiday is added gets no mark', async () => {
+    const { runWithTenant, resolveTenantContext } = require('../services/tenantContext'), { punctualityFor } = require('../utils/punctuality');
+    const at = now.clone().add(20, 'days').hour(11); while (at.isoWeekday() > 5) at.add(1, 'day');
+    const date = at.format('YYYY-MM-DD'), user_id = kora.staff[0].user_id; await m.Holiday.destroy({ where: { organization_id: kora.id, date } });
+    let adding; const entry = await runWithTenant(await resolveTenantContext({ userId: user_id, organizationId: kora.id }), () => h.db.transaction(async (transaction) => {
+      const punctuality = await punctualityFor(at, transaction); assert.equal(punctuality, 'late');
+      adding = platform('', { body: { name: 'Sudden day', date } }); await new Promise((resolve) => setTimeout(resolve, 400)); // it waits for this clock-in
+      return m.Attendance.create({ organization_id: kora.id, user_id, work_date: date, clock_in: at.toDate(), status: 'present', punctuality }, { transaction });
+    }));
+    assert.equal((await adding).status, 201); assert.equal((await entry.reload()).punctuality, null);
+  });
+
   test('a change within the next week tells everyone in the organization once', async () => {
     const said = async () => (await m.Notification.findAll({ where: { organization_id: kora.id }, raw: true })).map((row) => row.message).sort();
     await m.Holiday.destroy({ where: { organization_id: kora.id, date: Array.from({ length: 50 }, (_, index) => day(index)) } }); // a real holiday in these weeks would be skipped
@@ -89,6 +101,8 @@ else {
     await h.ok(platform(`/${far.holiday_id}`, { method: 'PATCH', body: { date: day(41) } })); await h.ok(platform(`/${near.holiday_id}`, { method: 'PATCH', body: { name: 'Near day off' } }));
     await h.ok(platform(`/${near.holiday_id}`, { method: 'PATCH', body: { date: day(6) } }));
     await eventually(said, Array(3).fill(`Near day off is now on ${day(6)}, not ${day(5)}.`)); // the owner and two staff
+    for (const to of [5, 6, 5]) await h.ok(platform(`/${near.holiday_id}`, { method: 'PATCH', body: { date: day(to) } }));
+    await eventually(async () => (await said()).length, 12); // four moves, though two of the messages are the same
     await h.ok(platform(`/${near.holiday_id}`, { method: 'DELETE' }));
     // Everywhere, so that nothing is still being sent when the storage is taken down.
     await eventually(() => m.Notification.count({ where: { title: 'Holiday removed' } }), await m.OrganizationMembership.count({ where: { status: 'active' } }));

@@ -3,6 +3,7 @@
 // is added, moved or removed afterwards changes it (refreshMarks).
 const { Op } = require("sequelize");
 const moment = require("moment");
+const sequelize = require("../config/database");
 const hrModels = require("../services/hrModels");
 const { recordAudit } = require("./audit");
 const { getWorkforceMoment } = require("./attendanceScheduler");
@@ -19,7 +20,13 @@ const workdayProblem = ({ WORK_START_TIME: start, LATE_AFTER_MINUTES: grace }) =
 
 // A day off for the whole organization. Optional holidays and ones for a region are not: nobody recorded who has them off.
 const EVERYONE_OFF = { region: null, type: { [Op.notIn]: ["Optional", "Regional"] } };
-const isDate = (value) => typeof value === "string" && moment(value, "YYYY-MM-DD", true).isValid();
+// The years keep out a mistyped one ("0027"), which no calendar page would ever show.
+const isDate = (value) => typeof value === "string" && /^20\d\d-/.test(value) && moment(value, "YYYY-MM-DD", true).isValid();
+// A clock-in shares the lock of its day; changing that day's holidays takes it alone. So a clock-in either sees the
+// change, or is saved before the marks are worked out again. The days are locked in order, against deadlocks.
+const lockDays = async (dates, transaction, shared = false) => {
+  for (const date of [...new Set(dates)].sort()) await sequelize.query(`SELECT pg_advisory_xact_lock${shared ? "_shared" : ""}(hashtext(:day))`, { replacements: { day: `${sequelize.options.schema || "public"}:holidays:${date}` }, transaction });
+};
 // A request works in its own organization. Work for all of them (the platform's holidays) names each one.
 const within = (organizationId) => organizationId ? { m: require("../models"), scope: { organization_id: organizationId } } : { m: hrModels, scope: {} };
 
@@ -37,7 +44,9 @@ const punctualityAt = (at, { start, lateAfterMinutes }) => {
 
 // Nobody is due at a set time on a weekend or holiday, so those days get no mark.
 async function punctualityFor(at, transaction) {
-  if (at.isoWeekday() > 5 || await hrModels.Holiday.findOne({ where: { ...EVERYONE_OFF, date: at.format("YYYY-MM-DD") }, transaction })) return null;
+  if (at.isoWeekday() > 5) return null;
+  await lockDays([at.format("YYYY-MM-DD")], transaction, true);
+  if (await hrModels.Holiday.findOne({ where: { ...EVERYONE_OFF, date: at.format("YYYY-MM-DD") }, transaction })) return null;
   return punctualityAt(at, await workday(transaction));
 }
 
@@ -45,6 +54,7 @@ async function punctualityFor(at, transaction) {
 // again get theirs from the clock-in time and today's start time.
 async function refreshMarks(dates, { organizationId, actor, transaction }) {
   const { m, scope } = within(organizationId), work_date = [...new Set(dates)];
+  await lockDays(work_date, transaction);
   const entries = await m.Attendance.findAll({ where: { ...scope, work_date, status: { [Op.ne]: "cancelled" } }, transaction, lock: transaction.LOCK.UPDATE });
   if (!entries.length) return;
   const off = new Set((await m.Holiday.findAll({ where: { ...scope, ...EVERYONE_OFF, date: work_date }, attributes: ["date"], transaction })).map((row) => row.date)), hours = await workday(transaction, organizationId);
@@ -57,4 +67,4 @@ async function refreshMarks(dates, { organizationId, actor, transaction }) {
   if (changed) await recordAudit({ organizationId, actor, action: "attendance.arrivals_refreshed", target_type: "Attendance", changes: { dates: work_date, entries: changed } }, transaction);
 }
 
-module.exports = { PUNCTUALITY, WORKDAY_DEFAULTS, EVERYONE_OFF, isDate, workdayProblem, workday, punctualityAt, punctualityFor, refreshMarks };
+module.exports = { PUNCTUALITY, WORKDAY_DEFAULTS, EVERYONE_OFF, isDate, lockDays, workdayProblem, workday, punctualityAt, punctualityFor, refreshMarks };

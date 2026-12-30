@@ -7,7 +7,7 @@ const db = require('../config/database');
 const { PublicHoliday, Attendance } = require('../models');
 const { getWorkforceMoment, jobOrganizations } = require('../utils/attendanceScheduler');
 const { nigerianHolidays } = require('../utils/nigerianHolidays');
-const { refreshMarks, isDate } = require('../utils/punctuality');
+const { refreshMarks, isDate, lockDays } = require('../utils/punctuality');
 const authorization = require('./platformAuthorization');
 
 const fail = authorization.fail;
@@ -29,6 +29,7 @@ async function copy({ ids, organizationId, from }, transaction) {
 // Works out the arrival marks again in the organizations whose holidays changed on these dates.
 async function settle(organizations, dates, { actor, transaction }) {
   if (!organizations.length) return;
+  await lockDays(dates, transaction); // before looking for attendance, so a clock-in being saved now counts
   const worked = await Attendance.findAll({ where: { organization_id: organizations, work_date: dates }, attributes: ['organization_id'], group: ['organization_id'], raw: true, transaction });
   for (const { organization_id: organizationId } of worked) await refreshMarks(dates, { organizationId, actor, transaction });
 }
@@ -57,7 +58,7 @@ function startScheduler() {
 const soon = (date) => date >= today() && date <= getWorkforceMoment().add(7, 'days').format('YYYY-MM-DD');
 async function announce(organizations, title, message) {
   const { notifyMembers } = require('../utils/holidayNotifications');
-  for (const { organization_id: organizationId } of await jobOrganizations()) if (organizations.includes(organizationId)) await notifyMembers(organizationId, [{ title, message, metadata: { organization_id: organizationId } }]);
+  for (const { organization_id: organizationId } of await jobOrganizations()) if (organizations.includes(organizationId)) await notifyMembers(organizationId, [{ title, message, metadata: { organization_id: organizationId }, again: true }]);
 }
 const tell = (...args) => { announce(...args).catch((error) => console.error('Holiday change notification failed:', error.message)); };
 
@@ -73,7 +74,7 @@ async function list() {
 function input(body, current = {}) {
   const { name = current.name, date = current.date, expected = current.expected ?? false } = body || {};
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 120) throw fail(400, 'HOLIDAY_INVALID', 'Enter a name of up to 120 characters');
-  if (!isDate(date)) throw fail(400, 'HOLIDAY_INVALID', 'Enter the date as YYYY-MM-DD');
+  if (!isDate(date)) throw fail(400, 'HOLIDAY_INVALID', 'Enter a date between 2000 and 2099, as YYYY-MM-DD');
   if (typeof expected !== 'boolean') throw fail(400, 'HOLIDAY_INVALID', 'Say whether the date is still expected');
   return { name: name.trim(), date, expected };
 }

@@ -103,7 +103,7 @@ const actions = [
   },
   {
     name: 'hr_policy', label: 'your HR policy',
-    description: 'The organization\'s HR policy text (markdown, its own words), the person\'s leave balance and the next holidays. Use it for any question about rules, entitlements or procedures (leave, sick days, working hours, expenses, conduct). Answer only from the policy and these records and name the section you used ("Under Leave, ..."). If the policy does not cover it, say "Your HR policy doesn\'t cover this" and suggest asking HR; never guess or use general knowledge.',
+    description: 'The organization\'s HR policy text (markdown, its own words), the person\'s leave balance and the next holidays (expected: true means the date is not confirmed yet). Use it for any question about rules, entitlements or procedures (leave, sick days, working hours, expenses, conduct). Answer only from the policy and these records and name the section you used ("Under Leave, ..."). If the policy does not cover it, say "Your HR policy doesn\'t cover this" and suggest asking HR; never guess or use general knowledge.',
     input: none, suggestion: 'What does our policy say about sick leave?',
     allowed: async () => true,
     maxResult: 24000, // the whole policy (up to 20,000 characters) with the leave balance and holidays
@@ -133,10 +133,10 @@ const actions = [
   },
   {
     name: 'upcoming_holidays', label: 'upcoming holidays',
-    description: 'The organization\'s next 10 holidays: name, date and type.',
+    description: 'The organization\'s next 10 holidays: name, date, type and expected. expected: true means the government has not confirmed the date yet, so say that it is only expected.',
     input: none, suggestion: 'When is the next public holiday?',
     allowed: async () => true,
-    run: async () => ({ data: recent(await workforce.holidays(), 10).map(({ name, date, type }) => ({ name, date, type })) }),
+    run: async () => ({ data: recent(await workforce.holidays(), 10).map(({ name, date, type, expected }) => ({ name, date, type, expected })) }),
   },
   {
     name: 'my_approvals', label: 'your approval queue',

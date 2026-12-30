@@ -9,7 +9,8 @@ const { ROLE_INCLUDE, personalFeaturePath } = require("./roleUtils");
 // What a reminder says. A date the government has not confirmed yet is only expected.
 const reminder = (holiday, days) => ({ title: `Holiday in ${days} day${days === 1 ? "" : "s"}`, message: `${holiday.name} is ${holiday.expected ? "expected " : ""}on ${holiday.date}${holiday.region ? ` for ${holiday.region}` : ""}.` });
 
-// Gives every active member of an organization each notice once.
+// Gives every active member of an organization each notice, once unless it says `again`: a day moved back and forth
+// repeats a message, and the last one has to be the true one.
 async function notifyMembers(organizationId, notices) {
   let created = 0;
   const memberships = await OrganizationMembership.findAll({ where: { organization_id: organizationId, status: "active" }, attributes: ["user_id"] });
@@ -20,12 +21,12 @@ async function notifyMembers(organizationId, notices) {
       const user = await lockJobMember(organizationId, user_id, transaction);
       if (!user) return 0;
       let count = 0;
-      for (const { title, message, metadata } of notices) {
+      for (const { title, message, metadata, again } of notices) {
         const where = { organization_id: organizationId, user_id, title, message };
         // The membership lock above serializes this dedupe. Avoid Sequelize's
         // findOrCreate savepoint: notification afterCommit hooks must attach to
         // the outer transaction so delivery runs after the reminder commits.
-        if (!await Notification.findOne({ where, transaction })) {
+        if (again || !await Notification.findOne({ where, transaction })) {
           const notification = await Notification.create({ ...where, type: "info", action_url: personalFeaturePath(user, "holidays"), metadata }, { transaction });
           if (notification) count++;
         }
