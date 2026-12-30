@@ -11,7 +11,7 @@ async function read(actor, { organizationId }) {
     workforce.leave(actor).catch(() => null),
     workforce.holidays().catch(() => []),
   ]);
-  const extra = { leave_balance: leave?.balance || null, next_holidays: holidays.slice(0, 10).map(({ name, date, type }) => ({ name, date, type })) };
+  const extra = { leave_balance: leave?.balance || null, next_holidays: holidays.slice(0, 10).map(({ name, date, type, expected }) => ({ name, date, type, expected })) };
   const policy = organization?.settings?.hr_policy || '';
   if (policy) return { data: { policy, ...extra } };
   const membership = await OrganizationMembership.findOne({ where: { organization_id: organizationId, user_id: actor.user_id, status: 'active' }, attributes: ['membership_role'] });

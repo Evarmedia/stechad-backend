@@ -11,7 +11,7 @@ const { hasPermission } = require("../middleware/auth");
 const { notOwnedBy } = require("../utils/approvalQueue");
 const { notifyPermissionHolders } = require("../utils/workforceNotification");
 const { getWorkforceMoment, isAttendanceDayClosed, reconcileUnclosedAttendance, isAfterAutoClockOut, autoClockOutDeadline } = require("../utils/attendanceScheduler");
-const { workday, punctualityFor } = require("../utils/punctuality");
+const { EVERYONE_OFF, workday, punctualityFor } = require("../utils/punctuality");
 const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
@@ -213,9 +213,10 @@ const getAttendanceData = async (userId) => {
     (entry) => !["absent", "cancelled"].includes(entry.status),
   );
   const completed = monthEntries.filter((entry) => entry.clock_out).length;
+  const off = new Set((await Holiday.findAll({ where: { ...EVERYONE_OFF, date: { [Op.between]: [monthStart, monthEnd] } }, attributes: ["date"] })).map((row) => row.date));
   const expectedDaysToDate = Array.from({ length: now.date() }, (_, index) =>
     now.clone().startOf("month").add(index, "days"),
-  ).filter((day) => day.isoWeekday() <= 5).length;
+  ).filter((day) => day.isoWeekday() <= 5 && !off.has(day.format("YYYY-MM-DD"))).length;
   const today =
     entries.find((entry) => entry.work_date === now.format("YYYY-MM-DD")) ||
     null;

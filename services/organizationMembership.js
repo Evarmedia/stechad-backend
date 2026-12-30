@@ -90,6 +90,7 @@ async function createOrganization(actor, input, { transaction: outer } = {}) {
       throw error;
     });
     const membership = await OrganizationMembership.create({ organization_id: organization.organization_id, user_id: actor.user_id, membership_role: 'owner' }, { transaction });
+    await require('./publicHolidays').fillOrganization(organization.organization_id, transaction);
     if (process.env.PRODUCT_ACCESS_ENFORCED === 'true') {
       await audit(actor, organization.organization_id, 'organization.created', organization.organization_id, {}, transaction);
       return { organization, membership };

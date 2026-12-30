@@ -48,6 +48,15 @@ Organization/global-user status changes and grant creation/revocation require a 
 
 Only grant-managing super admins can mutate identities that have platform grants. Self-lockout is rejected. Grant revocation and privileged global-account changes share a database transaction lock and preserve an active verified platform super admin once bootstrapped. Platform audit reads select `platform.*` events and explicitly allowlisted changes. Audit entries contain no submitted verification code, factor secret or raw recovery code.
 
+## Public holidays
+
+STECHAD keeps one list of Nigerian public holidays (`public_holidays`) and copies it into every organization's own holidays. `platform.holidays.read` shows it; `platform.holidays.manage` (super admin only) changes it, with fresh MFA. Every change is audited (`platform.holidays.added`, `.updated`, `.removed`).
+
+- **Filling:** at start-up and once a day, from today to the end of next year. A new organization is filled when it is created. A date the organization already has a holiday on is skipped, and a copy it deleted does not come back. Filling notifies nobody.
+- **Dates:** real dates only. When the government declares a Monday for a holiday on a weekend, add that Monday by hand. Eid-el-Fitr, Eid-el-Kabir and Eid-ul-Maulud are estimates from the Islamic calendar and stay `expected: true` until someone confirms them here.
+- **Correcting a day** (`PATCH` or `DELETE /api/platform/holidays/:holidayId`) changes every copy an organization has not edited or deleted, and works out the arrival marks of those days again. When the change is within the next 7 days, each active person gets one notification.
+- **An organization with its own holiday on the date**, even an optional or regional one, gets no copy, also when the day is moved later. Its admin adds the day by hand.
+
 ## Payroll
 
 `platform.payroll.read` shows the payroll switch, wallet applications and wallets; `platform.payroll.manage` changes them. Changes need fresh MFA and a reason (see `payroll.md`, "API").
