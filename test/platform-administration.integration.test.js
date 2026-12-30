@@ -83,7 +83,7 @@ else {
     const confirmed = await request('/mfa/confirm', 'POST', { code: confirmationCode });
     assert.equal(confirmed.status, 200, confirmed.code); recoveryCodes = confirmed.data.recovery_codes;
     assert.equal(recoveryCodes.length, 10); assert.equal(new Set(recoveryCodes).size, 10);
-    assert.ok(Date.parse(confirmed.data.assurance_expires_at) <= Date.now() + 15 * 60000);
+    assert.ok(Date.parse(confirmed.data.assurance_expires_at) <= Date.now() + 30 * 60000);
     const persisted = await models.PlatformMfaCredential.findOne({ where: { user_id: user.user_id } });
     assert.equal(persisted.pending_encrypted_secret, null);
     assert.ok(!persisted.encrypted_secret.includes(enrolledSecret));

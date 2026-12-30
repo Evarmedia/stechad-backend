@@ -60,6 +60,8 @@ const PLATFORM_STORAGE = Object.freeze([
   { table: 'attendance_entries', columns: ['sessions', 'worked_seconds'], migration: '20261231100000-interval-attendance.js' },
   { table: 'hr_profiles', columns: ['interval_agreed_at'], migration: '20261231100000-interval-attendance.js' },
   { table: 'attendance_locations', columns: ['location_id', 'recorded_at'], migration: '20261231100000-interval-attendance.js' },
+  { table: 'platform_roles', columns: ['permission_keys', 'deleted_at'], migration: '20261231110000-platform-roles.js' },
+  { table: 'sales_settings', columns: ['settings_key', 'copy_to'], migration: '20261231110000-platform-roles.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;

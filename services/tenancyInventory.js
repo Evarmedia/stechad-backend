@@ -23,6 +23,8 @@ const GLOBAL_SECURITY_TABLES = Object.freeze([
   'payroll_settings',
   // Requests from the public marketing sites, before any organization exists.
   'demo_requests',
+  // Who else gets the email about a new demo request (services/demoRequests.js).
+  'sales_settings',
   // The platform's calendar of public holidays (services/publicHolidays.js).
   'public_holidays',
   // Last values of contracted legacy HR columns, keyed by global user (ADR 0001).

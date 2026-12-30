@@ -1,15 +1,15 @@
 const { Op } = require('sequelize');
 const { User, AuthSession, PlatformRole, PlatformRoleGrant, IdentityAuditLog } = require('../models');
 const sequelize = require('../config/database');
-const { ROLES } = require('./platformCatalog');
+const { permissionsOf } = require('./platformCatalog');
 function fail(status, code, message = code) { return Object.assign(new Error(message), { status, code }); }
 async function serialize(transaction) {
   await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:scope))', { replacements: { scope: `${sequelize.options.schema || 'public'}:platform-authority` }, transaction });
 }
 async function authority(userId, { transaction } = {}) {
   const grants = await PlatformRoleGrant.findAll({ where: { user_id: userId, status: 'active' }, transaction });
-  const roles = grants.length ? await PlatformRole.findAll({ where: { role_id: { [Op.in]: grants.map((g) => g.role_id) } }, transaction }) : [];
-  const supported = roles.map((role) => { const catalog = ROLES.find((entry) => entry.role_key === role.role_key); return catalog ? { role_id: role.role_id, role_key: role.role_key, name: catalog.name, permission_keys: [...catalog.permission_keys] } : null; }).filter(Boolean);
+  const roles = grants.length ? await PlatformRole.findAll({ where: { role_id: { [Op.in]: grants.map((g) => g.role_id) }, deleted_at: null }, transaction }) : [];
+  const supported = roles.map((role) => ({ role_id: role.role_id, role_key: role.role_key, name: role.name, permission_keys: permissionsOf(role) }));
   return { roles: supported, permissions: [...new Set(supported.flatMap((role) => role.permission_keys))] };
 }
 async function audit(actor, action, targetType, targetId, changes = {}, transaction, outcome = 'success') {

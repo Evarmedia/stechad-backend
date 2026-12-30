@@ -34,7 +34,7 @@ function oneOf(value, allowed, message) {
 function input(body) {
   if (!body || typeof body !== 'object') throw fail(400, 'DEMO_REQUEST_INVALID', 'Fill in the form');
   const email = text(body.email, 'work email', 254).toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'DEMO_REQUEST_INVALID', 'Enter a valid work email address');
+  if (!EMAIL.test(email)) throw fail(400, 'DEMO_REQUEST_INVALID', 'Enter a valid work email address');
   const phone = text(body.phone, 'phone number', 40, { required: false });
   if (phone && !/^[+\d][\d\s()-]{5,}$/.test(phone)) throw fail(400, 'DEMO_REQUEST_INVALID', 'Enter a valid phone number or leave it empty');
   return {
@@ -56,21 +56,48 @@ function source(req) {
   return createHmac('sha256', process.env.JWT_SECRET || 'demo-requests').update(address).digest('hex');
 }
 
-async function deliver(to, subject, title, intro, rows) {
-  if (!to) return;
+async function deliver(to, subject, title, intro, rows, cc = []) {
+  if (!to?.length) return;
   if (!sending()) { console.log(`[sales email not sent outside production] ${subject}`); return; }
   const details = rows.filter(([, value]) => value).map(([label, value]) => `<tr><td style="padding:4px 12px 4px 0;color:#555;vertical-align:top">${escape(label)}</td><td style="padding:4px 0;white-space:pre-wrap">${escape(value)}</td></tr>`).join('');
-  await require('../utils/sendEmail')({ to, subject, htmlFilePath: path.join(__dirname, '../templates/salesRequest.html'), replacements: { title: escape(title), intro: escape(intro), details } });
+  await require('../utils/sendEmail')({ to, ...(cc.length ? { cc } : {}), subject, htmlFilePath: path.join(__dirname, '../templates/salesRequest.html'), replacements: { title: escape(title), intro: escape(intro), details } });
 }
 const topicLabel = (row) => row.topic === 'demo' ? 'demo' : 'sales question';
 const productLabel = (key) => ({ hr: 'STECHAD HR', crm: 'CRM', finance: 'Finance', projects: 'Projects' }[key] || 'STECHAD');
 function details(row) {
   return [['Request', row.topic === 'demo' ? 'Book a demo' : 'Ask sales a question'], ['Product', productLabel(row.product_key)], ['Name', row.full_name], ['Work email', row.email], ['Company', row.company], ['Team size', row.team_size], ['Country', row.country], ['Phone', row.phone], ['Message', row.message]];
 }
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_COPIES = 10;
+const mainAddress = () => (process.env.SALES_NOTIFY_EMAIL || '').trim().toLowerCase();
+// A failure here must not stop the main email or the visitor's confirmation.
+const copyTo = () => m.SalesSettings.findByPk('platform').then((row) => row?.copy_to || [], (error) => { console.error('Sales copy addresses unavailable:', error.message); return []; });
+const shown = (row) => ({ main_address: mainAddress() || null, copy_to: row?.copy_to || [], max: MAX_COPIES, updated_at: row?.updated_at || null });
+async function settings() {
+  return shown(await m.SalesSettings.findByPk('platform'));
+}
+async function updateSettings(req) {
+  const authorization = require('./platformAuthorization');
+  const input = req.body?.copy_to;
+  if (!Array.isArray(input) || input.some((value) => typeof value !== 'string')) throw fail(400, 'SALES_SETTINGS_INVALID', 'Enter email addresses');
+  const next = [...new Set(input.map((value) => value.trim().toLowerCase()).filter(Boolean))].filter((address) => address !== mainAddress());
+  const wrong = next.find((address) => address.length > 254 || !EMAIL.test(address) || /[,;<>"]/.test(address));
+  if (wrong) throw fail(400, 'SALES_SETTINGS_INVALID', `${wrong.slice(0, 60)} is not an email address`);
+  if (next.length > MAX_COPIES) throw fail(400, 'SALES_SETTINGS_INVALID', `Add at most ${MAX_COPIES} addresses`);
+  const reason = authorization.reason(req.body.reason);
+  return require('./platformAdministration').mutate(req, 'platform.sales.settings', async (transaction) => {
+    const row = await m.SalesSettings.findByPk('platform', { transaction, lock: transaction.LOCK.UPDATE }), before = row?.copy_to || [];
+    if (+new Date(req.body.updated_at) !== +new Date(row?.updated_at || null)) throw fail(409, 'SALES_SETTINGS_CHANGED', 'Someone else changed these addresses. Close this window and open it again');
+    const [saved] = await m.SalesSettings.upsert({ settings_key: 'platform', copy_to: next, updated_by_user_id: req.identity.user_id }, { transaction, returning: true });
+    await audit(req.identity, 'platform.sales.settings_updated', 'SalesSettings', null, { added: next.filter((address) => !before.includes(address)), removed: before.filter((address) => !next.includes(address)), reason }, transaction);
+    return shown(saved);
+  });
+}
 async function notify(row) {
-  const rows = details(row);
+  const rows = details(row), copies = await copyTo(), main = mainAddress();
   const results = await Promise.allSettled([
-    deliver(process.env.SALES_NOTIFY_EMAIL, `New ${topicLabel(row)} request from ${row.company}`, `New ${topicLabel(row)} request`, 'Reply within one working day. Mark it as contacted in platform admin once you have.', rows),
+    // Without a main address the copies still get it.
+    deliver(main || copies, `New ${topicLabel(row)} request from ${row.company}`, `New ${topicLabel(row)} request`, 'Reply within one working day. Mark it as contacted in platform admin once you have.', rows, main ? copies : []),
     deliver(row.email, 'We have your request', 'Thanks, we have your request', `Someone from STECHAD will reply to ${row.email} within one working day. Here is what you sent us.`, rows),
   ]);
   for (const result of results) if (result.status === 'rejected') console.error('Sales request email failed:', result.reason?.message);
@@ -145,4 +172,4 @@ function startScheduler() {
   setInterval(run, 6 * HOUR).unref();
 }
 
-module.exports = { submit, list, update, purge, startScheduler, TEAM_SIZES };
+module.exports = { submit, list, update, settings, updateSettings, purge, startScheduler, TEAM_SIZES };

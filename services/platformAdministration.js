@@ -1,7 +1,6 @@
 const { Op, fn, col, literal } = require('sequelize');
 const sequelize = require('../config/database');
 const { User, Organization, OrganizationMembership, PlatformRole, PlatformRoleGrant, IdentityAuditLog } = require('../models');
-const { PERMISSIONS, ROLES } = require('./platformCatalog');
 const { fail, reason, serialize, requireAccess, authority, audit, assertSuperAdminSurvives } = require('./platformAuthorization');
 const { requireAssurance } = require('./platformMfa');
 const userFields = ['user_id', 'email', 'first_name', 'last_name', 'is_active', 'is_verified', 'purge_after', 'purged_at', 'created_at'];
@@ -99,14 +98,10 @@ async function updateUser(req) {
     return { user: pick(user, userFields) };
   });
 }
-async function roleCatalog() {
-  const roles = await PlatformRole.findAll({ where: { role_key: { [Op.in]: ROLES.map((r) => r.role_key) } }, order: [['role_key', 'ASC']] });
-  return { roles: roles.map((role) => ({ role_id: role.role_id, role_key: role.role_key, name: ROLES.find((r) => r.role_key === role.role_key).name, permission_keys: [...ROLES.find((r) => r.role_key === role.role_key).permission_keys] })), permissions: [...PERMISSIONS] };
-}
 async function grantDtos(rows, transaction) {
   const roles = rows.length ? await PlatformRole.findAll({ where: { role_id: { [Op.in]: rows.map((g) => g.role_id) } }, transaction }) : [];
   const users = rows.length ? await User.unscoped().findAll({ where: { user_id: { [Op.in]: rows.map((g) => g.user_id) } }, attributes: ['user_id', 'email'], transaction, paranoid: false }) : [];
-  return rows.map((grant) => ({ ...pick(grant, ['grant_id', 'user_id', 'role_id', 'status', 'created_at', 'granted_by']), role_key: roles.find((r) => r.role_id === grant.role_id)?.role_key || null, email: users.find((u) => u.user_id === grant.user_id)?.email || null }));
+  return rows.map((grant) => ({ ...pick(grant, ['grant_id', 'user_id', 'role_id', 'status', 'created_at', 'granted_by']), role_key: roles.find((r) => r.role_id === grant.role_id)?.role_key || null, role_name: roles.find((r) => r.role_id === grant.role_id)?.name || null, email: users.find((u) => u.user_id === grant.user_id)?.email || null }));
 }
 async function grants(query) {
   const paging = pagination(query); const where = query.user_id ? { user_id: uuid(query.user_id) } : {};
@@ -119,10 +114,10 @@ async function grantRole(req) {
     const user = await User.unscoped().findByPk(userId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!user?.is_active || !user.is_verified) throw fail(400, 'GRANT_TARGET_UNAVAILABLE');
     const role = await PlatformRole.findByPk(roleId, { transaction });
-    if (!role || !ROLES.some((entry) => entry.role_key === role.role_key)) throw fail(400, 'INVALID_PLATFORM_ROLE');
+    if (!role || role.deleted_at) throw fail(400, 'INVALID_PLATFORM_ROLE');
     if (await PlatformRoleGrant.findOne({ where: { user_id: userId, role_id: roleId, status: 'active' }, transaction })) throw fail(409, 'PLATFORM_GRANT_EXISTS');
     const grant = await PlatformRoleGrant.create({ user_id: userId, role_id: roleId, granted_by: req.identity.user_id }, { transaction });
-    await audit(req.identity, 'platform.grant.created', 'PlatformGrant', grant.grant_id, { user_id: userId, role_key: role.role_key, reason: why }, transaction);
+    await audit(req.identity, 'platform.grant.created', 'PlatformGrant', grant.grant_id, { user_id: userId, role_key: role.role_key, role_name: role.name, reason: why }, transaction);
     return { grant: (await grantDtos([grant], transaction))[0] };
   });
 }
@@ -135,7 +130,7 @@ async function revokeGrant(req) {
     const role = await PlatformRole.findByPk(grant.role_id, { transaction });
     if (grant.status === 'active' && role?.role_key === 'platform_super_admin') await assertSuperAdminSurvives({ excludingGrantId: id, transaction });
     await grant.update({ status: 'revoked', revoked_by: req.identity.user_id, revoked_at: new Date() }, { transaction });
-    await audit(req.identity, 'platform.grant.revoked', 'PlatformGrant', id, { user_id: grant.user_id, role_key: role.role_key, reason: why }, transaction);
+    await audit(req.identity, 'platform.grant.revoked', 'PlatformGrant', id, { user_id: grant.user_id, role_key: role.role_key, role_name: role.name, reason: why }, transaction);
     return { grant: (await grantDtos([grant], transaction))[0] };
   });
 }
@@ -143,8 +138,8 @@ async function audits(query) {
   const paging = pagination(query); const where = { action: { [Op.like]: 'platform.%' } };
   if (query.action) { if (typeof query.action !== 'string' || !/^platform\.[a-z_.]{1,100}$/.test(query.action)) throw fail(400, 'INVALID_AUDIT_ACTION'); where.action = query.action; }
   const fields = ['audit_log_id', 'actor_user_id', 'actor_name', 'action', 'target_type', 'target_id', 'outcome', 'occurred_at'];
-  const safeChanges = ['reason', 'user_id', 'role_key', 'status', 'previous_status', 'is_active', 'previous_is_active', 'replacement', 'method', 'code', 'organization_id', 'product_key', 'source', 'version', 'self_service'];
+  const safeChanges = ['reason', 'user_id', 'role_key', 'status', 'previous_status', 'is_active', 'previous_is_active', 'replacement', 'method', 'code', 'organization_id', 'product_key', 'source', 'version', 'self_service', 'role_name', 'previous_name', 'added', 'removed'];
   const { count, rows } = await IdentityAuditLog.findAndCountAll({ where, limit: paging.limit, offset: paging.offset, order: [['occurred_at', 'DESC'], ['audit_log_id', 'ASC']] });
   return { entries: rows.map((row) => ({ ...pick(row, fields), changes: Object.fromEntries(safeChanges.filter((field) => Object.hasOwn(row.changes || {}, field)).map((field) => [field, row.changes[field]])) })), pagination: pageResult(count, paging) };
 }
-module.exports = { organizations, users, updateOrganization, updateUser, roleCatalog, grants, grantRole, revokeGrant, audits };
+module.exports = { organizations, users, updateOrganization, updateUser, grants, grantRole, revokeGrant, audits, mutate, uuid };

@@ -3,6 +3,7 @@ const { authenticateIdentity } = require('../middleware/auth');
 const { requireAccess, audit } = require('../services/platformAuthorization');
 const mfa = require('../services/platformMfa');
 const admin = require('../services/platformAdministration');
+const roles = require('../services/platformRoles');
 const wrap = (handler) => (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
 router.use(authenticateIdentity);
 router.use((req, res, next) => requireAccess(req).then(() => next(), next));
@@ -23,7 +24,10 @@ protectedRoute('patch', '/organizations/:organizationId', 'platform.organization
 protectedRoute('get', '/accounts-to-watch', 'platform.organizations.read', () => require('../services/accountSignals').accountsToWatch());
 protectedRoute('get', '/users', 'platform.users.read', (req) => admin.users(req.query));
 protectedRoute('patch', '/users/:userId', 'platform.users.manage', admin.updateUser);
-protectedRoute('get', '/roles', 'platform.grants.read', admin.roleCatalog);
+protectedRoute('get', '/roles', 'platform.grants.read', () => roles.list());
+protectedRoute('post', '/roles', 'platform.grants.manage', roles.create, 201);
+protectedRoute('put', '/roles/:roleId', 'platform.grants.manage', roles.update);
+protectedRoute('delete', '/roles/:roleId', 'platform.grants.manage', roles.remove);
 protectedRoute('get', '/grants', 'platform.grants.read', (req) => admin.grants(req.query));
 protectedRoute('post', '/grants', 'platform.grants.manage', admin.grantRole, 201);
 protectedRoute('delete', '/grants/:grantId', 'platform.grants.manage', admin.revokeGrant);
@@ -37,7 +41,7 @@ protectedRoute('post', '/products/:productKey/templates', 'platform.products.man
 protectedRoute('get', '/organizations/:organizationId/products', 'platform.products.read', (req) => products.listOrganization(req.identity.user_id, req.params.organizationId, { platformRead: true }));
 protectedRoute('put', '/organizations/:organizationId/products/:productKey', 'platform.products.provision', productPlatform.provision);
 const billingPlatform = require('../services/billing/platform');
-protectedRoute('get', '/billing/plans', 'platform.billing.read', () => billingPlatform.catalog());
+protectedRoute('get', '/billing/plans', 'platform.plans.read', () => billingPlatform.catalog());
 protectedRoute('post', '/billing/products/:productKey/plans', 'platform.billing.manage', billingPlatform.publish);
 protectedRoute('patch', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.availability);
 protectedRoute('put', '/billing/plans/:planId', 'platform.billing.manage', billingPlatform.edit);
@@ -57,6 +61,8 @@ protectedRoute('put', '/organizations/:organizationId/billing/products/:productK
 protectedRoute('put', '/organizations/:organizationId/billing/products/:productKey/legacy', 'platform.billing.provision', billingPlatform.legacy);
 const demoRequests = require('../services/demoRequests');
 protectedRoute('get', '/sales/requests', 'platform.sales.read', (req) => demoRequests.list(req.query));
+protectedRoute('get', '/sales/settings', 'platform.sales.settings', () => demoRequests.settings());
+protectedRoute('put', '/sales/settings', 'platform.sales.settings', demoRequests.updateSettings);
 protectedRoute('patch', '/sales/requests/:requestId', 'platform.sales.manage', demoRequests.update);
 protectedRoute('post', '/sales/requests/:requestId/ai/triage', 'platform.sales.manage', require('../services/ai/tasks/demoTriage').triage);
 const aiAdmin = require('../services/ai/admin');

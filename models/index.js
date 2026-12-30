@@ -387,6 +387,7 @@ SupportAccessGrant.belongsTo(Organization, { foreignKey: 'organization_id', as: 
 SupportAccessGrant.belongsTo(User, { foreignKey: 'requested_by_user_id', as: 'requester' });
 module.exports.SupportAccessGrant = SupportAccessGrant;
 module.exports.DemoRequest = require('./DemoRequest');
+module.exports.SalesSettings = require('./SalesSettings');
 module.exports.PublicHoliday = require('./PublicHoliday');
 module.exports.AttendanceLocation = require('./AttendanceLocation');
 const DataExport = require('./DataExport');
