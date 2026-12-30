@@ -11,8 +11,8 @@ const PAGES = Object.freeze([
     { key: 'platform.sales.manage', label: 'Update requests, write notes and use the AI summary', needs: ['platform.sales.read'] },
     { key: 'platform.sales.settings', label: 'Choose who is copied on new request emails', needs: ['platform.sales.read'], warning: 'Copied addresses receive names, emails and phone numbers.' },
   ] },
+  { page: 'Plans and prices', permissions: [{ key: 'platform.plans.read', label: 'View plans and prices' }] },
   { page: 'Billing', permissions: [
-    { key: 'platform.plans.read', label: 'View plans and prices' },
     { key: 'platform.billing.read', label: "View payment providers and organizations' billing", needs: ['platform.plans.read', 'platform.organizations.read'] },
     { key: 'platform.billing.provision', label: "Suspend or change an organization's subscription", needs: ['platform.billing.read'], warning: 'Can stop a whole organization from working.' },
     { key: 'platform.billing.manage', label: 'Publish plans and prices, and switch payment providers', needs: ['platform.billing.read'], warning: 'Changes what customers pay.' },
