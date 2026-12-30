@@ -50,6 +50,16 @@ else {
     await h.refused(platform('/nothing', { method: 'DELETE' }), 404, 'HOLIDAY_NOT_FOUND');
   });
 
+  test('an optional or regional holiday does not keep the public holiday out', async () => {
+    let offset = 25; while ((await holidaysOf(own, { date: day(offset) })).length) offset += 1;
+    const date = day(offset), at = (type, region = null) => ({ organization_id: own.id, name: `Own ${type}`, date, type, region });
+    const copies = async (name) => { await platform('', { body: { name, date } }); const found = (await holidaysOf(own, { name })).length; await h.ok(platform(`/${(await listed(name)).holiday_id}`, { method: 'DELETE' })); return found; };
+    await m.Holiday.bulkCreate([at('Optional'), at('Regional'), at('Company holiday', 'Lagos')]);
+    assert.equal(await copies('Beside them'), 1); assert.equal((await holidaysOf(own, { date })).length, 3, 'their own days stay');
+    await m.Holiday.create(at('Public holiday')); assert.equal(await copies('Instead of it'), 0, 'a day off for everyone still does');
+    await m.Holiday.destroy({ where: { organization_id: own.id, date } });
+  });
+
   test('confirming or moving a day reaches everyone who left it alone', async () => {
     const eid = await listed('Eid-el-Fitr'), moved = require('moment')(eid.date).subtract(1, 'day').format('YYYY-MM-DD'), name = 'Eid-el-Fitr';
     const everyone = eid.organizations; assert.equal(everyone, await m.Organization.count()); assert.equal(eid.expected, true);

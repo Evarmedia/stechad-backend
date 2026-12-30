@@ -16,13 +16,14 @@ const table = (name) => db.getQueryInterface().queryGenerator.quoteTable({ table
 // Changes here and new organizations take turns, so a new one never misses a day that is being added.
 const lock = (transaction, shared = false) => db.query(`SELECT pg_advisory_xact_lock${shared ? '_shared' : ''}(hashtext(:scope))`, { replacements: { scope: `${db.options.schema || 'public'}:public-holidays` }, transaction });
 
-// Copies days into organizations, skipping a date an organization already has a holiday on.
+// Copies days into organizations, skipping a date an organization already has a holiday for everyone on (EVERYONE_OFF in
+// utils/punctuality.js). An optional or regional one doesn't count.
 async function copy({ ids, organizationId, from }, transaction) {
   const rows = await db.query(`INSERT INTO ${table('holidays')} (holiday_id, organization_id, name, date, type, expected, public_holiday_id, created_at, updated_at)
     SELECT gen_random_uuid(), o.organization_id, p.name, p.date, 'Public holiday', p.expected, p.public_holiday_id, now(), now()
     FROM ${table('public_holidays')} p JOIN ${table('organizations')} o ON o.purged_at IS NULL
     WHERE p.removed_at IS NULL ${ids ? 'AND p.public_holiday_id IN (:ids)' : ''} ${organizationId ? 'AND o.organization_id = :organizationId' : ''} ${from ? 'AND p.date >= :from' : ''}
-      AND NOT EXISTS (SELECT 1 FROM ${table('holidays')} h WHERE h.organization_id = o.organization_id AND h.date = p.date)
+      AND NOT EXISTS (SELECT 1 FROM ${table('holidays')} h WHERE h.organization_id = o.organization_id AND h.date = p.date AND h.region IS NULL AND h.type NOT IN ('Optional', 'Regional'))
     RETURNING organization_id`, { replacements: { ids, organizationId, from }, transaction, type: QueryTypes.SELECT });
   return [...new Set(rows.map((row) => row.organization_id))];
 }
