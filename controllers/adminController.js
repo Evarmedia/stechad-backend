@@ -372,7 +372,7 @@ const getWorkforce = async (req, res) => {
         item: `${claim.category}: ${claim.currency} ${Number(claim.amount).toFixed(2)}`,
         owner: personName(claim.claimant),
         type: "expense",
-        status: claim.status === "approved" ? "Approved – receipt verification" : "Pending",
+        status: claim.status === "approved" ? `Approved – ${claim.receipt_object_name ? "receipt" : "claim"} verification` : "Pending",
         receipt_url: receiptUrl,
         description: claim.description || null,
         receipt_name: claim.receipt_original_name || null,
