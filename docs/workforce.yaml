@@ -821,8 +821,8 @@ paths:
       responses:
         '200': { description: "`{ text }`, the improved summary." }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { description: The plan has no AI, or the organization turned it off. }
-        '409': { description: The organization's AI requests for this period are used up (AI_QUOTA_EXHAUSTED, with retry_at). }
+        '403': { description: "The plan has no AI, or the organization turned it off." }
+        '409': { description: "The organization's AI requests for this period are used up (AI_QUOTA_EXHAUSTED, with retry_at)." }
         '502': { description: The answer could not be used. }
         '503': { description: AI is paused or unavailable. }
   /staff/leave:

@@ -208,7 +208,7 @@ else {
     await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
   });
 
-  test('work summary: the typed note comes back tidied, only the note is sent, and it counts as one request', async () => {
+  test('work summary: the typed note comes back tidied, and only the note is sent', async () => {
     const { improve } = require('../services/ai/tasks/workSummary');
     const req = { organizationId: org.organization_id, userId: member.user_id, body: { text: ' fixed d printer nd called 3 client ' } };
     fake.script.push({ output: { summary: ' - Fixed the printer\n- Called 3 clients ' } });
@@ -954,7 +954,7 @@ else {
     await save((next) => { next.spend_cap_usd = 50; });
   });
 
-  test('allowances: Preserved legacy HR uses the legacy cap, and the free plan has no AI', async () => {
+  test('allowances: Preserved legacy HR uses the legacy cap; the free plan has no AI until a version includes it, then its own limit', async () => {
     process.env.BILLING_ENFORCED = 'true';
     try {
       const { 'hr.ai': ignored, ...withoutAi } = d.defaultFeatures();
@@ -974,6 +974,13 @@ else {
       assert.deepEqual([view.data.included, view.data.allowance.used, view.data.allowance.limit], [true, 2, 2]);
       await rejectsWith(runFor(other), 'FEATURE_NOT_ENTITLED');
       assert.equal((await call(`/organizations/${other.organization_id}/ai`, 'GET', undefined, owner)).data.included, false);
+      const withAi = await m.BillingPlan.create({ product_key: 'hr', ...d.planValues({ plan_key: 'free', version: 2, name: 'HR Free', currency: 'NGN', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, max_seats: 5, features: { 'hr.core': { enabled: true }, 'hr.ai': { enabled: true, included_units: 1 } } }) });
+      await m.BillingSubscription.update({ plan_id: withAi.plan_id }, { where: { organization_id: other.organization_id } });
+      const improve = () => require('../services/ai/tasks/workSummary').improve({ organizationId: other.organization_id, userId: owner.user_id, body: { text: 'fixed d printer nd called 3 client' } });
+      fake.script.push({ output: { summary: 'Fixed the printer and called 3 clients.' } });
+      assert.equal((await improve()).text, 'Fixed the printer and called 3 clients.');
+      assert.equal(await m.BillingUsageEvent.count({ where: { organization_id: other.organization_id, feature_key: 'hr.ai' } }), 1);
+      await assert.rejects(improve(), { code: 'AI_QUOTA_EXHAUSTED' });
       // Accounts to watch: the used-up allowance is an upsell signal; an organization nobody signed in to for 20 days is a churn risk.
       const quiet = await m.Organization.create({ name: 'AI Quiet', slug: 'ai-quiet' });
       await db.query(`UPDATE "${schema}".organizations SET created_at = now() - interval '20 days' WHERE organization_id = :id`, { replacements: { id: quiet.organization_id } });
