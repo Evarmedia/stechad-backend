@@ -342,6 +342,11 @@ if (!url) {
       assert.equal((await request("staff/expenses", "GET", undefined, user)).status, 200);
       assert.equal((await request("auth/preferences", "PUT", { auto_clock_out_enabled: true }, user)).status, 200);
     }
+    for (const user of [admin, await createUser("staff"), await createUser("project_manager")]) {
+      const claim = await request("staff/expenses", "POST", { category: "Travel", amount: "12.50", currency: "NGN", expense_date: "2026-12-01" }, user);
+      assert.equal(claim.status, 201, "a receipt is optional"); assert.equal(claim.data.receiptUrl, null);
+      await models.ExpenseClaim.destroy({ where: { expense_claim_id: claim.data.id } });
+    }
   });
   test("nobody reviews their own request, and it stays out of their approval queue", async () => {
     const own = await models.ExpenseClaim.create({ user_id: admin.user_id, category: "Travel", amount: 20, expense_date: "2026-11-01" });
