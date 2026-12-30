@@ -133,12 +133,12 @@ else {
   test('password recovery consumes its code once transactionally and invalidates existing sessions', async () => {
     const first = await login();
     await user.update({ reset_password_token: 'reset-one-use', reset_password_expires: new Date(Date.now() + 60000) });
-    const responses = await Promise.all(['new-pass-111', 'new-pass-222'].map(password => request('reset-password', { otp: 'reset-one-use', new_password: password, confirm_password: password })));
+    const responses = await Promise.all(['new-pass-111', 'new-pass-222'].map(password => request('reset-password', { email: user.email, otp: 'reset-one-use', new_password: password, confirm_password: password })));
     assert.deepEqual(responses.map(r => r.status).sort(), [200, 400]);
     assert.equal((await request('me', undefined, first.data.token, 'GET')).status, 401);
     // Restore the fixture password through the same public password-reset flow.
     await user.reload(); await user.update({ reset_password_token: 'reset-restore', reset_password_expires: new Date(Date.now() + 60000) });
-    assert.equal((await request('reset-password', { otp: 'reset-restore', new_password: 'password6', confirm_password: 'password6' })).status, 200);
+    assert.equal((await request('reset-password', { email: user.email, otp: 'reset-restore', new_password: 'password6', confirm_password: 'password6' })).status, 200);
   });
 
   test('Google callback is browser-state-bound and exchanges its code once with PKCE', async () => {

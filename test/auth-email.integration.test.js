@@ -59,7 +59,7 @@ if (!databaseUrl) {
     assert.equal(sent.status, 200);
     const otp = emails.at(-1).replacements.resetCode;
     assert.ok(otp);
-    const reset = await request("reset-password", { otp, new_password: "new-password", confirm_password: "new-password" });
+    const reset = await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "new-password", confirm_password: "new-password" });
     assert.equal(reset.status, 200);
     for (const email of ["compassion@stechad.com", "COMPASSION@STECHAD.COM", " Compassion@stechad.com "]) {
       const login = await request("login", { email, password: "new-password" });
@@ -67,7 +67,7 @@ if (!databaseUrl) {
       assert.equal(login.data.user.user_id, user.user_id);
     }
     assert.equal((await request("login", { email: "compassion@stechad.com", password: "old-password" })).status, 401);
-    assert.equal((await request("reset-password", { otp, new_password: "another-password", confirm_password: "another-password" })).status, 400);
+    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "another-password", confirm_password: "another-password" })).status, 400);
     const saved = await User.unscoped().findByPk(user.user_id);
     assert.equal(await saved.comparePassword("new-password"), true, "password is hashed exactly once");
     assert.equal(saved.reset_password_token, null);
@@ -81,16 +81,48 @@ if (!databaseUrl) {
       ["new-password", "different", /do not match/],
       ["new-password", "new-password", /different from the old/],
     ]) {
-      const result = await request("reset-password", { otp, new_password: password, confirm_password: confirmation });
+      const result = await request("reset-password", { email: "compassion@stechad.com", otp, new_password: password, confirm_password: confirmation });
       assert.equal(result.status, 400);
       assert.match(result.message, message);
     }
-    assert.equal((await request("reset-password", { otp, new_password: "valid6", confirm_password: "valid6" })).status, 200);
+    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "valid6", confirm_password: "valid6" })).status, 200);
     assert.equal((await request("login", { email: "COMPASSION@stechad.com", password: "valid6" })).status, 200);
     await request("send-otp", { email: "compassion@stechad.com" });
     const expiredOtp = emails.at(-1).replacements.resetCode;
     await User.update({ reset_password_expires: new Date(0) }, { where: { user_id: user.user_id } });
-    assert.equal((await request("reset-password", { otp: expiredOtp, new_password: "next-password", confirm_password: "next-password" })).status, 400);
+    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp: expiredOtp, new_password: "next-password", confirm_password: "next-password" })).status, 400);
+  });
+
+  test("a code works only with its own email, and wrong guesses lock the account's codes", async () => {
+    const passwords = { new_password: "guessed-pass", confirm_password: "guessed-pass" };
+    const make = (email) => User.create({ email, password: "old-password", role_id: role.role_id });
+    const victim = await make("victim@example.com"); await make("bystander@example.com");
+    await request("send-otp", { email: victim.email });
+    const otp = emails.at(-1).replacements.resetCode;
+    assert.match(otp, /^\d{6}$/);
+    assert.equal((await request("reset-password", { otp, ...passwords })).status, 400, "the code alone is refused");
+    assert.equal((await request("reset-password", { email: "bystander@example.com", otp, ...passwords })).status, 400);
+    assert.equal((await request("reset-password", { email: [victim.email], otp, ...passwords })).status, 400, "a list of emails would escape the count");
+    // Mistakes in the password are not guesses.
+    for (let i = 0; i < 6; i++) assert.match((await request("reset-password", { email: victim.email, otp, new_password: "old-password", confirm_password: "old-password" })).message, /different from the old/);
+    // Both routes, every spelling of the address and lists of codes share one count, even at the same time.
+    const guesses = await Promise.all([
+      request("reset-password", { email: "VICTIM@example.com", otp: "000000", ...passwords }),
+      request("reset-password", { email: " victim@example.com ", otp: ["000000", otp], ...passwords }),
+      request("verify-email", { email: victim.email, otp: "000000" }),
+      request("verify-email", { email: victim.email, otp: ["000000", otp] }),
+      request("reset-password", { email: victim.email, otp: "000001", ...passwords }),
+      request("reset-password", { email: victim.email, otp: "000002", ...passwords }),
+    ]);
+    assert.deepEqual(guesses.map(({ status }) => status).sort(), [400, 400, 400, 400, 400, 429]);
+    await request("send-otp", { email: victim.email });
+    const fresh = emails.at(-1).replacements.resetCode;
+    const locked = await request("reset-password", { email: victim.email, otp: fresh, ...passwords });
+    assert.equal(locked.status, 429); assert.equal(locked.code, "CODE_ATTEMPTS_LIMITED");
+    assert.equal((await request("verify-email", { email: victim.email, otp: fresh })).status, 429);
+    assert.equal((await request("login", { email: victim.email, password: "old-password" })).status, 200);
+    await request("send-otp", { email: "bystander@example.com" });
+    assert.equal((await request("reset-password", { email: "bystander@example.com", otp: emails.at(-1).replacements.resetCode, ...passwords })).status, 200, "other accounts are unaffected");
   });
 
   test("signup normalizes without removing email dots or plus tags, rejects duplicates and returns field errors", async () => {

@@ -1,5 +1,7 @@
+const { randomInt } = require('node:crypto');
+
 const generateOTP = () => {
-  return Math.floor(100000 + Math.random() * 900000).toString(); // number of figures: 6
+  return randomInt(100000, 1000000).toString(); // number of figures: 6
 };
 
 const generateOTPExpiry = () => {

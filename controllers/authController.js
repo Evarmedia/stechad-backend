@@ -298,7 +298,8 @@ const verifyEmail = async (req, res) => {
   try {
     const { email, otp } = req.body;
 
-    const user = await User.unscoped().findOne({
+    // A list of codes would match any of them, so only a single text code is looked up.
+    const user = typeof otp === 'string' && await User.unscoped().findOne({
       where: {
         ...emailWhere(email),
         reset_password_token: otp,
@@ -309,6 +310,7 @@ const verifyEmail = async (req, res) => {
     });
 
     if (!user) {
+      res.locals.wrongCode = true;
       return res.status(400).json({
         success: false,
         message: "Invalid or expired OTP",
@@ -345,7 +347,7 @@ const verifyEmail = async (req, res) => {
 // Reset password
 const resetPassword = async (req, res) => {
   try {
-    const { otp, new_password, confirm_password } = req.body;
+    const { email, otp, new_password, confirm_password } = req.body;
 
     // 1. Validate input
     if (!otp || !new_password || !confirm_password) {
@@ -367,10 +369,13 @@ const resetPassword = async (req, res) => {
 
     await sequelize.transaction(async transaction => {
       const user = await User.unscoped().findOne({
-        where: { reset_password_token: otp, reset_password_expires: { [Op.gt]: new Date() }, is_active: true },
+        where: { ...emailWhere(email), is_active: true },
         attributes: { include: ['password'] }, transaction, lock: transaction.LOCK.UPDATE,
       });
-      if (!user || user.reset_password_token !== otp || new Date(user.reset_password_expires) <= new Date()) throw Object.assign(new Error('Invalid or expired OTP'), { status: 400 });
+      if (!user || user.reset_password_token !== otp || new Date(user.reset_password_expires) <= new Date()) {
+        res.locals.wrongCode = true;
+        throw Object.assign(new Error('Invalid or expired OTP'), { status: 400 });
+      }
       if (await user.comparePassword(new_password)) throw Object.assign(new Error('New password must be different from the old password'), { status: 400 });
       await user.update({ password: new_password, session_version: user.session_version + 1, reset_password_token: null, reset_password_expires: null }, { transaction });
       await require('../services/authSessions').revokeAllSessions(user.user_id, { transaction, reason: 'password_reset' });
