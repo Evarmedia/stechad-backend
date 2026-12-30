@@ -93,7 +93,7 @@ else {
     assert.equal((await setup(ada, { name: 'Ünïcode — Çafé' })).data.organization.slug, 'unicode-cafe');
     assert.equal((await setup(ada, { name: '株式会社' })).data.organization.slug, 'organization', 'names with no Latin letters still get an address');
   });
-  test('Google sign-in enrolls new identities as talent except in the business account flow', async () => {
+  test('Google sign-in enrolls new identities as talent only in the talent sign-up flow', async () => {
     const crypto = require('node:crypto'); const verifier = 'w'.repeat(64);
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
     const strategy = require('passport')._strategy('google');
@@ -109,6 +109,7 @@ else {
       return { verified: user.is_verified, terms: user.terms_version, memberships: await m.OrganizationMembership.count({ where: { user_id: user.user_id } }), talent: await m.Talent.count({ where: { user_id: user.user_id } }) };
     }
     assert.deepEqual(await google('business@registration.test', '/google-auth/account'), { verified: true, terms: require('../services/terms').TERMS_VERSION, memberships: 0, talent: 0 });
+    assert.deepEqual(await google('operator@registration.test', '/platform-admin.html'), { verified: true, terms: require('../services/terms').TERMS_VERSION, memberships: 0, talent: 0 });
     assert.deepEqual(await google('candidate@registration.test', '/google-auth'), { verified: true, terms: require('../services/terms').TERMS_VERSION, memberships: 1, talent: 1 });
     assert.deepEqual(await google('business@registration.test', '/google-auth'), { verified: true, terms: require('../services/terms').TERMS_VERSION, memberships: 0, talent: 0 }, 'returning business accounts are never enrolled');
     const enrollment = require('../modules/hr/enrollment'), original = enrollment.enrollPublicTalent;

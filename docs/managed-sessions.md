@@ -24,7 +24,7 @@ Session revocation publishes Socket.IO disconnects after commit to `session_<ses
 
 ## Google browser exchange
 
-Generate a 43–128 character PKCE verifier per tab and keep it in sessionStorage. Navigate to `/api/auth/google?code_challenge=<SHA256-base64url>&return_to=/google-auth`; the only other allowed return path is `/platform-admin.html`. The backend records a one-use state and binds it to an HttpOnly SameSite=Lax cookie (Secure in production).
+Generate a 43–128 character PKCE verifier per tab and keep it in sessionStorage. Navigate to `/api/auth/google?code_challenge=<SHA256-base64url>&return_to=/google-auth`; the only other allowed return paths are `/google-auth/account` and `/platform-admin.html`. The backend records a one-use state and binds it to an HttpOnly SameSite=Lax cookie (Secure in production).
 
 The callback validates state/cookie binding before the provider exchange, then checks Google's verified email and active global identity. It redirects to the configured frontend origin and allowed return path with a random one-minute `code`, never access or refresh tokens. Call `POST /api/auth/oauth/exchange` with `{code,code_verifier}` to receive the usual managed login response. Invalid/expired/reused state or code fails closed. A wrong verifier does not consume the valid code. Configure the ordinary Google client ID/secret, backend callback URL and frontend origin; no domain or provider resources are provisioned by this change.
 
