@@ -18,6 +18,14 @@ router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminControl
 router.get("/attendance", denySuperAdminPersonalWorkforce, staffController.getAttendance);
 router.post("/attendance/clock-in", denySuperAdminPersonalWorkforce, staffController.clockIn);
 router.post("/attendance/clock-out", denySuperAdminPersonalWorkforce, staffController.clockOut);
+// Improve with AI on the clock-out forms: gives the text back, saves nothing (services/ai/tasks/workSummary.js).
+router.post("/attendance/ai/summary", denySuperAdminPersonalWorkforce, async (req, res) => {
+  try { res.json({ success: true, data: await require("../services/ai/tasks/workSummary").improve({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
+  catch (error) {
+    if (!error.status) console.error("Work summary improvement failed:", error.name, error.message);
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "Your summary could not be improved. Try again.", code: error.code, retry_at: error.retry_at });
+  }
+});
 // Work report email (8e): the Assistant's Confirm card sends these. Preview returns the PDF; send emails it.
 const workReport = (action, label) => async (req, res) => {
   try {
