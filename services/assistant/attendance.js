@@ -38,7 +38,7 @@ function review({ rows, from, to, today, holidays = new Set(), leave = new Set()
     // A day closed without a clock-out is marked absent by the nightly job; today may still be open.
     // An interval that ends by itself is how Interval check-in works, not a clock-out someone forgot.
     if ((row.clock_out_source === 'automatic' && !row.sessions) || (!row.clock_out && date !== today)) { forgotten.push(date); continue; }
-    if (!row.clock_out) continue;
+    if (!row.clock_out || (row.sessions && date === today)) continue; // today can still go on after a session
     const hours = workedSeconds(row) / 3600;
     if (hours < RULES.shortHours) short.push(date); else if (hours > RULES.longHours) long.push(date);
   }

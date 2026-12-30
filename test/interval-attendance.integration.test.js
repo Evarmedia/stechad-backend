@@ -116,10 +116,13 @@ else {
     const context = { organizationId: kora.id, userId: ada.user_id, membershipId: (await m.OrganizationMembership.findOne({ where: { organization_id: kora.id, user_id: ada.user_id } })).membership_id };
     const { runWithTenant, resolveTenantContext, getHRIdentity } = require('../services/tenantContext');
     const { actions } = require('../services/assistant/hr'), action = actions.find((each) => each.name === 'clock_in');
-    const propose = () => runWithTenant(context, async () => action.propose(getHRIdentity(await m.User.findByPk(ada.user_id), await resolveTenantContext(context)), {}));
+    const as = (run) => runWithTenant(context, async () => run(getHRIdentity(await m.User.findByPk(ada.user_id), await resolveTenantContext(context)))), propose = () => as((actor) => action.propose(actor, {}));
     await assert.rejects(propose, /Location is off/); await share(ada); assert.equal((await propose()).title, 'Clock in');
-    await inside('clock-in', ada, LAGOS); await assert.rejects(propose, /already clocked in/);
-    at('2026-11-04T13:05:00'); assert.equal((await propose()).title, 'Clock back in');
+    const twice = await Promise.all([inside('clock-in', ada, LAGOS), inside('clock-in', ada, LAGOS)]); assert.deepEqual(twice.map((answer) => answer.status).sort(), [201, 409], 'pressed twice at once');
+    await assert.rejects(propose, /already clocked in/);
+    at('2026-11-04T10:30:00'); await h.ok(hr('/staff/attendance/clock-out', ada, { work_log: 'Site visit' })); await inside('clock-in', ada, LAGOS);
+    const leave = await as(async (actor) => actions.find((each) => each.name === 'clock_out').propose(actor, { work_summary: 'Stock count' })); assert.equal(leave.request.body.work_log, 'Site visit\nStock count', 'added to what was written before');
+    at('2026-11-04T13:35:00'); assert.equal((await propose()).title, 'Clock back in');
 
     // ---- Back to Standard from the next day ----
     await h.ok(type({ type: 'standard' })); at('2026-11-05T09:00:00');
@@ -131,7 +134,7 @@ else {
     const { purge, trail: read } = require('../services/intervalAttendance'), day = await m.Attendance.findByPk(first.data.id);
     assert.ok((await read(day)).stops.length); at('2027-02-02T09:00:00');
     const later = await read(day); assert.deepEqual([later.stops.length, later.expired], [0, true], 'gone at 90 days, before anything is deleted');
-    await purge(kora.id); assert.deepEqual([...new Set((await points(ada)).map((point) => point.recorded_at.toISOString().slice(0, 10)))], ['2026-11-04'], 'deleted day by day');
+    await purge(); assert.deepEqual([...new Set((await points(ada)).map((point) => point.recorded_at.toISOString().slice(0, 10)))], ['2026-11-04'], 'deleted day by day');
     assert.equal((await m.Attendance.findByPk(first.data.id)).worked_seconds, (7 * 60 + 2) * 60, 'the hours stay');
   });
 }

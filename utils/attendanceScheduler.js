@@ -42,9 +42,9 @@ async function lockJobMember(organizationId, userId, transaction) {
 async function reconcileTenantAttendance(value) {
   const { closeSession, purge, tellClosed } = require("../services/intervalAttendance"), { personalFeaturePath } = require("./roleUtils");
   let absent = 0;
+  await purge().catch((error) => console.error("Deleting old attendance locations failed:", error.message));
   for (const organization of await jobOrganizations()) {
     const organizationId = organization.organization_id;
-    await purge(organizationId).catch((error) => console.error("Deleting old attendance locations failed:", error.message));
     const now = getWorkforceMoment(value);
     const closedThrough = now.clone().subtract(isAttendanceDayClosed(now) ? 0 : 1, "day").format("YYYY-MM-DD");
     const eligible = { organization_id: organizationId, clock_out: null, status: { [Op.notIn]: ["absent", "cancelled"] }, [Op.or]: [{ auto_clock_out_at: { [Op.lte]: now.toDate() } }, { work_date: { [Op.lte]: closedThrough } }] };

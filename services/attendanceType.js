@@ -68,7 +68,7 @@ async function change(actor, wanted) {
     await recordAudit({ actor, action: calledOff ? 'attendance.type_change_cancelled' : 'attendance.type_changed', target_type: 'Setting', target_id: KEY, changes: { from: upcoming, to: { ...plan, from } } }, transaction);
     if (calledOff) await tellEveryone('Attendance stays as it is', `The change planned for tomorrow was called off. ${NAMES[current.type]} still applies.`, transaction);
     else await tellEveryone(`${NAMES[plan.type]} starts tomorrow`, plan.type === 'interval'
-      ? `From tomorrow you check in every ${intervalText(plan.interval_minutes)} until work ends at ${moment(plan.work_end, 'HH:mm').format('h:mm A')}, and your location is recorded while you are clocked in. You'll see the details, and agree, when you first clock in.`
+      ? `From tomorrow you check in every ${intervalText(plan.interval_minutes)} until work ends at ${moment(plan.work_end, 'HH:mm').format('h:mm A')}, and your location is recorded while you are clocked in and the app is open. You'll see the details, and agree, when you first clock in.`
       : 'From tomorrow you clock in once and clock out once a day. Location trails are no longer recorded.', transaction);
     return view(after);
   });

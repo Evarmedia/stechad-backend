@@ -13,5 +13,5 @@ const AttendanceLocation = sequelize.define('AttendanceLocation', {
   longitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
   accuracy: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
   address: { type: DataTypes.TEXT, allowNull: true },
-}, { tableName: 'attendance_locations', timestamps: false, indexes: [{ fields: ['attendance_id', 'recorded_at'] }, { fields: ['organization_id', 'recorded_at'] }, { fields: ['user_id'] }] });
+}, { tableName: 'attendance_locations', timestamps: false, indexes: [{ fields: ['attendance_id', 'recorded_at'] }, { fields: ['recorded_at'] }, { fields: ['organization_id'] }, { fields: ['user_id'] }] });
 module.exports = AttendanceLocation;

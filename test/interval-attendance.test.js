@@ -42,6 +42,12 @@ test('the trail joins points in one place, numbers places once and says when not
     ['place', 2, '10:30', '10:30', 1], ['place', 1, '10:40', '10:40', 1], ['gap', null, '10:40', '12:00', 0], ['place', 2, '13:00', '13:00', 1]]);
   assert.equal(stops[1].accuracy, 30, 'the least exact point speaks for the stay');
 });
+test('a point known only to within kilometres does not swallow the places after it', () => {
+  const point = (time, latitude, longitude, accuracy) => ({ location_id: time, kind: 'check', recorded_at: at(time).toDate(), latitude, longitude, accuracy });
+  const { places, stops } = trailOf([point('09:00', 6.5244, 3.3792, 20000), point('09:10', 6.6018, 3.3515, 400), point('09:20', 6.6030, 3.3515, 12), point('09:30', 6.4474, 3.4723, 20)], [{ from: iso('09:00'), to: iso('09:40') }]);
+  assert.deepEqual(places.map((place) => [place.latitude, place.accuracy]), [[6.5244, 20000], [6.6030, 12], [6.4474, 20]], 'and a better point corrects its place');
+  assert.deepEqual(stops.map((stop) => [stop.place, stop.points]), [[1, 1], [2, 2], [3, 1]]);
+});
 test('the month counts working days, and leave or a holiday is nobody\'s missed day', () => {
   // November 2026 starts on a Sunday. Today is Tuesday the 10th, 10:00.
   const row = (day, from, to, values = {}) => ({ work_date: `2026-11-${day}`, clock_in: at(from, `2026-11-${day}`).toDate(), clock_out: to && at(to, `2026-11-${day}`).toDate(), status: to ? 'completed' : 'present', punctuality: null, ...values });

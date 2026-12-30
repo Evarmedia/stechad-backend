@@ -22,7 +22,8 @@ module.exports = {
         address text NULL
       )`);
       await run(`CREATE INDEX IF NOT EXISTS attendance_locations_day ON ${quote('attendance_locations')} (attendance_id, recorded_at)`);
-      await run(`CREATE INDEX IF NOT EXISTS attendance_locations_age ON ${quote('attendance_locations')} (organization_id, recorded_at)`);
+      await run(`CREATE INDEX IF NOT EXISTS attendance_locations_age ON ${quote('attendance_locations')} (recorded_at)`);
+      await run(`CREATE INDEX IF NOT EXISTS attendance_locations_organization ON ${quote('attendance_locations')} (organization_id)`);
       await run(`CREATE INDEX IF NOT EXISTS attendance_locations_person ON ${quote('attendance_locations')} (user_id)`);
     });
   },

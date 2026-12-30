@@ -32,7 +32,7 @@ The rules are plain functions in `services/intervalAttendance.js`; the clock, wi
 
 - `GET …/trail` returns numbered places, stays, gaps and unavailable points. `GET …/map` is a PNG from Geoapify's static maps with the same numbers; the key stays on the server and the credits are on the image. Each map costs about 5 to 10 of Geoapify's 3,000 free credits a day, more for a day with many places.
 - Under `/api/staff/attendance/:id` for the person, and `/api/admin/users/:id/attendance/:attendance_id` for people who can open the record. Line managers can't see it, and the Stechad Assistant never reads it.
-- Points are deleted after 90 days (checked once a day per organization) and never shown after that. Turning location off stops recording and keeps what was recorded until then. The times and hours stay.
+- Points are deleted after 90 days (checked once a day, for every organization at once) and never shown after that. Turning location off stops recording and keeps what was recorded until then. The times and hours stay.
 - Points are in the organization's and the person's data exports, and are erased with a deleted account.
 
 ## The month

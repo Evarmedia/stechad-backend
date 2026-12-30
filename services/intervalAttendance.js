@@ -6,7 +6,7 @@ const { AttendanceLocation, Notification } = require('../models');
 const { distanceInKilometers, reverseGeocode, staticMap } = require('../utils/geoapify');
 
 const WARN_MINUTES = 10; // how long before the end "I'm still working" is offered
-const POINT_MINUTES = 10, GAP_MINUTES = 20, SAME_PLACE_KM = 0.15, KEPT_DAYS = 90, DAY = 24 * 60 * 60 * 1000;
+const POINT_MINUTES = 10, GAP_MINUTES = 20, SAME_PLACE_KM = 0.15, LOOSE_KM = 0.5, KEPT_DAYS = 90, DAY = 24 * 60 * 60 * 1000;
 const keptSince = () => new Date(Date.now() - KEPT_DAYS * DAY);
 const seconds = (from, to) => Math.max(0, Math.floor((new Date(to) - new Date(from)) / 1000));
 
@@ -43,19 +43,21 @@ async function addCheck(row, at, position, transaction) {
   const last = await AttendanceLocation.max('recorded_at', { where: { attendance_id: row.attendance_id }, transaction });
   if (!last || at - new Date(last) >= (POINT_MINUTES - 0.5) * 60_000) await addPoint(row, 'check', at, position, transaction);
 }
-// Once a day for each organization; reading a trail leaves out older points anyway.
-const purged = new Map();
-async function purge(organizationId) {
+// Once a day, for every organization at once: one that nobody opens any more must not keep its points. Reading a trail
+// leaves out older points anyway.
+let purged = null;
+async function purge() {
   const day = new Date().toISOString().slice(0, 10);
-  if (purged.get(organizationId) === day) return;
-  await AttendanceLocation.destroy({ where: { organization_id: organizationId, recorded_at: { [Op.lt]: keptSince() } }, hooks: false });
-  purged.set(organizationId, day);
+  if (purged === day) return;
+  await AttendanceLocation.destroy({ where: { recorded_at: { [Op.lt]: keptSince() } }, hooks: false });
+  purged = day;
 }
 
 const tellClosed = (row, actionUrl, transaction) => Notification.create({ organization_id: row.organization_id, user_id: row.user_id, title: `You were clocked out at ${require('../utils/attendanceScheduler').getWorkforceMoment(row.clock_out).format('h:mm A')}`, message: 'Your interval ended. Clock back in to continue where your time stopped.', type: 'info', action_url: actionUrl, metadata: { type: 'attendance_interval', attendance_id: row.attendance_id } }, { transaction });
 
 const number = (value) => value == null ? null : Number(value);
-const near = (a, b) => distanceInKilometers(a.latitude, a.longitude, b.latitude, b.longitude) <= Math.max(SAME_PLACE_KM, (a.accuracy || 0) / 1000, (b.accuracy || 0) / 1000);
+// A point known only to within kilometres (a laptop placed by its network) must not swallow real places, so its reach is limited.
+const near = (a, b) => distanceInKilometers(a.latitude, a.longitude, b.latitude, b.longitude) <= Math.max(SAME_PLACE_KM, Math.min(LOOSE_KM, Math.max(a.accuracy || 0, b.accuracy || 0) / 1000));
 // What the points say, in order: stays at a numbered place, times the device had no location, and times nothing was
 // recorded. Points in one place are one stay, and a place someone comes back to keeps its number. Pure.
 function trailOf(points, sessions, now = new Date()) {
@@ -71,6 +73,7 @@ function trailOf(points, sessions, now = new Date()) {
       if (point.latitude === null) { stops.push({ kind: 'unavailable', from: iso, to: iso, during: row.kind }); stay = null; continue; }
       let place = stay && near(places[stay.place - 1], point) ? places[stay.place - 1] : places.find((each) => near(each, point));
       if (!place) places.push(place = { number: places.length + 1, ...point });
+      else if (place.accuracy > SAME_PLACE_KM * 1000 && point.accuracy !== null && point.accuracy < place.accuracy) Object.assign(place, point); // a better idea of where it is
       else if (!place.address && point.address) place.address = point.address;
       if (stay?.place === place.number) { stay.to = iso; stay.points += 1; stay.accuracy = Math.max(stay.accuracy ?? 0, point.accuracy ?? 0); }
       else stops.push(stay = { kind: 'place', place: place.number, from: iso, to: iso, points: 1, accuracy: point.accuracy });

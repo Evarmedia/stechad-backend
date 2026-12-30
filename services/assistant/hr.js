@@ -173,11 +173,12 @@ const actions = [
     input: { type: 'object', additionalProperties: false, required: ['work_summary'], properties: { work_summary: { type: 'string', minLength: 1, maxLength: 2000 } } },
     allowed: async (actor) => !isSuperAdmin(actor),
     propose: async (actor, { work_summary }) => {
-      const summary = work_summary.trim();
-      if (!summary) throw fail('A work summary is required: ask the person what they worked on today.');
+      const said = work_summary.trim();
+      if (!said) throw fail('A work summary is required: ask the person what they worked on today.');
       const { today: entry } = await today(actor);
       if (!entry?.clockIn) throw fail('The person has not clocked in today.');
       if (!entry.isOpen) throw fail(entry.sessions ? 'The person is not clocked in right now.' : 'The person has already clocked out today.');
+      const summary = entry.workLog ? `${entry.workLog}\n${said}` : said; // the day has one summary, and an earlier session may have started it
       return { title: 'Clock out', lines: [['Clocked in', entry.clockIn], ['Work summary', summary], await sharesLocation(actor)], confirm: 'Clock out', done: 'You\'re clocked out and your work summary is saved.', request: { method: 'post', path: 'staff/attendance/clock-out', body: { work_log: summary }, location: true } };
     },
   },

@@ -23,7 +23,8 @@ function monthStats({ rows, from, to, today, holidays, leave = new Set(), now = 
     if (day.isoWeekday() > 5 || holidays.has(date) || date > today || ((date === today || leave.has(date)) && !logged.has(date))) continue;
     expected += 1; if (logged.has(date)) present += 1;
   }
-  const finished = days.filter((row) => row.clock_out), sum = (list) => list.reduce((total, row) => total + workedSeconds(row), 0);
+  // Between two sessions today is not finished, and would pull the average down.
+  const finished = days.filter((row) => row.clock_out && !(row.sessions && row.work_date === today)), sum = (list) => list.reduce((total, row) => total + workedSeconds(row), 0);
   const open = days.find((row) => !row.clock_out && row.work_date === today), since = open && (open.sessions ? open.sessions.at(-1).from : open.clock_in);
   const marked = (mark) => days.filter((row) => row.punctuality === mark).length;
   return {
