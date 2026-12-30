@@ -208,6 +208,18 @@ else {
     await assert.rejects(draft({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
   });
 
+  test('work summary: the typed note comes back tidied, only the note is sent, and it counts as one request', async () => {
+    const { improve } = require('../services/ai/tasks/workSummary');
+    const req = { organizationId: org.organization_id, userId: member.user_id, body: { text: ' fixed d printer nd called 3 client ' } };
+    fake.script.push({ output: { summary: ' - Fixed the printer\n- Called 3 clients ' } });
+    assert.deepEqual(await improve(req), { text: '- Fixed the printer\n- Called 3 clients' });
+    assert.deepEqual(JSON.parse(fake.calls.at(-1).prompt), { note: 'fixed d printer nd called 3 client' });
+    const row = await m.AiUsage.findOne({ where: { task_key: 'work_summary' } });
+    assert.equal(row.user_id, member.user_id); assert.equal(row.error_code, null);
+    fake.script.push({ output: { summary: '  ' } }); await assert.rejects(improve(req), { status: 502, code: 'AI_OUTPUT_INVALID' });
+    await assert.rejects(improve({ ...req, organizationId: undefined }), { code: 'ORGANIZATION_REQUIRED' });
+  });
+
   test('CV read: the talent\'s PDF goes to the provider with the allowed options; only professional fields come back', async () => {
     const { read } = require('../services/ai/tasks/cvProfile');
     const file = { mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4 Fake CV for Ada Example') };

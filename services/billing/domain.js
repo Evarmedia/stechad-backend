@@ -45,7 +45,8 @@ function planValues(input) {
     if (key === 'hr.payroll' && hard !== null) throw fail(400, 'BILLING_FEATURE_INVALID', 'Payroll cannot have a hard limit');
   }
   if (!features['hr.core'].enabled) throw fail(400, 'BILLING_CORE_REQUIRED');
-  if (key === 'free' && features['hr.ai'].enabled) throw fail(400, 'BILLING_FEATURE_INVALID', 'The free plan cannot include AI');
+  // Without a limit of its own, Free would get the platform's default one.
+  if (key === 'free' && features['hr.ai'].enabled && !(features['hr.ai'].included_units > 0)) throw fail(400, 'BILLING_FEATURE_INVALID', 'AI on the free plan needs a monthly limit of at least 1 request');
   if (key === 'free' && features['hr.payroll'].enabled) throw fail(400, 'BILLING_FEATURE_INVALID', 'The free plan cannot include payroll');
   if (key === 'free' ? input.base_amount_minor !== 0 || input.seat_amount_minor !== 0 || Object.values(features).some(value => value.unit_amount_minor) : !(input.base_amount_minor > 0)) throw fail(400, 'BILLING_PLAN_PRICE_INVALID', 'Free plans cannot charge; paid plans require a positive base price');
   const included = integer(input.included_seats, 'included seats', { max: 1000000 });

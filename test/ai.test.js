@@ -120,9 +120,21 @@ test('a plan can cap AI requests but never price them', () => {
   assert.throws(() => plan({ enabled: true, included_units: 200, hard_limit: null, unit_amount_minor: 5 }), { code: 'BILLING_FEATURE_INVALID' });
 });
 
-test('the free plan cannot include AI', () => {
-  const d = require('../services/billing/domain');
-  assert.throws(() => d.planValues({ plan_key: 'free', version: 2, name: 'Free', currency: 'NGN', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, features: { 'hr.core': { enabled: true }, 'hr.ai': { enabled: true } } }), { code: 'BILLING_FEATURE_INVALID' });
+test('the free plan can include AI, but only with a monthly limit', () => {
+  const d = require('../services/billing/domain'), { planLimit } = require('../services/billing/usage');
+  const free = (ai) => d.planValues({ plan_key: 'free', version: 2, name: 'Free', currency: 'NGN', base_amount_minor: 0, seat_amount_minor: 0, included_seats: 5, features: { 'hr.core': { enabled: true }, 'hr.ai': ai } });
+  for (const ai of [{ enabled: true }, { enabled: true, included_units: 0 }, { enabled: true, hard_limit: 20 }]) assert.throws(() => free(ai), { code: 'BILLING_FEATURE_INVALID', message: /monthly limit/ });
+  const plan = free({ enabled: true, included_units: 20 });
+  assert.equal(d.featureEnabled(plan, 'hr.ai'), true);
+  assert.equal(planLimit({ effectivePlan: plan, subscription: { status: 'active' } }, 'hr.ai'), 20);
+  assert.equal(d.featureEnabled(free({ enabled: false }), 'hr.ai'), false);
+});
+
+test('work summary input: long enough to improve, not too long, and only the text is passed on', () => {
+  const { inputFrom, task } = require('../services/ai/tasks/workSummary');
+  for (const text of [undefined, 7, '', 'fixed the printer', ` ${'x'.repeat(19)} `, 'x'.repeat(2001)]) assert.throws(() => inputFrom({ text }), { code: 'VALIDATION_ERROR' });
+  assert.deepEqual(inputFrom({ text: '  fixed d printer nd called 3 client  ', name: 'Ada' }), { note: 'fixed d printer nd called 3 client' });
+  assert.match(task.system, /Never add tasks/);
 });
 
 test('the seeded Free plan has no AI and the seeded legacy plan has it', () => {
