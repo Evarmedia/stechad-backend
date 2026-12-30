@@ -173,7 +173,7 @@ router.get('/google/callback', asyncRoute(async (req, res, next) => {
   return passport.authenticate('google', { session: false }, (error, user) => {
     if (error || !user) return res.status(400).json({ success: false, message: 'Google authentication failed' });
     Promise.resolve().then(async () => {
-      if (user.newGoogleIdentity) user = await createGoogleIdentity(user.newGoogleIdentity, await oauth.returnPath(req.oauthAttemptId) === '/google-auth/account');
+      if (user.newGoogleIdentity) user = await createGoogleIdentity(user.newGoogleIdentity, await oauth.returnPath(req.oauthAttemptId) !== '/google-auth');
       const { code, returnTo } = await oauth.complete(req.oauthAttemptId, user);
       res.clearCookie(oauth.cookieName, { ...oauth.cookieOptions(), maxAge: undefined });
       res.set('Cache-Control', 'no-store');

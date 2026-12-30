@@ -7,7 +7,7 @@ const bad = () => Object.assign(new Error('Invalid or expired OAuth exchange'), 
 const cookieName = 'stechad_oauth_state';
 const cookieOptions = () => ({ httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/auth/google/callback', maxAge: 600000 });
 const cookieFrom = req => (req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
-// /google-auth/account is the business sign-up flow: new identities are not enrolled as talent.
+// Only /google-auth, the talent sign-up, enrolls a new identity as talent. The others create a plain account.
 const RETURN_PATHS = Object.freeze(['/google-auth', '/google-auth/account', '/platform-admin.html']);
 async function start(req, res) {
   const challenge = req.query.code_challenge;

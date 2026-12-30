@@ -99,7 +99,7 @@ Anyone can delete their own account from My settings, in two steps like deleting
 
 ## Business sign-up
 
-`POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` follows the same rule; other Google sign-ins keep enrolling new identities in the talent pool. `role: "talent"` sign-up is unchanged.
+`POST /api/auth/signup` with `role: "account"` creates a global identity only: no organization, product, HR or talent membership. The person verifies their email (`/auth/send-otp`, `/auth/verify-email`), then creates an organization or submits a join code. Organization creation requires a verified email (`403 EMAIL_VERIFICATION_REQUIRED`). Google sign-in started with `return_to=/google-auth/account` (sign-in, business sign-up and talent pages) or `/platform-admin.html` follows the same rule; only `/google-auth`, the talent sign-up, enrolls new identities in the talent pool. `role: "talent"` sign-up is unchanged.
 
 ## Join codes
 
