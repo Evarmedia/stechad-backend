@@ -88,8 +88,9 @@ async function getAttendance(req, res) {
 async function updateAttendance(req, res) {
   const id = requireUuid(req.params.id), attendance_id = requireUuid(req.params.attendance_id), { punctuality } = req.body || {};
   if (!PUNCTUALITY.includes(punctuality)) throw Object.assign(new Error("Choose early, on time or late"), { status: 400 });
-  if (id === req.user.user_id) throw Object.assign(new Error("Someone else must correct your own attendance"), { status: 403 });
-  requireDirectoryTarget(await User.findByPk(id, { paranoid: false }));
+  const person = await User.findByPk(id, { paranoid: false });
+  requireDirectoryTarget(person);
+  if (person.user_id === req.user.user_id) throw Object.assign(new Error("Someone else must correct your own attendance"), { status: 403 }); // the saved ID: the one in the address can be in capitals
   const entry = await sequelize.transaction(async (transaction) => {
     const current = await Attendance.findOne({ where: { attendance_id, user_id: id }, transaction, lock: transaction.LOCK.UPDATE });
     if (!current) throw Object.assign(new Error("Attendance record not found"), { status: 404 });
@@ -97,7 +98,7 @@ async function updateAttendance(req, res) {
     const from = current.punctuality;
     if (from === punctuality) return current;
     await current.update({ punctuality }, { transaction, audit: false });
-    await recordAudit({ actor: req.user, action: "attendance.arrival_corrected", target_type: "Attendance", target_id: attendance_id, changes: { user_id: id, work_date: current.work_date, punctuality: { from, to: punctuality } } }, transaction);
+    await recordAudit({ actor: req.user, action: "attendance.arrival_corrected", target_type: "Attendance", target_id: attendance_id, changes: { user_id: person.user_id, work_date: current.work_date, punctuality: { from, to: punctuality } } }, transaction);
     return current;
   });
   res.json({ success: true, data: { entry } });

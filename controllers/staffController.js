@@ -72,6 +72,7 @@ const formatExpense = async (claim) => {
     feedback: claim.review_notes || "",
     receiptName: claim.receipt_original_name,
     receiptUrl,
+    createdAt: claim.createdAt || claim.created_at,
   };
 };
 
@@ -131,9 +132,11 @@ const getExpenseTotals = async (userId) => {
 const getDashboard = async (req, res) => {
   try {
     const roleKey = getRoleKey(req.user);
+    const monday = getWorkforceMoment().startOf("isoWeek");
     const [
       attendance,
       leaveRows,
+      leaveThisWeek,
       expenseRows,
       invoiceRows,
       kpis,
@@ -147,6 +150,9 @@ const getDashboard = async (req, res) => {
         where: { user_id: req.user.user_id },
         order: [["created_at", "DESC"]],
         limit: 5,
+      }),
+      LeaveRequest.findAll({ // may have been asked for long before the latest five
+        where: { user_id: req.user.user_id, status: "approved", start_date: { [Op.lte]: monday.clone().add(6, "days").format("YYYY-MM-DD") }, end_date: { [Op.gte]: monday.format("YYYY-MM-DD") } },
       }),
       ExpenseClaim.findAll({
         where: { user_id: req.user.user_id },
@@ -174,7 +180,7 @@ const getDashboard = async (req, res) => {
         order: [["created_at", "DESC"]],
       }),
       Holiday.findAll({
-        where: { date: { [Op.gte]: getWorkforceMoment().startOf("isoWeek").format("YYYY-MM-DD") } }, // from Monday, for "This week"
+        where: { date: { [Op.gte]: monday.format("YYYY-MM-DD") } }, // from Monday, for "This week"
         order: [["date", "ASC"]],
         limit: 10,
       }),
@@ -205,7 +211,7 @@ const getDashboard = async (req, res) => {
         },
         attendance: attendance.entries.slice(0, 7), // enough for the whole of this week
         attendanceSummary: attendance.summary,
-        leave: leaveRows.map(formatLeave),
+        leave: [...leaveRows, ...leaveThisWeek.filter((each) => !leaveRows.some((row) => row.leave_request_id === each.leave_request_id))].map(formatLeave),
         leaveBalance,
         expenses,
         invoices: invoiceRows.map(formatInvoice),

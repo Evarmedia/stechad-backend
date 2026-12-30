@@ -707,7 +707,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get the staff self-service dashboard
-      description: Returns up to 7 recent attendance entries, leave balance, recent claims and invoices, KPI progress, holidays from this week's Monday, effective permissions, and current user context.
+      description: Returns up to 7 recent attendance entries, leave balance, the latest five leave requests with any approved leave in this week, recent claims and invoices, KPI progress, holidays from this week's Monday, effective permissions, and current user context.
       responses:
         '200':
           description: Staff dashboard retrieved successfully.

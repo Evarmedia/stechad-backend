@@ -917,6 +917,9 @@ else {
         }
       }
     }
+    const month = require('../utils/attendanceScheduler').getWorkforceMoment().subtract(1, 'month').format('YYYY-MM'); // Rae's four days above, three of them late
+    const late = await runPlan(db, org.organization_id, validatePlan({ area: 'attendance', metric: 'late_arrivals', group_by: '', split_by: '', filters: [], period_from: month, period_to: month, chart: 'bar', title: 'x' }, areas));
+    assert.deepEqual(late.rows, [['Total', 3]], 'late arrivals are counted by the mark, not the status');
   });
 
   test('super admins are told at 80% and 100% of the spend cap, once each, and AI pauses at 100%', async () => {

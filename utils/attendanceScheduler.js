@@ -57,7 +57,7 @@ async function reconcileTenantAttendance(value) {
         for (const entry of entries) {
           let values, action;
           if (excluded) {
-            values = { auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", clock_out_source: null } : {}) };
+            values = { auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", punctuality: null, clock_out_source: null } : {}) };
             action = "attendance.cancelled";
           } else if (entry.auto_clock_out_at && new Date(entry.auto_clock_out_at) <= now.toDate() && new Date(entry.clock_in) <= new Date(entry.auto_clock_out_at)) {
             values = { clock_out: entry.auto_clock_out_at, clock_out_source: "automatic", status: "completed" };

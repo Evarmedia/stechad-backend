@@ -17,7 +17,7 @@ async function cancelSuperAdminAttendance(userId, transaction) {
   const Attendance = require("../services/hrModels").Attendance;
   const entries = await Attendance.findAll({ where: { user_id: userId, clock_out: null }, transaction, lock: transaction.LOCK.UPDATE });
   for (const entry of entries) {
-    await entry.update({ auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", clock_out_source: null } : {}) }, { transaction });
+    await entry.update({ auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", punctuality: null, clock_out_source: null } : {}) }, { transaction });
   }
 }
 
