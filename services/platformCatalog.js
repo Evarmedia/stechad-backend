@@ -9,7 +9,6 @@ const PAGES = Object.freeze([
   { page: 'Demo requests', permissions: [
     { key: 'platform.sales.read', label: 'View requests' },
     { key: 'platform.sales.manage', label: 'Update requests, write notes and use the AI summary', needs: ['platform.sales.read'] },
-    { key: 'platform.sales.settings', label: 'Choose who is copied on new request emails', needs: ['platform.sales.read'], warning: 'Copied addresses receive names, emails and phone numbers.' },
   ] },
   { page: 'Plans and prices', permissions: [{ key: 'platform.plans.read', label: 'View plans and prices' }] },
   { page: 'Billing', permissions: [
@@ -43,8 +42,8 @@ const PAGES = Object.freeze([
   ] },
   { page: 'Audit log', permissions: [{ key: 'platform.audit.read', label: 'View the audit log' }] },
 ]);
-// Whoever decides roles could give themselves everything, so these stay with super admins and are never offered.
-const SUPER_ONLY = Object.freeze(['platform.grants.read', 'platform.grants.manage']);
+// Never offered: whoever decides roles could give themselves everything, and copied addresses receive visitors' details.
+const SUPER_ONLY = Object.freeze(['platform.grants.read', 'platform.grants.manage', 'platform.sales.settings']);
 const ENTRIES = PAGES.flatMap((page) => page.permissions);
 const ASSIGNABLE = Object.freeze(ENTRIES.map((entry) => entry.key));
 const PERMISSIONS = Object.freeze([...ASSIGNABLE, ...SUPER_ONLY]);
@@ -57,11 +56,21 @@ function withNeeds(keys) {
 }
 const SUPER_ADMIN = 'platform_super_admin';
 // The roles every platform has. The keys are only their first permissions: what a role allows is on its own row, except
-// the super admin's, which is always everything.
+// the super admin's, which is always everything. Written out, so that a permission added later joins none of them by itself.
 const ROLES = Object.freeze([
   { role_id: '41ad1710-482c-4000-8000-000000000001', role_key: SUPER_ADMIN, name: 'Platform super admin', permission_keys: [...PERMISSIONS] },
-  { role_id: '41ad1710-482c-4000-8000-000000000002', role_key: 'platform_operator', name: 'Platform operator', permission_keys: ASSIGNABLE.filter((key) => !['platform.products.manage', 'platform.billing.manage', 'platform.ai.manage', 'platform.payroll.manage', 'platform.holidays.manage', 'platform.sales.settings'].includes(key)) },
-  { role_id: '41ad1710-482c-4000-8000-000000000003', role_key: 'platform_viewer', name: 'Platform viewer', permission_keys: ASSIGNABLE.filter((key) => key.endsWith('.read')) },
+  { role_id: '41ad1710-482c-4000-8000-000000000002', role_key: 'platform_operator', name: 'Platform operator', permission_keys: [
+    'platform.products.read', 'platform.products.provision', 'platform.sales.read', 'platform.sales.manage',
+    'platform.plans.read', 'platform.billing.read', 'platform.billing.provision', 'platform.support.read',
+    'platform.support.request', 'platform.ai.read', 'platform.payroll.read', 'platform.holidays.read',
+    'platform.organizations.read', 'platform.organizations.manage', 'platform.users.read', 'platform.users.manage',
+    'platform.audit.read',
+  ] },
+  { role_id: '41ad1710-482c-4000-8000-000000000003', role_key: 'platform_viewer', name: 'Platform viewer', permission_keys: [
+    'platform.products.read', 'platform.sales.read', 'platform.plans.read', 'platform.billing.read',
+    'platform.support.read', 'platform.ai.read', 'platform.payroll.read', 'platform.holidays.read',
+    'platform.organizations.read', 'platform.users.read', 'platform.audit.read',
+  ] },
   { role_id: '41ad1710-482c-4000-8000-000000000004', role_key: 'platform_sales', name: 'Platform sales', permission_keys: ['platform.sales.read', 'platform.sales.manage', 'platform.plans.read', 'platform.organizations.read'] },
 ]);
 const builtIn = (role) => ROLES.find((entry) => entry.role_key === role.role_key);

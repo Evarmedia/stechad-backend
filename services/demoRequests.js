@@ -72,9 +72,9 @@ const MAX_COPIES = 10;
 const mainAddress = () => (process.env.SALES_NOTIFY_EMAIL || '').trim().toLowerCase();
 // A failure here must not stop the main email or the visitor's confirmation.
 const copyTo = () => m.SalesSettings.findByPk('platform').then((row) => row?.copy_to || [], (error) => { console.error('Sales copy addresses unavailable:', error.message); return []; });
+const shown = (row) => ({ main_address: mainAddress() || null, copy_to: row?.copy_to || [], max: MAX_COPIES, updated_at: row?.updated_at || null });
 async function settings() {
-  const row = await m.SalesSettings.findByPk('platform');
-  return { main_address: mainAddress() || null, copy_to: row?.copy_to || [], max: MAX_COPIES };
+  return shown(await m.SalesSettings.findByPk('platform'));
 }
 async function updateSettings(req) {
   const authorization = require('./platformAuthorization');
@@ -87,9 +87,10 @@ async function updateSettings(req) {
   const reason = authorization.reason(req.body.reason);
   return require('./platformAdministration').mutate(req, 'platform.sales.settings', async (transaction) => {
     const row = await m.SalesSettings.findByPk('platform', { transaction, lock: transaction.LOCK.UPDATE }), before = row?.copy_to || [];
-    await m.SalesSettings.upsert({ settings_key: 'platform', copy_to: next, updated_by_user_id: req.identity.user_id }, { transaction });
+    if (+new Date(req.body.updated_at) !== +new Date(row?.updated_at || null)) throw fail(409, 'SALES_SETTINGS_CHANGED', 'Someone else changed these addresses. Close this window and open it again');
+    const [saved] = await m.SalesSettings.upsert({ settings_key: 'platform', copy_to: next, updated_by_user_id: req.identity.user_id }, { transaction, returning: true });
     await audit(req.identity, 'platform.sales.settings_updated', 'SalesSettings', null, { added: next.filter((address) => !before.includes(address)), removed: before.filter((address) => !next.includes(address)), reason }, transaction);
-    return { main_address: mainAddress() || null, copy_to: next, max: MAX_COPIES };
+    return shown(saved);
   });
 }
 async function notify(row) {

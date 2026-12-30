@@ -16,10 +16,9 @@ test('every permission the routes ask for is in the catalog, once', () => {
 });
 test('a role gets what its choices need, and never the right to manage roles', () => {
   assert.deepEqual(withNeeds(['platform.billing.manage']), ['platform.plans.read', 'platform.billing.read', 'platform.billing.manage', 'platform.organizations.read']);
-  assert.deepEqual(permissionsOf({ role_key: 'custom_x', permission_keys: ['platform.grants.manage', 'platform.gone.read', 'platform.ai.read'] }), ['platform.ai.read']);
+  assert.deepEqual(permissionsOf({ role_key: 'custom_x', permission_keys: ['platform.grants.manage', 'platform.sales.settings', 'platform.gone.read', 'platform.ai.read'] }), ['platform.ai.read']);
   assert.deepEqual(permissionsOf({ role_key: 'platform_super_admin', permission_keys: [] }), [...PERMISSIONS], 'a super admin always has everything');
   for (const entry of ROLES) if (entry.role_key !== 'platform_super_admin') {
-    assert.ok(!entry.permission_keys.some((key) => key.startsWith('platform.grants.')), entry.role_key);
-    assert.deepEqual(withNeeds(entry.permission_keys), ASSIGNABLE.filter((key) => entry.permission_keys.includes(key)), `${entry.role_key} has what it needs`);
+    assert.deepEqual(withNeeds(entry.permission_keys), entry.permission_keys, `${entry.role_key} has what it needs, and nothing kept for super admins`);
   }
 });

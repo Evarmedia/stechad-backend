@@ -55,15 +55,17 @@ Only grant-managing super admins can mutate identities that have platform grants
 
 `GET /api/platform/roles` returns the roles, how many people hold each, and `pages`: every permission by page, with its label, what it needs and a warning when it is risky. `POST /roles { name, permission_keys, reason }`, `PUT /roles/:roleId { name, permission_keys, updated_at, reason }` and `DELETE /roles/:roleId { reason }` change them. They need `platform.grants.manage`, fresh MFA and a reason, and are audited (`platform.role.created`, `.updated`, `.deleted`).
 
-- **Super admins only.** `platform.grants.read` and `platform.grants.manage` belong to the super admin role and can't be given to another one: whoever decides roles could give themselves everything.
+- **Super admins only.** `platform.grants.read` and `platform.grants.manage` belong to the super admin role and can't be given to another one: whoever decides roles could give themselves everything. `platform.sales.settings` stays with them too, because copied addresses receive visitors' details.
 - **The super admin role is locked** (`409 PLATFORM_ROLE_LOCKED`). Operator, viewer and sales can be changed but not deleted (`PLATFORM_ROLE_BUILT_IN`), and a role somebody holds can't be deleted (`PLATFORM_ROLE_IN_USE`). A deleted role's row stays, for the history of who held it.
 - **Saving adds what a permission needs**, such as viewing a page to change it.
 - **A change applies at the next request** of everyone with the role. `updated_at` must be the one the role was read with, or the answer is `409 PLATFORM_ROLE_CHANGED`.
-- **A permission added to the code later** belongs to super admins only until they tick it for a role. To add one, put it in `PAGES`.
+- **A permission added to the code later** belongs to super admins only until they tick it for a role. To add one, put it in `PAGES`; leave `ROLES` alone.
+
+**Release order:** the migration `20261231110000-platform-roles`, then the backend, then the frontend. With the new frontend on the old backend, Billing is missing for everyone. To go back to an older backend, undo the migration first: an older backend that checks its storage at start refuses to start beside the `sales_settings` table. Undoing drops the copied addresses and keeps every role.
 
 ## Demo request emails
 
-A new request emails `SALES_NOTIFY_EMAIL` and thanks the visitor. `GET` and `PUT /api/platform/sales/settings` (`platform.sales.settings`) keep up to 10 addresses that are copied on the first email, never on the visitor's. Without a main address, the copied ones receive it directly.
+A new request emails `SALES_NOTIFY_EMAIL` and thanks the visitor. `GET` and `PUT /api/platform/sales/settings` (`platform.sales.settings`) keep up to 10 addresses that are copied on the first email, never on the visitor's. Without a main address, the copied ones receive it directly. Saving needs the `updated_at` the list was read with (`409 SALES_SETTINGS_CHANGED` otherwise). The audit log names added and removed addresses, so everyone with `platform.audit.read` can see them.
 
 ## Public holidays
 

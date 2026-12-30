@@ -23,12 +23,9 @@ module.exports = {
       )`);
     });
   },
-  // The sales role and any role made here stay: code from before this ignores roles it doesn't know.
+  // Only the table goes: code from before this refuses to start beside a table it doesn't know. It ignores roles and columns
+  // it doesn't know, and dropping the columns would give every role its first permissions back.
   async down(queryInterface) {
-    const schema = schemaOf(queryInterface);
-    await queryInterface.sequelize.transaction(async (transaction) => {
-      for (const column of ['permission_keys', 'deleted_at']) await queryInterface.removeColumn({ tableName: 'platform_roles', schema }, column, { transaction });
-      await queryInterface.dropTable({ tableName: 'sales_settings', schema }, { transaction });
-    });
+    await queryInterface.dropTable({ tableName: 'sales_settings', schema: schemaOf(queryInterface) });
   },
 };

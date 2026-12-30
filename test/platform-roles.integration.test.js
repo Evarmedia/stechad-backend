@@ -43,7 +43,8 @@ else {
     await require('../migrations/20261122110000-explicit-platform-authority').up(qi, Sequelize);
     // As in production before this change: three roles without stored permissions, and no sales settings.
     await m.PlatformRole.destroy({ where: { role_key: 'platform_sales' } });
-    await migration.down(qi); await migration.up(qi); await migration.up(qi);
+    await migration.down(qi); await db.query(`ALTER TABLE "${schema}".platform_roles DROP COLUMN permission_keys, DROP COLUMN deleted_at`);
+    await migration.up(qi); await migration.up(qi);
     const app = require('express')(); app.use(require('express').json());
     app.use('/api/public', require('../routes/publicRoutes')); app.use('/api/platform', require('../routes/platformRoutes'));
     server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
@@ -55,7 +56,7 @@ else {
     const { ROLES } = require('../services/platformCatalog');
     for (const role of ROLES) assert.deepEqual((await m.PlatformRole.findOne({ where: { role_key: role.role_key } })).permission_keys, role.permission_keys, role.role_key);
     const viewer = await m.PlatformRole.findOne({ where: { role_key: 'platform_viewer' } }), first = viewer.permission_keys;
-    await viewer.update({ permission_keys: ['platform.ai.read'] }); await migration.up(qi);
+    await viewer.update({ permission_keys: ['platform.ai.read'] }); await migration.up(qi); await migration.down(qi); await migration.up(qi);
     assert.deepEqual((await viewer.reload()).permission_keys, ['platform.ai.read']); await viewer.update({ permission_keys: first });
   });
 
@@ -76,7 +77,7 @@ else {
 
   test('a super admin makes, changes and deletes a role, and holders feel it at once', async () => {
     for (const [body, code] of [[{ name: 'x', permission_keys: ['platform.ai.read'] }, 'PLATFORM_ROLE_NAME_INVALID'], [{ name: 'Finance', permission_keys: [] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'],
-      [{ name: 'Finance', permission_keys: ['platform.grants.manage'] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'], [{ name: 'Finance', permission_keys: ['platform.nope.read'] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'], [{ name: 'platform SALES', permission_keys: ['platform.ai.read'] }, 'PLATFORM_ROLE_NAME_TAKEN']]) assert.equal((await call('/platform/roles', 'POST', { ...body, reason: why })).code, code, JSON.stringify(body));
+      [{ name: 'Finance', permission_keys: ['platform.grants.manage'] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'], [{ name: 'Finance', permission_keys: ['platform.sales.settings'] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'], [{ name: 'Finance', permission_keys: ['platform.nope.read'] }, 'PLATFORM_ROLE_PERMISSIONS_INVALID'], [{ name: 'platform SALES', permission_keys: ['platform.ai.read'] }, 'PLATFORM_ROLE_NAME_TAKEN']]) assert.equal((await call('/platform/roles', 'POST', { ...body, reason: why })).code, code, JSON.stringify(body));
     assert.equal((await call('/platform/roles', 'POST', { name: 'Finance', permission_keys: ['platform.ai.read'] })).code, 'AUDIT_REASON_REQUIRED');
     const made = await call('/platform/roles', 'POST', { name: ' Finance  team ', permission_keys: ['platform.payroll.manage'], reason: why });
     assert.equal(made.status, 201, JSON.stringify(made)); assert.equal(made.data.role.name, 'Finance team'); assert.deepEqual(made.data.role.permission_keys, ['platform.payroll.read', 'platform.payroll.manage']);
@@ -117,11 +118,13 @@ else {
   });
 
   test('new request emails are copied to the chosen addresses, never the thank-you to the visitor', async () => {
-    const put = (copy_to, actor) => call('/platform/sales/settings', 'PUT', { copy_to, reason: why }, actor);
-    assert.deepEqual((await call('/platform/sales/settings')).data, { main_address: 'sales@stechad.example.test', copy_to: [], max: 10 });
+    const put = (copy_to, actor, updated_at = null) => call('/platform/sales/settings', 'PUT', { copy_to, updated_at, reason: why }, actor);
+    assert.deepEqual((await call('/platform/sales/settings')).data, { main_address: 'sales@stechad.example.test', copy_to: [], max: 10, updated_at: null });
     for (const wrong of ['x@example.test', [5], ['not-an-email'], ['a@b.test,c@d.test'], Array.from({ length: 11 }, (_, i) => `p${i}@example.test`)]) assert.equal((await put(wrong)).code, 'SALES_SETTINGS_INVALID', JSON.stringify(wrong));
     assert.equal((await put(['x@example.test'], seller)).code, 'PLATFORM_ACCESS_DENIED');
-    assert.deepEqual((await put([' Ola@Example.test', 'ola@example.test', 'sales@stechad.example.test', 'ben@example.test', ''])).data.copy_to, ['ola@example.test', 'ben@example.test']);
+    const first = (await put([' Ola@Example.test', 'ola@example.test', 'sales@stechad.example.test', ''])).data; assert.deepEqual(first.copy_to, ['ola@example.test']);
+    assert.equal((await put(['late@example.test'])).code, 'SALES_SETTINGS_CHANGED', 'an old copy cannot undo a newer change');
+    assert.deepEqual((await put(['ola@example.test', 'ben@example.test'], boss, first.updated_at)).data.copy_to, ['ola@example.test', 'ben@example.test']);
     const ask = async (email) => { sent.length = 0; assert.equal((await call('/public/demo-requests', 'POST', { topic: 'demo', product_key: 'hr', full_name: 'Ada Example', email, company: 'Example Ltd', team_size: '26-100', country: 'Nigeria' }, null)).status, 201); return Object.fromEntries(sent.map((mail) => [String(mail.to), mail.cc])); };
     assert.deepEqual(await ask('one@company.example.test'), { 'sales@stechad.example.test': ['ola@example.test', 'ben@example.test'], 'one@company.example.test': undefined });
     const main = process.env.SALES_NOTIFY_EMAIL; process.env.SALES_NOTIFY_EMAIL = '';
