@@ -19,5 +19,5 @@ test('two Eids in one calendar year are two holidays, and every key is used once
 });
 test('only platform super admins manage the calendar', () => {
   const { ROLES } = require('../services/platformCatalog');
-  for (const role of ROLES) assert.deepEqual([role.permission_keys.includes('platform.holidays.read'), role.permission_keys.includes('platform.holidays.manage')], [true, role.role_key === 'platform_super_admin'], role.role_key);
+  for (const role of ROLES) assert.deepEqual([role.permission_keys.includes('platform.holidays.read'), role.permission_keys.includes('platform.holidays.manage')], [role.role_key !== 'platform_sales', role.role_key === 'platform_super_admin'], role.role_key);
 });

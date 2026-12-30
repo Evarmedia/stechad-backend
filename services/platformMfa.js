@@ -2,7 +2,8 @@ const crypto = require('node:crypto');
 const { User, PlatformMfaCredential: Credential, PlatformRecoveryCode: Recovery, PlatformSessionAssurance: Assurance } = require('../models');
 const sequelize = require('../config/database');
 const { fail, reason, audit, requireAccess } = require('./platformAuthorization');
-const ASSURANCE_MS = 15 * 60 * 1000;
+const ASSURANCE_MS = 30 * 60 * 1000;
+const LOCKOUT_MS = 15 * 60 * 1000;
 const PENDING_MS = 10 * 60 * 1000;
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function key() {
@@ -108,7 +109,7 @@ async function verification(req, confirming) {
     }
     if (acceptedStep === null && !acceptedRecovery) {
       const failures = credential.locked_until ? 1 : credential.failed_attempts + 1;
-      await credential.update({ failed_attempts: failures, locked_until: failures >= 5 ? new Date(now + ASSURANCE_MS) : null }, { transaction });
+      await credential.update({ failed_attempts: failures, locked_until: failures >= 5 ? new Date(now + LOCKOUT_MS) : null }, { transaction });
       await audit(req.identity, 'platform.mfa.verification_failed', 'GlobalUser', req.identity.user_id, {}, transaction, 'denied');
       return { error: fail(failures >= 5 ? 429 : 400, failures >= 5 ? 'MFA_THROTTLED' : 'MFA_INVALID_CODE') };
     }

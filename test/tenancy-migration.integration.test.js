@@ -68,6 +68,7 @@ else {
     const newUser = await models.User.create({ email: 'new-second@example.test', role_id: otherRole });
     const newMembership = await models.OrganizationMembership.create({ organization_id: otherOrg, user_id: newUser.user_id });
     await require('../migrations/20261231100000-interval-attendance').up(db.getQueryInterface(), require('sequelize'));
+    await require('../migrations/20261231110000-platform-roles').up(db.getQueryInterface(), require('sequelize'));
     await models.HRProfile.create({ organization_id: otherOrg, user_id: newUser.user_id, membership_id: newMembership.membership_id, role_id: otherRole });
     assert.equal((await command('apply')).ok, true);
     const otherMemberships = await models.OrganizationMembership.findAll({ where: { user_id: newUser.user_id } }); assert.equal(otherMemberships.length, 1); assert.equal(otherMemberships[0].organization_id, otherOrg);

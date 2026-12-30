@@ -60,6 +60,7 @@ else {
     await require('../migrations/20261219130000-account-deletion').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'interval attendance columns are required');
     await require('../migrations/20261231100000-interval-attendance').up(db.getQueryInterface(), Sequelize);
+    await require('../migrations/20261231110000-platform-roles').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');
@@ -104,7 +105,7 @@ else {
       await execute(process.execPath, args, { cwd });
       const after = await models.User.unscoped().findByPk(before.user_id);
       assert.equal(after.password, before.password); assert.equal(after.role_id, before.role_id);
-      assert.equal(await models.PlatformRole.count(), 3); assert.equal(await models.PlatformRoleGrant.count(), 0);
+      assert.equal(await models.PlatformRole.count(), 4); assert.equal(await models.PlatformRoleGrant.count(), 0);
       assert.equal(new Date((await models.AuthSecurityState.findByPk('sessions')).activated_at).getTime(), new Date(state.activated_at).getTime());
       const verified = await execute(process.execPath, ['scripts/migrate-tenancy.js', '--verify', '--database-url', url, '--schema', schema], { cwd });
       assert.equal(JSON.parse(verified.stdout).ok, true);

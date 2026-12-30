@@ -44,8 +44,8 @@ function tellOperators(transaction, organizationId, copyOf, link) {
   afterCommit(transaction, async () => {
     const { Organization, PlatformRole, PlatformRoleGrant, User } = models();
     const { name } = await Organization.findByPk(organizationId, { attributes: ['name'] });
-    const keys = require('../platformCatalog').ROLES.filter((role) => role.permission_keys.includes('platform.payroll.manage')).map((role) => role.role_key);
-    const roles = await PlatformRole.findAll({ where: { role_key: keys }, attributes: ['role_id'] });
+    const { permissionsOf } = require('../platformCatalog');
+    const roles = (await PlatformRole.findAll({ where: { deleted_at: null } })).filter((role) => permissionsOf(role).includes('platform.payroll.manage'));
     const grants = await PlatformRoleGrant.findAll({ where: { role_id: roles.map((role) => role.role_id), status: 'active' }, attributes: ['user_id'] });
     const users = await User.unscoped().findAll({ where: { user_id: grants.map((grant) => grant.user_id), is_active: true }, attributes: ['email', 'first_name'] });
     for (const user of users) await email(user, 'the STECHAD platform team', copyOf(name), link);

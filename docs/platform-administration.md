@@ -1,12 +1,15 @@
 # Explicit platform administration
 
-Platform grants are global and independent of HR roles, organization ownership and memberships. No identity receives a platform grant on signup, Google sign-in, organization creation or migration. The initial catalog is fixed in `services/platformCatalog.js`:
+Platform grants are global and independent of HR roles, organization ownership and memberships. No identity receives a platform grant on signup, Google sign-in, organization creation or migration. Every platform starts with four roles (`services/platformCatalog.js`):
 
-| Role | Authority |
+| Role | First permissions |
 | --- | --- |
-| `platform_super_admin` | Organization/user metadata and status, grants/catalog and platform audits |
-| `platform_operator` | Organization/user metadata and status, platform audits; cannot mutate privileged identities |
-| `platform_viewer` | Organization/user metadata and platform audits |
+| `platform_super_admin` | Everything, always, including roles and grants |
+| `platform_operator` | Everything a role can have, except changing products, billing, AI, payroll, public holidays and who is copied on demo request emails; cannot mutate privileged identities |
+| `platform_viewer` | Every page read-only, except roles and grants |
+| `platform_sales` | Demo requests (view and update), organizations with accounts to watch, and plans with prices |
+
+What a role allows is stored on its row (`platform_roles.permission_keys`), so super admins can change it. See "Roles" below.
 
 Platform grants confer no HR access. Customer HR routes continue to require active organization membership, an HR profile and the applicable tenant HR permission. The internal administration frontend uses the separate `/platform-admin.html` entry; production hostnames remain a deployment configuration choice.
 
@@ -36,7 +39,7 @@ Sign in with password or verified Google authentication, open the internal admin
 
 Enrollment returns the secret and `otpauth://` URI once for that pending setup, which expires after ten minutes and is bound to the initiating managed session. Keep pending secrets off logs and error trackers. Confirmation validates a six-digit RFC 6238 TOTP (SHA-1, 30 seconds, at most one adjacent timestep) and returns ten high-entropy recovery codes once. Store those codes securely outside the authenticator device. Only hashes persist; consumed codes cannot be reused.
 
-Successful TOTP or recovery verification grants at most fifteen minutes of assurance to that managed session and credential version. Refresh never extends assurance. Other sessions must verify separately. Expired assurance returns `MFA_EXPIRED`; absent assurance returns `MFA_REQUIRED`; unenrolled operators receive `MFA_SETUP_REQUIRED`. These responses do not end the ordinary HR session.
+Successful TOTP or recovery verification grants at most thirty minutes of assurance to that managed session and credential version. Refresh never extends assurance. Other sessions must verify separately. Expired assurance returns `MFA_EXPIRED`; absent assurance returns `MFA_REQUIRED`; unenrolled operators receive `MFA_SETUP_REQUIRED`. These responses do not end the ordinary HR session.
 
 Replay state and five-attempt/15-minute lockout persist per global identity, so concurrent requests and other devices cannot bypass them. A consumed or older TOTP timestep fails even in a different session. Factor replacement requires fresh assurance plus `replace: true` and an audit reason; the old factor and recovery codes remain valid until confirmation, which rechecks assurance. Successful replacement increments the credential version, replaces recovery codes and invalidates older session assurances. TOTP is not phishing-resistant; this implementation does not claim an assurance-level certification.
 
@@ -47,6 +50,20 @@ Every `/api/platform` request requires a live active managed session, verified i
 Organization/global-user status changes and grant creation/revocation require a nonempty reason of at most 1,000 characters. Reasons are audit records: avoid putting credentials or personal case details in them. Organization suspension disconnects only that organization's socket memberships; unrelated organization access and global sessions continue. Global identity suspension invalidates its version and revokes every managed session. Reactivation does not restore old sessions. Owners can deactivate their own organization (see `organization-memberships.md`); the platform can still suspend it, and lifting that suspension (`status: "active"`) returns it to `deactivated` rather than active. The organization list accepts `status=deactivated` and returns `deactivated_at`. An organization its owners deleted (`status: "archived"`) refuses other status changes (`409 ORGANIZATION_DELETED`); `status: "deactivated"` restores it, but only before its `purge_after` and while `purged_at` is empty (`409 ORGANIZATION_NOT_RESTORABLE` otherwise). A restore clears the archive fields, returns it to deactivated and emails its owners. The list also returns `archived_at`, `purge_after` and `purged_at`. Deleted accounts are listed with `purge_after` and `purged_at` (filter `status=deleted`; `active` and `suspended` exclude them, and erased placeholders appear only under `status=deleted`). They refuse `is_active` changes (`409 ACCOUNT_DELETED`); `{ "restore": true, "reason" }` restores one before its purge (`409 ACCOUNT_NOT_RESTORABLE` otherwise), reactivating the memberships it left where possible, and returns `organizations_restored` and `organizations_not_restored`. The person is emailed.
 
 Only grant-managing super admins can mutate identities that have platform grants. Self-lockout is rejected. Grant revocation and privileged global-account changes share a database transaction lock and preserve an active verified platform super admin once bootstrapped. Platform audit reads select `platform.*` events and explicitly allowlisted changes. Audit entries contain no submitted verification code, factor secret or raw recovery code.
+
+## Roles
+
+`GET /api/platform/roles` returns the roles, how many people hold each, and `pages`: every permission by page, with its label, what it needs and a warning when it is risky. `POST /roles { name, permission_keys, reason }`, `PUT /roles/:roleId { name, permission_keys, updated_at, reason }` and `DELETE /roles/:roleId { reason }` change them. They need `platform.grants.manage`, fresh MFA and a reason, and are audited (`platform.role.created`, `.updated`, `.deleted`).
+
+- **Super admins only.** `platform.grants.read` and `platform.grants.manage` belong to the super admin role and can't be given to another one: whoever decides roles could give themselves everything.
+- **The super admin role is locked** (`409 PLATFORM_ROLE_LOCKED`). Operator, viewer and sales can be changed but not deleted (`PLATFORM_ROLE_BUILT_IN`), and a role somebody holds can't be deleted (`PLATFORM_ROLE_IN_USE`). A deleted role's row stays, for the history of who held it.
+- **Saving adds what a permission needs**, such as viewing a page to change it.
+- **A change applies at the next request** of everyone with the role. `updated_at` must be the one the role was read with, or the answer is `409 PLATFORM_ROLE_CHANGED`.
+- **A permission added to the code later** belongs to super admins only until they tick it for a role. To add one, put it in `PAGES`.
+
+## Demo request emails
+
+A new request emails `SALES_NOTIFY_EMAIL` and thanks the visitor. `GET` and `PUT /api/platform/sales/settings` (`platform.sales.settings`) keep up to 10 addresses that are copied on the first email, never on the visitor's. Without a main address, the copied ones receive it directly.
 
 ## Public holidays
 
