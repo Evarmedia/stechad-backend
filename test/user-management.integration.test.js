@@ -276,14 +276,25 @@ if (!url) {
     assert.equal((await request(`staff/approvals/leave/${rejected.leave_request_id}`, "PUT", { action: "rejected", notes: "Reschedule" }, approver)).status, 200);
     const claim = await models.ExpenseClaim.create({ user_id: other.user_id, category: "Travel", amount: 25, expense_date: "2026-11-19" });
     assert.equal((await request(`staff/approvals/expense/${claim.expense_claim_id}`, "PUT", { action: "approved" }, approver)).status, 200);
-    assert.equal((await Notification.findOne({ where: { user_id: approver.user_id, title: "Expense approved for receipt verification" }, order: [["created_at", "DESC"]] })).action_url, "/approvals");
+    assert.equal((await Notification.findOne({ where: { user_id: approver.user_id, title: "Expense approved for claim verification" }, order: [["created_at", "DESC"]] })).action_url, "/approvals");
     assert.equal((await request(`staff/approvals/expense/${claim.expense_claim_id}`, "PUT", { action: "receipt_verified" }, approver)).status, 200);
     await claim.reload(); assert.equal(claim.accounts_verified_by, approver.user_id);
     for (const action of ["approved", "rejected", "receipt_verified"]) {
       const again = await request(`staff/approvals/expense/${claim.expense_claim_id}`, "PUT", { action }, approver);
-      assert.equal(again.status, 409, action); assert.match(again.message, /already receipt verified/);
+      assert.equal(again.status, 409, action); assert.match(again.message, /already verified/);
     }
     assert.equal((await claim.reload()).status, "receipt_verified");
+    // The wording names a receipt only when the claim has one.
+    const told = async (user_id, title) => (await Notification.findOne({ where: { user_id, title }, order: [["created_at", "DESC"]] }))?.message;
+    assert.equal(await told(other.user_id, "Expense update"), "Your expense request is now verified.");
+    const receipted = await models.ExpenseClaim.create({ user_id: other.user_id, category: "Travel", amount: 30, expense_date: "2026-11-19", receipt_object_name: "receipts/taxi.pdf", receipt_original_name: "taxi.pdf" });
+    const bare = await models.ExpenseClaim.create({ user_id: other.user_id, category: "Travel", amount: 31, expense_date: "2026-11-19", status: "approved" });
+    assert.equal((await request(`staff/approvals/expense/${receipted.expense_claim_id}`, "PUT", { action: "approved" }, approver)).status, 200);
+    assert.match(await told(approver.user_id, "Expense approved for receipt verification"), new RegExp(receipted.expense_claim_id));
+    const queue = (await request("admin/workforce", "GET", undefined, admin)).data.approvalsQueue, shown = (row) => queue.find((item) => item.id === row.expense_claim_id).status;
+    assert.deepEqual([receipted, bare].map(shown), ["Approved – receipt verification", "Approved – claim verification"]);
+    assert.equal((await request(`staff/approvals/expense/${receipted.expense_claim_id}`, "PUT", { action: "receipt_verified" }, approver)).status, 200);
+    assert.equal(await told(other.user_id, "Expense update"), "Your expense request is now receipt verified.");
     const fresh = await models.ExpenseClaim.create({ user_id: other.user_id, category: "Meals", amount: 10, expense_date: "2026-11-20" });
     for (const action of ["receipt_verified", "paid"]) assert.equal((await request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)).status, 409, `${action} before approval`);
     const together = await Promise.all(["approved", "rejected"].map((action) => request(`staff/approvals/expense/${fresh.expense_claim_id}`, "PUT", { action }, approver)));
