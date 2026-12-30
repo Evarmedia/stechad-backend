@@ -18,10 +18,11 @@ async function updatePreferences(req, res) {
     if (req.body.auto_clock_out_enabled !== undefined) {
       require("../utils/personalWorkforce").requirePersonalWorkforce(current);
       const enabled = req.body.auto_clock_out_enabled;
-      if (enabled && open && isAfterAutoClockOut()) throw Object.assign(new Error("Finish your current session manually before enabling automatic clock-out after 5 PM"), { status: 409 });
+      if (enabled && open && !open.sessions && isAfterAutoClockOut()) throw Object.assign(new Error("Finish your current session manually before enabling automatic clock-out after 5 PM"), { status: 409 });
       updates.auto_clock_out_enabled = enabled;
       updates.auto_clock_out_time = enabled ? "17:00:00" : null;
-      if (open) await open.update({ auto_clock_out_at: enabled ? autoClockOutDeadline() : null }, { transaction });
+      // An Interval check-in day already ends by itself.
+      if (open && !open.sessions) await open.update({ auto_clock_out_at: enabled ? autoClockOutDeadline() : null }, { transaction });
     }
     if (req.body.notification_sound_enabled !== undefined && (!req.body.import_sound_preference || current.notification_sound_enabled === null)) updates.notification_sound_enabled = req.body.notification_sound_enabled;
     await current.update(updates, { transaction });

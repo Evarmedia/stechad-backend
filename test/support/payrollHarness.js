@@ -188,6 +188,6 @@ async function start(url, name) {
     for (const each of [server, bank]) { each.closeAllConnections(); await new Promise((resolve) => { each.close(resolve); }); }
     try { await db.dropSchema(schema, { cascade: true }); } finally { await db.close(); }
   }
-  return { db, schema, m, sent, wallets, records, posts, transfers, lookups, fairsure, become, received, plan, studio, switchTo, raw, call, ok, refused, identity, hire, account, payOf, custom, company, minuteLater, codeTo, submitted, approve, finish, slipOf, bounce, payAgain, stop, NET, FEE };
+  return { app, db, schema, m, sent, wallets, records, posts, transfers, lookups, fairsure, become, received, plan, studio, switchTo, raw, call, ok, refused, identity, hire, account, payOf, custom, company, minuteLater, codeTo, submitted, approve, finish, slipOf, bounce, payAgain, stop, NET, FEE };
 }
 module.exports = { start, NET, FEE };

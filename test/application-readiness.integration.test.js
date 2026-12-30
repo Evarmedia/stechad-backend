@@ -58,6 +58,8 @@ else {
     await require('../migrations/20261226130000-payroll-payments').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 503, 'account deletion columns are required');
     await require('../migrations/20261219130000-account-deletion').up(db.getQueryInterface(), Sequelize);
+    assert.equal((await health()).status, 503, 'interval attendance columns are required');
+    await require('../migrations/20261231100000-interval-attendance').up(db.getQueryInterface(), Sequelize);
     assert.equal((await health()).status, 200);
     await require('../migrations/20261122100000-managed-auth-sessions').up(db.getQueryInterface(), Sequelize);
     const repeated = await models.AuthSecurityState.findByPk('sessions');

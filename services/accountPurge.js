@@ -47,7 +47,7 @@ async function purge(userId, { sequelize = require('../config/database'), storag
     await run(`UPDATE ${table('applications')} SET talent_name = 'Deleted user' WHERE talent_id IN (SELECT talent_id FROM ${table('talents')} WHERE user_id = $1)`, transaction);
     // Their messages stay as "deleted" placeholders, so other people's replies keep their place.
     await run(`UPDATE ${table('messages')} SET content = '', attachments = '[]'::jsonb, is_deleted = true, deleted_at = COALESCE(deleted_at, now()), updated_at = now() WHERE sender_id = $1`, transaction);
-    for (const name of ['notifications', 'ai_ask_threads', 'ai_ask_pins', 'chat_user_states', 'ChatParticipants', 'auth_sessions', 'auth_legacy_exchanges', 'auth_oauth_attempts', 'confirmation_codes']) await run(`DELETE FROM ${table(name)} WHERE user_id = $1`, transaction);
+    for (const name of ['notifications', 'attendance_locations', 'ai_ask_threads', 'ai_ask_pins', 'chat_user_states', 'ChatParticipants', 'auth_sessions', 'auth_legacy_exchanges', 'auth_oauth_attempts', 'confirmation_codes']) await run(`DELETE FROM ${table(name)} WHERE user_id = $1`, transaction);
     await run(`DELETE FROM ${table('data_exports')} WHERE requested_by_user_id = $1 AND kind = 'personal'`, transaction);
     // Payslips and payments are the employer's records and stay; what the next payslip would be made from goes.
     await run(`UPDATE ${table('payroll_people')} SET tax_id = NULL, pension_pin = NULL, updated_at = now() WHERE user_id = $1`, transaction);

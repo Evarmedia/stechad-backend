@@ -22,7 +22,7 @@ const fail = (message, status = 400, code) => Object.assign(new Error(message), 
 const ORGANIZATION_AREAS = Object.freeze([
   ['people/hr_profiles', 'hr_profiles'], ['people/departments', 'departments'], ['people/roles', 'roles'],
   ['people/role_permissions', 'role_permissions'], ['people/invitations', 'invites'], ['people/join_requests', 'organization_join_requests'],
-  ['workforce/attendance', 'attendance_entries'], ['workforce/leave_requests', 'leave_requests'], ['workforce/holidays', 'holidays'], ['workforce/expense_claims', 'expense_claims'],
+  ['workforce/attendance', 'attendance_entries'], ['workforce/attendance_locations', 'attendance_locations'], ['workforce/leave_requests', 'leave_requests'], ['workforce/holidays', 'holidays'], ['workforce/expense_claims', 'expense_claims'],
   ['performance/kpis', 'kpis'], ['performance/appraisals', 'kpi_appraisals'],
   ['recruitment/jobs', 'jobs'], ['recruitment/applications', 'applications'], ['recruitment/interviews', 'interviews'],
   ['recruitment/talent_pool', 'talents'], ['recruitment/talent_pool_invites', 'talent_pool_invites'], ['recruitment/duplicate_dismissals', 'talent_duplicate_dismissals'], ['recruitment/talent_page', 'talent_pages'],
@@ -37,7 +37,7 @@ const ORGANIZATION_AREAS = Object.freeze([
 // user ($1); KPIs, appraisals, applications and interviews reach the person through their KPI or talent rows.
 const mine = (table, column = 'user_id') => `${column} IN (SELECT ${table === 'kpis' ? 'kpi_id' : 'talent_id'} FROM {${table}} WHERE ${table === 'kpis' ? 'assigned_to_user_id' : 'user_id'} = $1)`;
 const PERSONAL_AREAS = Object.freeze([
-  ['work/hr_profiles', 'hr_profiles'], ['work/attendance', 'attendance_entries'], ['work/leave_requests', 'leave_requests'],
+  ['work/hr_profiles', 'hr_profiles'], ['work/attendance', 'attendance_entries'], ['work/attendance_locations', 'attendance_locations'], ['work/leave_requests', 'leave_requests'],
   ['work/expense_claims', 'expense_claims'], ['work/kpis', 'kpis', 'assigned_to_user_id = $1'], ['work/appraisals', 'kpi_appraisals', mine('kpis', 'kpi_id')],
   ['talent/talent_pools', 'talents'], ['talent/applications', 'applications', mine('talents', 'talent_id')], ['talent/interviews', 'interviews', mine('talents', 'candidate_id')],
   ['organizations/join_requests', 'organization_join_requests'], ['notifications', 'notifications', 'user_id = $1 AND chat_message_id IS NULL'],

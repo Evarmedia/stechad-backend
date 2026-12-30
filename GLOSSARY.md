@@ -60,6 +60,14 @@ _Avoid_: Platform role
 A member with the highest administrative access within an organization's HR product. Existing Stechad super-admin access has this meaning unless platform authority is separately granted. The HR super admin has no personal attendance or expenses; HR admins clock in and claim expenses like other employees.
 _Avoid_: Platform super admin
 
+**Interval check-in**:
+The attendance type where each session ends by itself after a set interval, the day's time continues when the person clocks back in, and location is required. The other type is Standard. See [docs/attendance.md](docs/attendance.md).
+_Avoid_: Shift, timesheet
+
+**Location trail**:
+The places recorded during one Interval check-in day. Kept for 90 days, seen by the person and by people who can open their attendance record.
+_Avoid_: Live tracking
+
 **Platform administrator**:
 An explicitly authorized operator of the shared platform, with authority separate from organization management and HR roles.
 _Avoid_: HR super admin

@@ -17,6 +17,9 @@ router.get("/approvals/disputed", authorizePermission("approve_invoices"), staff
 router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminController.reviewWorkforceApproval);
 router.get("/attendance", denySuperAdminPersonalWorkforce, staffController.getAttendance);
 router.post("/attendance/clock-in", denySuperAdminPersonalWorkforce, staffController.clockIn);
+router.post("/attendance/still-working", denySuperAdminPersonalWorkforce, staffController.stillWorking);
+router.get("/attendance/:attendance_id/trail", denySuperAdminPersonalWorkforce, staffController.getAttendanceTrail);
+router.get("/attendance/:attendance_id/map", denySuperAdminPersonalWorkforce, staffController.getAttendanceMap);
 router.post("/attendance/clock-out", denySuperAdminPersonalWorkforce, staffController.clockOut);
 // Improve with AI on the clock-out forms: gives the text back, saves nothing (services/ai/tasks/workSummary.js).
 router.post("/attendance/ai/summary", denySuperAdminPersonalWorkforce, async (req, res) => {

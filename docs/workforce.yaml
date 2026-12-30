@@ -767,7 +767,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get attendance history and monthly summary
-      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets. Each entry has punctuality (early, on_time, late, or null on weekends, holidays and cancelled days) beside its status (Present, Completed, Absent, Cancelled). With month, returns that calendar month instead, with holidays, the caller's pending and approved leave (both also include what is still to come), first (the first day ever recorded) and workday (start and lateAfterMinutes).
+      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets. Each entry has punctuality (early, on_time, late, or null on weekends, holidays and cancelled days) beside its status (Present, Completed, Absent, Cancelled). With month, returns that calendar month instead, with holidays, the caller's pending and approved leave (both also include what is still to come), first (the first day ever recorded), workday (start and lateAfterMinutes), type (standard or interval) and stats, the month's figures as on the admin's record page. The summary's clock says how today is recorded, with type, intervalMinutes, workEnd, warnMinutes, agreed, dayEnded and now (the server's time). On Interval check-in days an entry has sessions, endsWith and workedSeconds (docs/attendance.md).
       parameters:
         - { in: query, name: month, required: false, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: 2026-12 } }
       responses:
@@ -785,16 +785,55 @@ paths:
         required: false
         content:
           application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CoordinatesRequest'
+                - type: object
+                  properties:
+                    agreed: { type: boolean, description: "Interval check-in, first time: the person read how it works and agrees." }
+                    location_denied: { type: boolean, description: "Interval check-in: the browser refused the location." }
+      responses:
+        '201': { description: "Clock-in recorded successfully. Under Interval check-in also for clocking back in on the same day." }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: "Attendance was already started or the attendance day is closed. Under Interval check-in, code is LOCATION_REQUIRED, AGREEMENT_REQUIRED, DAY_ENDED or ALREADY_CLOCKED_IN." }
+  /staff/attendance/still-working:
+    post:
+      tags: [Staff]
+      summary: Start a new interval
+      description: Interval check-in only, in the last 10 minutes of the running interval. Takes the same coordinates and location_denied as clocking in.
+      requestBody:
+        required: false
+        content:
+          application/json:
             schema: { $ref: '#/components/schemas/CoordinatesRequest' }
       responses:
-        '201': { description: Clock-in recorded successfully. }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { description: Attendance was already started or the attendance day is closed. }
+        '200': { description: The day's entry with its new end. }
+        '409': { description: "code is CLOCKED_OUT, TOO_EARLY or LOCATION_REQUIRED." }
+  /staff/attendance/{attendance_id}/trail:
+    get:
+      tags: [Staff]
+      summary: Where the caller was on an Interval check-in day
+      description: Numbered places, stays, times nothing was recorded and times the device had no location. Points are deleted after 90 days.
+      parameters:
+        - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "places, stops, kept_days and expired." }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /staff/attendance/{attendance_id}/map:
+    get:
+      tags: [Staff]
+      summary: The day's places on a map
+      parameters:
+        - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: A PNG drawn by Geoapify. }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { description: Geoapify did not answer. }
   /staff/attendance/clock-out:
     post:
       tags: [Staff]
       summary: Clock out and submit the daily work summary
-      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. This endpoint also powers the Manager dashboard clock widget.
+      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. Under Interval check-in, when the interval has just ended by itself only the work log is saved. This endpoint also powers the Manager dashboard clock widget.
       requestBody:
         required: true
         content:
@@ -1073,7 +1112,7 @@ paths:
     post:
       tags: [Staff]
       summary: Update live work-session location
-      description: Updates coordinates for today's active attendance session. Location sharing must already be enabled.
+      description: Updates coordinates for today's active attendance session. Location sharing must already be enabled. On an Interval check-in day it adds a point to the trail instead, at most about one every 10 minutes.
       requestBody:
         required: true
         content:
