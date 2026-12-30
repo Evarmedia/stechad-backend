@@ -2,7 +2,7 @@
 
 **Status: a draft.** Nothing here is in force and nothing in the product shows it. A lawyer must approve it, and it must be published, before Payroll is switched on.
 
-Once approved, add these to `apps/marketing/src/content/legal.ts` in the frontend, with a new `TERMS_VERSION` in all three places it names.
+Once approved, add these to `apps/marketing/src/content/legal.ts` in the frontend, with a new `effective` date for each document that changes, and a new `TERMS_VERSION` in the two places its first comment names.
 
 **What we collect** (new points)
 - Payroll details entered by your organization or by you: salary, allowances and deductions, bank account, state of residence, tax ID, annual rent, pension provider and PIN, and your payslips.
