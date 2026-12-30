@@ -52,18 +52,18 @@ const actions = [
   },
   {
     name: 'my_attendance', label: 'your attendance',
-    description: 'The person\'s attendance: today\'s status, this month\'s summary and their last 7 days (clock-in and clock-out times, hours worked, work summary).',
+    description: 'The person\'s attendance: today\'s status, this month\'s summary and their last 7 days (clock-in and clock-out times, arrival early, on_time or late, hours worked, work summary).',
     input: none, suggestion: 'Am I clocked in?',
     allowed: async (actor) => !isSuperAdmin(actor), // as the attendance routes
     run: async (actor) => {
       const { entries, summary } = await workforce.attendance(actor);
-      const day = ({ date, clockIn, clockOut, status, workedDuration, workLog }) => ({ date, clockIn, clockOut, status, workedDuration, workLog });
+      const day = ({ date, clockIn, clockOut, status, punctuality, workedDuration, workLog }) => ({ date, clockIn, clockOut, status, arrival: punctuality, workedDuration, workLog });
       return { data: { today: summary.today && day(summary.today), currentStatus: summary.currentStatus, thisMonth: { attendanceRate: summary.attendanceRate, daysLogged: summary.daysLogged, absentDays: summary.absentDays, expectedDays: summary.expectedDays }, last7Days: recent(entries, 7).map(day) } };
     },
   },
   {
     name: 'attendance_check', label: 'attendance patterns',
-    description: 'Checks attendance in a month against fixed rules: late (clock-in from 09:00) on 3 or more days, 2 or more automatic or forgotten clock-outs, absences (weekdays with no record that are not a holiday or approved leave), days under 4 or over 12 hours, and work on weekends or holidays (a note, not a problem). Leave person empty for the person themselves, or give a name; set everyone to true for their direct reports, or for HR admins the people with the most flags in the organization. month is YYYY-MM, default this month. Explain only what is flagged, plainly and in order of importance; never judge, guess reasons or rate the person.',
+    description: 'Checks attendance in a month against fixed rules: late (marked late against the organization\'s start time) on 3 or more days, 2 or more automatic or forgotten clock-outs, absences (weekdays with no record that are not a holiday or approved leave), days under 4 or over 12 hours, and work on weekends or holidays (a note, not a problem). Leave person empty for the person themselves, or give a name; set everyone to true for their direct reports, or for HR admins the people with the most flags in the organization. month is YYYY-MM, default this month. Explain only what is flagged, plainly and in order of importance; never judge, guess reasons or rate the person.',
     input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, everyone: { type: 'boolean' }, month: { type: 'string', description: 'YYYY-MM' } } },
     suggestion: 'Anything unusual in my attendance this month?',
     allowed: async (actor) => !isSuperAdmin(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']), // who may be checked is decided per person inside (Q3)

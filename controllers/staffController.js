@@ -72,6 +72,7 @@ const formatExpense = async (claim) => {
     feedback: claim.review_notes || "",
     receiptName: claim.receipt_original_name,
     receiptUrl,
+    createdAt: claim.createdAt || claim.created_at,
   };
 };
 
@@ -131,9 +132,11 @@ const getExpenseTotals = async (userId) => {
 const getDashboard = async (req, res) => {
   try {
     const roleKey = getRoleKey(req.user);
+    const monday = getWorkforceMoment().startOf("isoWeek");
     const [
       attendance,
       leaveRows,
+      leaveThisWeek,
       expenseRows,
       invoiceRows,
       kpis,
@@ -147,6 +150,9 @@ const getDashboard = async (req, res) => {
         where: { user_id: req.user.user_id },
         order: [["created_at", "DESC"]],
         limit: 5,
+      }),
+      LeaveRequest.findAll({ // may have been asked for long before the latest five
+        where: { user_id: req.user.user_id, status: "approved", start_date: { [Op.lte]: monday.clone().add(6, "days").format("YYYY-MM-DD") }, end_date: { [Op.gte]: monday.format("YYYY-MM-DD") } },
       }),
       ExpenseClaim.findAll({
         where: { user_id: req.user.user_id },
@@ -172,12 +178,11 @@ const getDashboard = async (req, res) => {
           },
         ],
         order: [["created_at", "DESC"]],
-        limit: 5,
       }),
       Holiday.findAll({
-        where: { date: { [Op.gte]: moment().format("YYYY-MM-DD") } },
+        where: { date: { [Op.gte]: monday.format("YYYY-MM-DD") } }, // from Monday, for "This week"
         order: [["date", "ASC"]],
-        limit: 5,
+        limit: 10,
       }),
       RolePermission.findAll({ order: [["name", "ASC"]] }),
       getLeaveBalance(req.user),
@@ -204,9 +209,9 @@ const getDashboard = async (req, res) => {
           expenseTotals,
           kpiScore: kpiScore === null ? "Not scored" : `${kpiScore}%`,
         },
-        attendance: attendance.entries.slice(0, 5),
+        attendance: attendance.entries.slice(0, 7), // enough for the whole of this week
         attendanceSummary: attendance.summary,
-        leave: leaveRows.map(formatLeave),
+        leave: [...leaveRows, ...leaveThisWeek.filter((each) => !leaveRows.some((row) => row.leave_request_id === each.leave_request_id))].map(formatLeave),
         leaveBalance,
         expenses,
         invoices: invoiceRows.map(formatInvoice),
@@ -232,7 +237,7 @@ const getDashboard = async (req, res) => {
             req.user.location_permission_status === "granted"
               ? formatBrowserLocation(req.user)
               : null,
-          today: moment().format("YYYY-MM-DD"),
+          today: getWorkforceMoment().format("YYYY-MM-DD"), // the attendance day
         },
       },
     });
@@ -251,7 +256,7 @@ const getApprovalQueue = respond((req) => workforce.approvalQueue(req.user), { f
 
 const getDisputedInvoices = respond((req) => workforce.disputedInvoices(req.user), { failure: "Failed to load disputed invoices" });
 
-const getAttendance = respond((req) => workforce.attendance(req.user), { failure: "Failed to load attendance" });
+const getAttendance = respond((req) => req.query.month === undefined ? workforce.attendance(req.user) : workforce.attendanceMonth(req.user, req.query.month), { failure: "Failed to load attendance" });
 
 const clockIn = respond((req) => workforce.clockIn(req.user, req.body), { status: 201, message: "Clocked in successfully" });
 

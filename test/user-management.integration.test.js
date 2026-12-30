@@ -394,7 +394,7 @@ if (!url) {
   });
   test("promotion to admin keeps attendance running; becoming the Super Admin cancels it without changing completed history", async () => {
     const user = await createUser("staff", { auto_clock_out_enabled: true, auto_clock_out_time: "17:00:00" });
-    const open = await Attendance.create({ user_id: user.user_id, work_date: "2026-11-18", clock_in: new Date("2026-11-18T08:00Z"), auto_clock_out_at: new Date("2026-11-18T16:00Z") });
+    const open = await Attendance.create({ user_id: user.user_id, work_date: "2026-11-18", clock_in: new Date("2026-11-18T08:00Z"), punctuality: "late", auto_clock_out_at: new Date("2026-11-18T16:00Z") });
     const closed = await Attendance.create({ user_id: user.user_id, work_date: "2026-11-17", clock_in: new Date("2026-11-17T08:00Z"), clock_out: new Date("2026-11-17T16:00Z"), status: "completed", clock_out_source: "manual" });
     assert.equal((await request(`admin/workforce/users/${user.user_id}`, "PUT", { role: "admin" })).status, 200);
     let promoted = await loadUser(user.user_id); await open.reload();
@@ -406,9 +406,10 @@ if (!url) {
       await User.update({ role_id: superAdminRole.role_id }, { where: { user_id: user.user_id } });
       promoted = await loadUser(user.user_id); await open.reload(); await closed.reload();
       assert.equal(promoted.auto_clock_out_enabled, false); assert.equal(promoted.auto_clock_out_time, null);
-      assert.equal(open.status, "cancelled"); assert.equal(open.clock_out, null); assert.equal(open.auto_clock_out_at, null); assert.equal(open.clock_out_source, null);
+      assert.equal(open.status, "cancelled"); assert.equal(open.punctuality, null); assert.equal(open.clock_out, null); assert.equal(open.auto_clock_out_at, null); assert.equal(open.clock_out_source, null);
       assert.equal(closed.status, "completed"); assert.equal(closed.clock_out.toISOString(), "2026-11-17T16:00:00.000Z");
-      await reconcileUnclosedAttendance("2026-11-19T18:00Z"); await open.reload(); assert.equal(open.status, "cancelled");
+      await open.update({ status: "present", punctuality: "late" }); // as if the promotion had missed it
+      await reconcileUnclosedAttendance("2026-11-19T18:00Z"); await open.reload(); assert.equal(open.status, "cancelled"); assert.equal(open.punctuality, null);
     } finally {
       await User.update({ role_id: staff.role_id }, { where: { user_id: user.user_id } });
       await User.update({ role_id: superAdminRole.role_id }, { where: { user_id: superAdmin.user_id } });

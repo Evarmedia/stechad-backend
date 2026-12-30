@@ -7,7 +7,7 @@ const { getWorkforceMoment } = require('../../utils/attendanceScheduler');
 const { hasHRCapability } = require('../../utils/permissions');
 const { isSuperAdmin } = require('../../utils/personalWorkforce');
 
-const RULES = { lateHour: 9, late: 3, forgotten: 2, shortHours: 4, longHours: 12 }; // lateHour as clock-in sets "late"
+const RULES = { late: 3, forgotten: 2, shortHours: 4, longHours: 12 };
 const ORGANIZATION_TOP = 10, TEAM_MAX = 50, SUMMARY_BUDGET = 6000; // the AI reads at most 8000 characters per result
 const fail = (message) => Object.assign(new Error(message), { status: 409 }); // the AI reads the message and tells the person
 const DATE = 'YYYY-MM-DD';
@@ -32,7 +32,7 @@ function review({ rows, from, to, today, holidays = new Set(), leave = new Set()
   for (const row of rows) {
     if (row.status === 'cancelled') continue;
     const date = row.work_date; recorded.add(date);
-    if (getWorkforceMoment(row.clock_in).hour() >= RULES.lateHour) late.push(date);
+    if (row.punctuality === 'late') late.push(date); // marked at clock-in, or corrected by an admin
     if (moment(date).isoWeekday() > 5 || holidays.has(date)) offDays.push(date);
     // A day closed without a clock-out is marked absent by the nightly job; today may still be open.
     if (row.clock_out_source === 'automatic' || (!row.clock_out && date !== today)) { forgotten.push(date); continue; }
@@ -80,7 +80,7 @@ async function pick(actor, person) {
 async function records(ids, { from, to }) {
   const { Attendance, Holiday, LeaveRequest } = require('../hrModels');
   const [rows, holidays, leaves] = await Promise.all([
-    Attendance.findAll({ where: { user_id: ids, work_date: { [Op.between]: [from, to] } }, attributes: ['user_id', 'work_date', 'clock_in', 'clock_out', 'clock_out_source', 'status', 'work_log'], order: [['work_date', 'ASC']] }),
+    Attendance.findAll({ where: { user_id: ids, work_date: { [Op.between]: [from, to] } }, attributes: ['user_id', 'work_date', 'clock_in', 'clock_out', 'clock_out_source', 'status', 'punctuality', 'work_log'], order: [['work_date', 'ASC']] }),
     Holiday.findAll({ where: { date: { [Op.between]: [from, to] } }, attributes: ['date'] }),
     LeaveRequest.findAll({ where: { user_id: ids, status: 'approved', start_date: { [Op.lte]: to }, end_date: { [Op.gte]: from } }, attributes: ['user_id', 'start_date', 'end_date'] }),
   ]);
@@ -93,7 +93,7 @@ const counts = (result) => Object.fromEntries(Object.entries(result).map(([key, 
 // #21. One person (default yourself), or everyone you can see: your reports, or the organization's top 10 for admins.
 async function check(actor, { person, everyone, month } = {}) {
   const when = period(month);
-  const header = { month: when.label, so_far: when.soFar, rules: 'Late: clock-in from 09:00 on 3+ days. Forgotten clock-outs: 2+ automatic or never closed. Absences: weekdays with no record, not a holiday or approved leave. Short under 4 hours, long over 12. Weekend or holiday work is a note.' };
+  const header = { month: when.label, so_far: when.soFar, rules: 'Late: marked late against the organization\'s start time on 3+ days. Forgotten clock-outs: 2+ automatic or never closed. Absences: weekdays with no record, not a holiday or approved leave. Short under 4 hours, long over 12. Weekend or holiday work is a note.' };
   if (everyone) {
     const { admin, people } = await reachable(actor);
     const others = people.filter((entry) => entry.id !== actor.user_id);

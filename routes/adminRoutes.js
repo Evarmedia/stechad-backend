@@ -69,7 +69,43 @@ router.delete('/users/:user_id/permanent', asyncRoute(users.permanentlyDeleteUse
 router.post('/users/:id/restore', asyncRoute(users.restoreUser));
 router.put('/users/:id/permissions', asyncRoute(users.updatePermissions));
 router.put('/users/:id/employee-id', asyncRoute(users.updateEmployeeId));
+/**
+ * @swagger
+ * /admin/users/{id}/attendance:
+ *   get:
+ *     summary: Get a person's attendance records
+ *     description: Admin-only. Defaults to the current month. Filter by start_date, end_date, status (present, completed, absent, cancelled), punctuality (early, on_time, late) and source (manual, automatic).
+ *     tags: [Admin]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *       - { in: query, name: punctuality, schema: { type: string, enum: [early, on_time, late] } }
+ *     responses:
+ *       200: { description: Attendance records with their summary and pagination. }
+ */
 router.get('/users/:id/attendance', asyncRoute(users.getAttendance));
+/**
+ * @swagger
+ * /admin/users/{id}/attendance/{attendance_id}:
+ *   patch:
+ *     summary: Correct an arrival mark
+ *     description: Admin-only, never for your own attendance. Changes early, on time or late; the clock-in time stays as recorded. Written to the audit log as attendance.arrival_corrected.
+ *     tags: [Admin]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *       - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [punctuality], properties: { punctuality: { type: string, enum: [early, on_time, late] } } }
+ *     responses:
+ *       200: { description: The corrected record. }
+ *       400: { description: Not one of the three marks. }
+ *       403: { description: Your own attendance. }
+ *       404: { description: No such record for this person. }
+ *       409: { description: The day has no mark (a weekend, holiday or cancelled day). }
+ */
+router.patch('/users/:id/attendance/:attendance_id', asyncRoute(users.updateAttendance));
 router.get('/audit-logs', asyncRoute(users.getAuditLogs));
 router.post('/notifications/broadcast', asyncRoute(users.broadcast));
 // Draft with AI for a broadcast: a title and message from a short brief; nothing is sent (services/ai/tasks/broadcastDraft.js).
@@ -478,7 +514,7 @@ router.get('/talent-vetting', adminController.getTalentVetting);
  * /admin/settings:
  *   get:
  *     summary: Get platform settings
- *     description: Admin-only settings. EMPLOYEE_ID_PREFIX defaults to STE when not configured.
+ *     description: Admin-only settings. EMPLOYEE_ID_PREFIX defaults to STE, WORK_START_TIME to 09:00 and LATE_AFTER_MINUTES to 15 when not configured.
  *     tags: [Admin]
  *     responses:
  *       200:
@@ -535,7 +571,7 @@ router.get('/settings', adminController.getSettings);
  * /admin/settings:
  *   put:
  *     summary: Update platform settings
- *     description: Admin-only settings update. EMPLOYEE_ID_PREFIX applies only to newly generated employee IDs; existing and reserved IDs are preserved.
+ *     description: Admin-only settings update. EMPLOYEE_ID_PREFIX applies only to newly generated employee IDs; existing and reserved IDs are preserved. WORK_START_TIME and LATE_AFTER_MINUTES apply to new clock-ins only.
  *     tags: [Admin]
  *     requestBody:
  *       required: true
@@ -555,7 +591,7 @@ router.get('/settings', adminController.getSettings);
  *             schema:
  *               $ref: '#/components/schemas/Success'
  *       400:
- *         description: Invalid settings object or employee ID prefix.
+ *         description: Invalid settings object, employee ID prefix, start time or minutes.
  *       403:
  *         description: Admin access required.
  */

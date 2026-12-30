@@ -50,7 +50,9 @@ const options = {
             EMPLOYEE_ID_PREFIX: {
               type: 'string', pattern: '^[A-Z][A-Z0-9]{0,9}$', example: 'STE', default: 'STE',
               description: 'Prefix for newly allocated employee IDs (prefix plus four digits). Changing this leaves existing user IDs and reserved invitation IDs unchanged.'
-            }
+            },
+            WORK_START_TIME: { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '09:00', default: '09:00', description: 'When the working day starts, in the attendance time zone. More than 15 minutes before it is early.' },
+            LATE_AFTER_MINUTES: { type: 'integer', minimum: 0, maximum: 120, default: 15, description: 'Minutes after the start time that still count as on time.' }
           },
           additionalProperties: true
         },

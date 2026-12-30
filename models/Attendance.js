@@ -17,8 +17,10 @@ Attendance.init(
       type: DataTypes.TEXT,
       allowNull: false,
       defaultValue: "present",
-      validate: { isIn: [["present", "late", "completed", "absent", "cancelled"]] },
+      validate: { isIn: [["present", "completed", "absent", "cancelled"]] },
     },
+    // Arrival against the organization's start time, beside the status. Null when nobody was due: see utils/punctuality.js.
+    punctuality: { type: DataTypes.TEXT, allowNull: true, validate: { isIn: [["early", "on_time", "late"]] } },
     latitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     longitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     location_accuracy: { type: DataTypes.DECIMAL(10, 2), allowNull: true },

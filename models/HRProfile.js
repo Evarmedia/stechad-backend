@@ -40,6 +40,6 @@ HRProfile.afterUpdate(async (profile, options) => {
   if (role?.role_key !== 'super_admin') return;
   const Attendance = require('./Attendance');
   const entries = await Attendance.findAll({ where: { organization_id: profile.organization_id, user_id: profile.user_id, clock_out: null }, transaction: options.transaction, ...(options.transaction ? { lock: options.transaction.LOCK.UPDATE } : {}) });
-  for (const entry of entries) await entry.update({ auto_clock_out_at: null, ...(!['absent', 'cancelled'].includes(entry.status) ? { status: 'cancelled', clock_out_source: null } : {}) }, { transaction: options.transaction });
+  for (const entry of entries) await entry.update({ auto_clock_out_at: null, ...(!['absent', 'cancelled'].includes(entry.status) ? { status: 'cancelled', punctuality: null, clock_out_source: null } : {}) }, { transaction: options.transaction });
 });
 module.exports = HRProfile;

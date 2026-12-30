@@ -13,16 +13,16 @@ const november = { from: '2026-11-01', to: '2026-11-30', today: '2026-12-22' };
 
 test('anomaly rules: late on 3+ days, 2+ forgotten clock-outs, absences, short and long days, weekend work as a note', () => {
   const rows = [
-    row('2026-11-02', 9.25, 17), row('2026-11-03', 9.5, 17), row('2026-11-04', 10, 17), // late three times
+    ...['2026-11-02', '2026-11-03', '2026-11-04'].map((date) => row(date, 10, 17, { punctuality: 'late' })),
     row('2026-11-05', 8, 11), // short: 3 hours
     row('2026-11-06', 7, 20), // long: 13 hours
     row('2026-11-09', 8, 17, { clock_out_source: 'automatic' }), row('2026-11-10', 8, null, { status: 'absent' }), // forgotten twice
-    row('2026-11-07', 10, 12), // a Saturday: late again, short, and a weekend note
+    row('2026-11-07', 10, 12), // a Saturday: no arrival mark however late, short, and a weekend note
     row('2026-11-11', 8, 17, { status: 'cancelled' }), // cancelled days are ignored
   ];
   const holidays = new Set(['2026-11-12']), leave = new Set(['2026-11-13', '2026-11-16']);
   const result = review({ rows, ...november, holidays, leave });
-  assert.deepEqual(result.late.days, ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-07']); assert.equal(result.late.flagged, true);
+  assert.deepEqual(result.late.days, ['2026-11-02', '2026-11-03', '2026-11-04']); assert.equal(result.late.flagged, true);
   assert.deepEqual(result.forgotten_clock_outs, { days: ['2026-11-09', '2026-11-10'], flagged: true });
   assert.deepEqual(result.short_days.days, ['2026-11-05', '2026-11-07']); assert.deepEqual(result.long_days.days, ['2026-11-06']);
   assert.deepEqual(result.weekend_or_holiday_work, { days: ['2026-11-07'], note: true });
@@ -36,7 +36,7 @@ test('anomaly rules: late on 3+ days, 2+ forgotten clock-outs, absences, short a
 
 test('anomaly rules: below the lines nothing is flagged, and today\'s open day is not a forgotten clock-out', () => {
   const today = '2026-11-04';
-  const rows = [row('2026-11-02', 9.5, 17), row('2026-11-03', 9.5, 17), row(today, 8, null, { status: 'present' })];
+  const rows = [row('2026-11-02', 9.5, 17, { punctuality: 'late' }), row('2026-11-03', 9.5, 17, { punctuality: 'late' }), row(today, 8, null, { status: 'present' })];
   const result = review({ rows, from: '2026-11-01', to: today, today });
   assert.equal(result.late.flagged, false, 'two late days are under the line of three');
   assert.deepEqual(result.forgotten_clock_outs, { days: [], flagged: false });

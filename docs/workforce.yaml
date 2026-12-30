@@ -707,7 +707,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get the staff self-service dashboard
-      description: Returns attendance, leave balance, recent claims and invoices, KPI progress, holidays, effective permissions, and current user context.
+      description: Returns up to 7 recent attendance entries, leave balance, the latest five leave requests with any approved leave in this week, recent claims and invoices, KPI progress, holidays from this week's Monday, effective permissions, and current user context.
       responses:
         '200':
           description: Staff dashboard retrieved successfully.
@@ -767,7 +767,9 @@ paths:
     get:
       tags: [Staff]
       summary: Get attendance history and monthly summary
-      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets.
+      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets. Each entry has punctuality (early, on_time, late, or null on weekends, holidays and cancelled days) beside its status (Present, Completed, Absent, Cancelled). With month, returns that calendar month instead, with holidays, the caller's pending and approved leave (both also include what is still to come), first (the first day ever recorded) and workday (start and lateAfterMinutes).
+      parameters:
+        - { in: query, name: month, required: false, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: 2026-12 } }
       responses:
         '200':
           description: Attendance data retrieved successfully.
@@ -778,7 +780,7 @@ paths:
     post:
       tags: [Staff]
       summary: Clock in for the current workforce day
-      description: Creates today's attendance entry for the authenticated workforce user. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the Manager dashboard clock widget.
+      description: Creates today's attendance entry for the authenticated workforce user and marks the arrival early, on_time or late against the organization's WORK_START_TIME and LATE_AFTER_MINUTES settings; weekends and holidays get no mark. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the Manager dashboard clock widget.
       requestBody:
         required: false
         content:
