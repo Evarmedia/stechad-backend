@@ -11,7 +11,13 @@ const { hasPermission } = require("../middleware/auth");
 const { notOwnedBy } = require("../utils/approvalQueue");
 const { notifyPermissionHolders } = require("../utils/workforceNotification");
 const { getWorkforceMoment, isAttendanceDayClosed, reconcileUnclosedAttendance, isAfterAutoClockOut, autoClockOutDeadline } = require("../utils/attendanceScheduler");
-const { EVERYONE_OFF, workday, punctualityFor } = require("../utils/punctuality");
+const { workday, punctualityFor } = require("../utils/punctuality");
+const { HRProfile } = require("../models");
+const { isUUID, peekTenantContext } = require("./tenantContext");
+const { recordAudit } = require("../utils/audit");
+const { planFor } = require("./attendanceType");
+const { isMonth, monthRecord } = require("./attendanceMonth");
+const { WARN_MINUTES, workEnd, openSession, renewSession, closeSession, workedSeconds, addPoint, trail, map } = require("./intervalAttendance");
 const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
@@ -101,49 +107,41 @@ const enrichBrowserLocation = async (user, normalizedLocation) => {
   return normalizedLocation;
 };
 
-const formatWorkedDuration = (clockIn, clockOut) => {
-  if (!clockIn || !clockOut)
-    return { workedMinutes: null, workedDuration: null };
-  const workedMinutes = Math.max(
-    0,
-    Math.floor(
-      (new Date(clockOut).getTime() - new Date(clockIn).getTime()) / 60_000,
-    ),
-  );
-  const hours = Math.floor(workedMinutes / 60);
-  const minutes = workedMinutes % 60;
-  return {
-    workedMinutes,
-    workedDuration: hours
-      ? `${hours}h ${minutes}m`
-      : workedMinutes
-        ? `${workedMinutes}m`
-        : "Less than 1m",
-  };
+const formatWorkedDuration = (seconds) => {
+  const workedMinutes = Math.floor(seconds / 60), hours = Math.floor(workedMinutes / 60), minutes = workedMinutes % 60;
+  return { workedMinutes, workedDuration: hours ? `${hours}h ${minutes}m` : workedMinutes ? `${workedMinutes}m` : "Less than 1m" };
 };
 
-const formatAttendance = (entry) => ({
-  clockOutSource: entry.clock_out_source,
-  autoClockOutAt: entry.auto_clock_out_at,
-  id: entry.attendance_id,
-  date: entry.work_date,
-  clockIn: formatTime(entry.clock_in),
-  clockInAt: entry.clock_in ? new Date(entry.clock_in).toISOString() : null,
-  clockOut: formatTime(entry.clock_out),
-  workLog: entry.work_log || "",
-  status: titleCase(entry.status),
-  punctuality: entry.punctuality || null,
-  isOpen: !entry.clock_out && !["absent", "cancelled"].includes(entry.status),
-  location:
-    entry.latitude && entry.longitude
-      ? {
-          latitude: Number(entry.latitude),
-          longitude: Number(entry.longitude),
-          accuracy: Number(entry.location_accuracy || 0),
-        }
-      : null,
-  ...formatWorkedDuration(entry.clock_in, entry.clock_out),
-});
+const formatAttendance = (entry) => {
+  const isOpen = !entry.clock_out && !["absent", "cancelled"].includes(entry.status);
+  return {
+    clockOutSource: entry.clock_out_source,
+    autoClockOutAt: entry.auto_clock_out_at,
+    id: entry.attendance_id,
+    date: entry.work_date,
+    clockIn: formatTime(entry.clock_in),
+    clockInAt: entry.clock_in ? new Date(entry.clock_in).toISOString() : null,
+    clockOut: formatTime(entry.clock_out),
+    clockOutAt: entry.clock_out ? new Date(entry.clock_out).toISOString() : null,
+    workLog: entry.work_log || "",
+    status: titleCase(entry.status),
+    punctuality: entry.punctuality || null,
+    isOpen,
+    // Interval check-in days: the sessions, and what ends the open one if the person does nothing ("interval" or "day").
+    sessions: entry.sessions ? entry.sessions.map(({ from, to, by }) => ({ from, to, by: to ? by : null })) : null,
+    endsWith: isOpen && entry.sessions ? entry.sessions.at(-1).ends : null,
+    workedSeconds: workedSeconds(entry), // finished sessions only
+    location:
+      entry.latitude && entry.longitude
+        ? {
+            latitude: Number(entry.latitude),
+            longitude: Number(entry.longitude),
+            accuracy: Number(entry.location_accuracy || 0),
+          }
+        : null,
+    ...(entry.clock_in && entry.clock_out ? formatWorkedDuration(workedSeconds(entry)) : { workedMinutes: null, workedDuration: null }),
+  };
+};
 
 const formatLeave = (request) => ({
   id: request.leave_request_id,
@@ -196,31 +194,21 @@ const notifyAdmins = async ({ title, message, action_url, metadata }) => {
   });
 };
 
+// What the clock on every page follows. `now` lets it count by the server's time.
+const clockFor = async (userId) => {
+  const plan = await planFor(), organization_id = peekTenantContext()?.organizationId, interval = plan.type === "interval";
+  const profile = interval && await HRProfile.findOne({ where: { organization_id, user_id: userId }, attributes: ["interval_agreed_at"] });
+  return { type: plan.type, intervalMinutes: plan.interval_minutes, workEnd: plan.work_end, warnMinutes: WARN_MINUTES, agreed: Boolean(profile?.interval_agreed_at), dayEnded: interval && !getWorkforceMoment().isBefore(workEnd(getWorkforceMoment(), plan)), now: new Date().toISOString() };
+};
+
 const getAttendanceData = async (userId) => {
   await reconcileUnclosedAttendance();
-  const now = getWorkforceMoment();
-  const monthStart = now.clone().startOf("month").format("YYYY-MM-DD");
-  const monthEnd = now.clone().endOf("month").format("YYYY-MM-DD");
-  const entries = await Attendance.findAll({
-    where: { user_id: userId },
-    order: [["work_date", "DESC"]],
-    limit: 60,
-  });
-  const monthEntries = entries.filter(
-    (entry) => entry.work_date >= monthStart && entry.work_date <= monthEnd,
-  );
-  const attendedEntries = monthEntries.filter(
-    (entry) => !["absent", "cancelled"].includes(entry.status),
-  );
-  const completed = monthEntries.filter((entry) => entry.clock_out).length;
-  const off = new Set((await Holiday.findAll({ where: { ...EVERYONE_OFF, date: { [Op.between]: [monthStart, monthEnd] } }, attributes: ["date"] })).map((row) => row.date));
-  const expectedDaysToDate = Array.from({ length: now.date() }, (_, index) =>
-    now.clone().startOf("month").add(index, "days"),
-  ).filter((day) => day.isoWeekday() <= 5 && !off.has(day.format("YYYY-MM-DD"))).length;
-  const today =
-    entries.find((entry) => entry.work_date === now.format("YYYY-MM-DD")) ||
-    null;
-
+  const [entries, { today: date, rows, stats }, clock] = await Promise.all([
+    Attendance.findAll({ where: { user_id: userId }, order: [["work_date", "DESC"]], limit: 60 }),
+    monthRecord(userId, getWorkforceMoment().format("YYYY-MM")),
+    clockFor(userId),
+  ]);
+  const today = entries.find((entry) => entry.work_date === date) || null;
   return {
     entries: entries.map(formatAttendance),
     summary: {
@@ -231,18 +219,13 @@ const getAttendanceData = async (userId) => {
             ? "Clocked out"
             : "Clocked in"
         : "Not clocked in",
-      attendanceRate: expectedDaysToDate
-        ? Math.min(
-            100,
-            Math.round((attendedEntries.length / expectedDaysToDate) * 100),
-          )
-        : 0,
-      daysLogged: attendedEntries.length,
-      completedDays: completed,
-      absentDays: monthEntries.filter((entry) => entry.status === "absent")
-        .length,
-      expectedDays: expectedDaysToDate,
+      attendanceRate: stats.percent ?? 0,
+      daysLogged: stats.logged_days,
+      completedDays: rows.filter((entry) => entry.clock_out).length,
+      absentDays: rows.filter((entry) => entry.status === "absent").length,
+      expectedDays: stats.expected_days,
       today: today ? formatAttendance(today) : null,
+      clock,
     },
   };
 };
@@ -273,18 +256,17 @@ const attendance = (actor) => getAttendanceData(actor.user_id);
 // One calendar month for the Attendance page: its records, holidays and leave, with what is still to come, and
 // `first`, the first day ever recorded, so the page knows how far back it can go.
 async function attendanceMonth(actor, month) {
-  if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw fail(400, "Give the month as YYYY-MM");
+  if (!isMonth(month)) throw fail(400, "Give the month as YYYY-MM");
   const { summary } = await getAttendanceData(actor.user_id);
   const start = `${month}-01`, end = moment(start).endOf("month").format("YYYY-MM-DD"), today = getWorkforceMoment().format("YYYY-MM-DD");
   const mine = { user_id: actor.user_id };
-  const [entries, first, holidays, leave, hours] = await Promise.all([
-    Attendance.findAll({ where: { ...mine, work_date: { [Op.between]: [start, end] } }, order: [["work_date", "DESC"]] }),
-    Attendance.findOne({ where: mine, attributes: ["work_date"], order: [["work_date", "ASC"]] }),
+  const [{ rows, first, type, stats }, holidays, leave, hours] = await Promise.all([
+    monthRecord(actor.user_id, month),
     Holiday.findAll({ where: { [Op.or]: [{ date: { [Op.between]: [start, end] } }, { date: { [Op.gte]: today } }] }, order: [["date", "ASC"]] }),
     LeaveRequest.findAll({ where: { ...mine, status: { [Op.in]: ["pending", "approved"] }, [Op.or]: [{ start_date: { [Op.lte]: end }, end_date: { [Op.gte]: start } }, { end_date: { [Op.gte]: today } }] }, order: [["start_date", "ASC"]] }),
     workday(),
   ]);
-  return { month, today, first: first?.work_date || null, summary, entries: entries.map(formatAttendance), holidays, leave: leave.map(formatLeave), workday: hours };
+  return { month, today, first, type, stats, summary, entries: rows.map(formatAttendance), holidays, leave: leave.map(formatLeave), workday: hours };
 }
 
 // Browser location is used only when the person shares it (same rules as before); `input` may carry latitude, longitude, accuracy.
@@ -295,10 +277,91 @@ const locationFor = async (actor, input) => {
   return { snapshot, normalized, enriched: normalized.value ? await enrichBrowserLocation(snapshot, normalized.value) : null };
 };
 const lockedUser = (actor, transaction) => User.findByPk(actor.user_id, { transaction, lock: { level: transaction.LOCK.UPDATE, of: User } });
-const consents = (user, snapshot) => user.location_sharing_enabled && user.location_permission_status === "granted" && user.location_consent_version === snapshot.location_consent_version;
+const shares = (user) => user.location_sharing_enabled && user.location_permission_status === "granted";
+const consents = (user, snapshot) => shares(user) && user.location_consent_version === snapshot.location_consent_version;
+
+const dayOf = (user, now, transaction) => Attendance.findOne({ where: { user_id: user.user_id, work_date: now.format("YYYY-MM-DD") }, transaction, lock: transaction.LOCK.UPDATE });
+
+// ---- Interval check-in (docs/attendance.md) ----
+// Under it nobody clocks in without a location. A device that is allowed to look but finds nothing is fine; a refused
+// one (`location_denied`, which only the browser knows) is not.
+const requireLocation = (user, input, why = "clock in") => { if (!shares(user) || input.location_denied === true) throw fail(409, `Turn on location to ${why}`, { code: "LOCATION_REQUIRED" }); };
+
+// Clocks in, or back in: another session of the same day, whose time continues.
+async function startSession(actor, input, plan) {
+  const { snapshot, normalized, enriched } = await locationFor(actor, input);
+  const entry = await sequelize.transaction(async (transaction) => {
+    const user = await lockedUser(actor, transaction), now = getWorkforceMoment();
+    requirePersonalWorkforce(user);
+    const ends = workEnd(now, plan);
+    if (!now.isBefore(ends)) throw fail(409, `Work ended at ${ends.format("h:mm A")}. You can clock in again tomorrow.`, { code: "DAY_ENDED" });
+    const row = await dayOf(user, now, transaction);
+    if (row && !row.clock_out) throw fail(409, row.status === "cancelled" ? "Today's attendance was cancelled" : "You're already clocked in", { code: "ALREADY_CLOCKED_IN" });
+    if (row && !row.sessions) throw fail(409, "Attendance has already been started for today");
+    requireLocation(user, input);
+    const profile = await HRProfile.findOne({ where: { organization_id: peekTenantContext().organizationId, user_id: user.user_id }, transaction });
+    if (!profile.interval_agreed_at) {
+      if (input.agreed !== true) throw fail(409, "Read how Interval check-in works and agree to it before you clock in", { code: "AGREEMENT_REQUIRED" });
+      await profile.update({ interval_agreed_at: now.toDate() }, { transaction, audit: false });
+      await recordAudit({ actor, action: "attendance.interval_agreed", target_type: "HRProfile", target_id: profile.hr_profile_id }, transaction);
+    }
+    const values = openSession(row, now, plan), position = consents(user, snapshot) ? normalized.value : null;
+    const saved = row ? await row.update(values, { transaction }) : await Attendance.create({ user_id: user.user_id, work_date: now.format("YYYY-MM-DD"), clock_in: now.toDate(), punctuality: await punctualityFor(now, transaction), ...values }, { transaction });
+    await addPoint(saved, "clock_in", now.toDate(), position, transaction);
+    if (position && enriched) await user.update(enriched, { transaction });
+    return saved;
+  });
+  return formatAttendance(entry);
+}
+
+// "I'm still working": a new interval from now, offered in the last minutes of the running one.
+async function stillWorking(actor, input = {}) {
+  await reconcileUnclosedAttendance();
+  const plan = await planFor(), { snapshot, normalized, enriched } = await locationFor(actor, input);
+  const entry = await sequelize.transaction(async (transaction) => {
+    const user = await lockedUser(actor, transaction), now = getWorkforceMoment();
+    requirePersonalWorkforce(user);
+    const row = await dayOf(user, now, transaction), left = row?.auto_clock_out_at && (new Date(row.auto_clock_out_at) - now) / 60_000;
+    if (!row?.sessions || row.clock_out || row.status === "cancelled" || left <= 0) throw fail(409, "You're no longer clocked in. Clock back in to continue.", { code: "CLOCKED_OUT" });
+    if (row.sessions.at(-1).ends === "day" || left > WARN_MINUTES + 0.5) throw fail(409, `You can do this in the last ${WARN_MINUTES} minutes of your interval`, { code: "TOO_EARLY" }); // half a minute for clocks that differ
+    requireLocation(user, input, "stay clocked in");
+    const position = consents(user, snapshot) ? normalized.value : null;
+    await row.update(renewSession(row, now, plan), { transaction, audit: false });
+    await addPoint(row, "still", now.toDate(), position, transaction);
+    if (position && enriched) await user.update(enriched, { transaction });
+    return row;
+  });
+  return formatAttendance(entry);
+}
+
+// Clocks the person out, with the day's summary. When the interval has just ended by itself, only the summary is kept.
+async function endSession(row, work_log, user, position, transaction) {
+  const now = new Date();
+  if (row.clock_out) return row.update({ work_log }, { transaction });
+  const late = new Date(row.auto_clock_out_at) <= now;
+  await row.update({ ...closeSession(row, late ? null : now), work_log }, { transaction });
+  if (!late && shares(user)) await addPoint(row, "clock_out", now, position, transaction);
+  return row;
+}
+
+// The trail and map of one of a person's days: their own, or as an admin sees it. Callers check who may ask.
+const dayRow = async (userId, attendanceId) => {
+  const row = isUUID(attendanceId) && await Attendance.findOne({ where: { attendance_id: attendanceId, user_id: userId } });
+  if (!row) throw fail(404, "Attendance record not found");
+  return row;
+};
+const attendanceTrail = async (userId, attendanceId) => trail(await dayRow(userId, attendanceId));
+async function attendanceMap(userId, attendanceId) {
+  const row = await dayRow(userId, attendanceId);
+  const image = await map(row).catch((error) => { console.warn("Drawing an attendance map failed:", error.message); throw fail(502, "The map couldn't be loaded. Try again."); });
+  if (!image) throw fail(404, "There is no map for this day");
+  return image;
+}
 
 async function clockIn(actor, input = {}) {
   await reconcileUnclosedAttendance();
+  const plan = await planFor();
+  if (plan.type === "interval") return startSession(actor, input, plan);
   const { snapshot, normalized, enriched } = await locationFor(actor, input);
   try {
     const entry = await sequelize.transaction(async (transaction) => {
@@ -328,10 +391,15 @@ async function clockOut(actor, input = {}) {
   const entry = await sequelize.transaction(async (transaction) => {
     const user = await lockedUser(actor, transaction);
     requirePersonalWorkforce(user);
-    const row = await Attendance.findOne({ where: { user_id: user.user_id, work_date: getWorkforceMoment().format("YYYY-MM-DD") }, transaction, lock: transaction.LOCK.UPDATE });
+    const row = await dayOf(user, getWorkforceMoment(), transaction);
     if (!row) throw fail(404, "Clock in before attempting to clock out");
-    if (row.clock_out || ["absent", "cancelled"].includes(row.status)) throw fail(409, "This attendance session has already closed");
     const consent = consents(user, snapshot);
+    if (row.sessions && !["absent", "cancelled"].includes(row.status)) {
+      await endSession(row, input.work_log.trim(), user, consent ? normalized.value : null, transaction);
+      if (consent && enriched) await user.update(enriched, { transaction });
+      return row;
+    }
+    if (row.clock_out || ["absent", "cancelled"].includes(row.status)) throw fail(409, "This attendance session has already closed");
     const deadlinePassed = row.auto_clock_out_at && new Date(row.auto_clock_out_at) <= new Date();
     await row.update({ clock_out: deadlinePassed ? row.auto_clock_out_at : new Date(), clock_out_source: deadlinePassed ? "automatic" : "manual", status: "completed", work_log: input.work_log.trim(),
       latitude: consent ? normalized.value?.browser_latitude ?? row.latitude : null, longitude: consent ? normalized.value?.browser_longitude ?? row.longitude : null, location_accuracy: consent ? normalized.value?.browser_location_accuracy ?? row.location_accuracy : null }, { transaction });
@@ -434,7 +502,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
 }
 
 module.exports = {
-  attendance, attendanceMonth, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, disputedInvoices, reviewApproval,
+  attendance, attendanceMonth, attendanceTrail, attendanceMap, clockIn, stillWorking, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, disputedInvoices, reviewApproval,
   // helpers the staff controller still uses
-  titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
+  titleCase, formatAttendance, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
 };

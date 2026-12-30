@@ -79,6 +79,7 @@ router.put('/users/:id/employee-id', asyncRoute(users.updateEmployeeId));
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
  *       - { in: query, name: punctuality, schema: { type: string, enum: [early, on_time, late] } }
+ *       - { in: query, name: month, schema: { type: string, example: 2026-12 }, description: "Returns that whole month instead: user, type, first, stats and entries, as on the person's own page. The other filters are ignored." }
  *     responses:
  *       200: { description: Attendance records with their summary and pagination. }
  */
@@ -106,6 +107,33 @@ router.get('/users/:id/attendance', asyncRoute(users.getAttendance));
  *       409: { description: The day has no mark (a weekend, holiday or cancelled day). }
  */
 router.patch('/users/:id/attendance/:attendance_id', asyncRoute(users.updateAttendance));
+/**
+ * @swagger
+ * /admin/users/{id}/attendance/{attendance_id}/trail:
+ *   get:
+ *     summary: Where someone was on an Interval check-in day
+ *     description: The day's places, numbered as on its map, with the stays, the times nothing was recorded and the times the device had no location. Points are deleted after 90 days (`expired`). Also at /staff/attendance/{attendance_id}/trail for the person themselves.
+ *     tags: [Admin]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *       - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: "places, stops, kept_days and expired." }
+ *       404: { description: No such record for this person. }
+ * /admin/users/{id}/attendance/{attendance_id}/map:
+ *   get:
+ *     summary: The day's places on a map
+ *     tags: [Admin]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *       - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: A PNG drawn by Geoapify. }
+ *       404: { description: No places were recorded that day. }
+ *       502: { description: Geoapify did not answer. }
+ */
+router.get('/users/:id/attendance/:attendance_id/trail', asyncRoute(users.getAttendanceTrail));
+router.get('/users/:id/attendance/:attendance_id/map', asyncRoute(users.getAttendanceMap));
 router.get('/audit-logs', asyncRoute(users.getAuditLogs));
 router.post('/notifications/broadcast', asyncRoute(users.broadcast));
 // Draft with AI for a broadcast: a title and message from a short brief; nothing is sent (services/ai/tasks/broadcastDraft.js).
@@ -596,5 +624,36 @@ router.get('/settings', adminController.getSettings);
  *         description: Admin access required.
  */
 router.put('/settings', adminController.updateSettings);
+
+/**
+ * @swagger
+ * /admin/attendance-type:
+ *   get:
+ *     summary: How the organization records attendance
+ *     description: "current (type standard or interval, interval_minutes, work_end) and next, the change that starts tomorrow, or null."
+ *     tags: [Admin]
+ *     responses: { 200: { description: The attendance type. } }
+ *   put:
+ *     summary: Change the attendance type
+ *     description: "Starts tomorrow; everyone who clocks in is told in the app. Sending today's type calls a planned change off."
+ *     tags: [Admin]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [type], properties: { type: { type: string, enum: [standard, interval] }, interval_minutes: { type: integer, minimum: 60, maximum: 480, multipleOf: 30 }, work_end: { type: string, example: '17:00' } } }
+ *     responses:
+ *       200: { description: The attendance type. }
+ *       400: { description: Not a type, interval or finish time that can be used. }
+ *   delete:
+ *     summary: Call off the change planned for tomorrow
+ *     tags: [Admin]
+ *     responses: { 200: { description: The attendance type. } }
+ */
+const attendanceType = require('../services/attendanceType');
+const answer = (run) => asyncRoute(async (req, res) => res.json({ success: true, data: await run(req) }));
+router.get('/attendance-type', answer(() => attendanceType.read()));
+router.put('/attendance-type', answer((req) => attendanceType.set(req.user, req.body)));
+router.delete('/attendance-type', answer((req) => attendanceType.cancel(req.user)));
 
 module.exports = router;

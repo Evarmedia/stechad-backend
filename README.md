@@ -29,7 +29,7 @@ The STECHAD backend is the REST and realtime API for the STECHAD talent, project
 - Job publishing, applications, applicant review, interviews, and hiring workflows
 - Project creation, project-manager assignment, project membership, and invoicing
 - Admin dashboards, workforce management, custom roles, and database-backed permissions
-- Staff attendance, location-aware clock-ins, leave requests, expense claims, holidays, and KPIs
+- Staff attendance (Standard or Interval check-in, see [docs/attendance.md](docs/attendance.md)), location-aware clock-ins, leave requests, expense claims, holidays, and KPIs
 - Direct and group chat with typing indicators, presence, read receipts, and message history
 - Notifications, analytics, audit logs, and data exports
 - Google OAuth, OTP/password recovery, access tokens, refresh tokens, and session invalidation

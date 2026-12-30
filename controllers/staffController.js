@@ -26,6 +26,8 @@ const {
 const { ROLE_INCLUDE, getRoleKey } = require("../utils/roleUtils");
 const workforce = require("../services/workforceActions");
 const respond = require("../utils/actionResponse");
+const { asyncRoute, sendMap } = require("../utils/http");
+const { addCheck } = require("../services/intervalAttendance");
 const { titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance } = workforce;
 
 const formatBrowserLocation = (user) => {
@@ -259,6 +261,11 @@ const getDisputedInvoices = respond((req) => workforce.disputedInvoices(req.user
 const getAttendance = respond((req) => req.query.month === undefined ? workforce.attendance(req.user) : workforce.attendanceMonth(req.user, req.query.month), { failure: "Failed to load attendance" });
 
 const clockIn = respond((req) => workforce.clockIn(req.user, req.body), { status: 201, message: "Clocked in successfully" });
+
+const stillWorking = respond((req) => workforce.stillWorking(req.user, req.body), { message: "A new interval has started" });
+
+const getAttendanceTrail = respond((req) => workforce.attendanceTrail(req.user.user_id, req.params.attendance_id), { failure: "Failed to load where you were" });
+const getAttendanceMap = asyncRoute(async (req, res) => sendMap(res, await workforce.attendanceMap(req.user.user_id, req.params.attendance_id)));
 
 const clockOut = respond((req) => workforce.clockOut(req.user, req.body), { message: "Clocked out successfully" });
 
@@ -881,8 +888,10 @@ const updateLiveLocation = async (req, res) => {
       const user = await User.findByPk(req.user.user_id, { transaction, lock: { level: transaction.LOCK.UPDATE, of: User } });
       if (!user.location_sharing_enabled || user.location_permission_status !== "granted" || user.location_consent_version !== snapshot.location_consent_version) throw Object.assign(new Error("Location consent changed; location was not saved"), { status: 403 });
       const entry = await Attendance.findOne({ where: { user_id: user.user_id, work_date: getWorkforceMoment().format("YYYY-MM-DD"), clock_out: null, status: { [Op.notIn]: ["absent", "cancelled"] } }, transaction, lock: transaction.LOCK.UPDATE });
-      if (!entry) throw Object.assign(new Error("Location is only captured during an active work session"), { status: 409 });
-      await entry.update({ latitude: normalized.value.browser_latitude, longitude: normalized.value.browser_longitude, location_accuracy: normalized.value.browser_location_accuracy }, { transaction });
+      const now = new Date();
+      if (!entry || (entry.sessions && new Date(entry.auto_clock_out_at) <= now)) throw Object.assign(new Error("Location is only captured during an active work session"), { status: 409 });
+      if (entry.sessions) await addCheck(entry, now, normalized.value, transaction);
+      else await entry.update({ latitude: normalized.value.browser_latitude, longitude: normalized.value.browser_longitude, location_accuracy: normalized.value.browser_location_accuracy }, { transaction });
       await user.update(enriched, { transaction });
     });
     return res.json({ success: true, message: "Live work location updated" });
@@ -895,6 +904,9 @@ module.exports = {
   getDisputedInvoices,
   getAttendance,
   clockIn,
+  stillWorking,
+  getAttendanceTrail,
+  getAttendanceMap,
   clockOut,
   getLeaveRequests,
   submitLeave,

@@ -21,6 +21,10 @@ Attendance.init(
     },
     // Arrival against the organization's start time, beside the status. Null when nobody was due: see utils/punctuality.js.
     punctuality: { type: DataTypes.TEXT, allowNull: true, validate: { isIn: [["early", "on_time", "late"]] } },
+    // Interval check-in only (docs/attendance.md): the day's sessions, [{ from, to, by }], and the seconds of the finished
+    // ones. clock_in is then the first clock-in and clock_out the last clock-out, empty while clocked in.
+    sessions: { type: DataTypes.JSONB, allowNull: true },
+    worked_seconds: { type: DataTypes.INTEGER, allowNull: true },
     latitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     longitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     location_accuracy: { type: DataTypes.DECIMAL(10, 2), allowNull: true },

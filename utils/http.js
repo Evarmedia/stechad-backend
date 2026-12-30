@@ -11,7 +11,9 @@ const asyncRoute = (handler) => async (req, res, next) => {
   catch (error) {
     const status = error.status || (error.name === "SequelizeUniqueConstraintError" ? 409 : error.name === "SequelizeValidationError" ? 400 : 500);
     if (status === 500) console.error("Request failed:", error);
-    res.status(status).json({ success: false, message: status === 500 ? "Unable to complete this request" : error.message, ...(error.blockers ? { blockers: error.blockers } : {}) });
+    res.status(status).json({ success: false, message: status === 500 ? "Unable to complete this request" : error.message, ...(error.status && error.code ? { code: error.code } : {}), ...(error.blockers ? { blockers: error.blockers } : {}) });
   }
 };
-module.exports = { requireUuid, pagination, pageInfo, asyncRoute };
+// A map shows where someone was, so nothing between the server and the page keeps a copy.
+const sendMap = (res, image) => res.set({ "Content-Type": "image/png", "Cache-Control": "private, no-store" }).send(image);
+module.exports = { sendMap, requireUuid, pagination, pageInfo, asyncRoute };

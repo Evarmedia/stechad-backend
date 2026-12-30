@@ -57,6 +57,9 @@ const PLATFORM_STORAGE = Object.freeze([
   { table: 'attendance_entries', columns: ['punctuality'], migration: '20261230100000-attendance-punctuality.js' },
   { table: 'public_holidays', columns: ['public_holiday_id', 'removed_at'], migration: '20261230200000-public-holidays.js' },
   { table: 'holidays', columns: ['public_holiday_id', 'expected'], migration: '20261230200000-public-holidays.js' },
+  { table: 'attendance_entries', columns: ['sessions', 'worked_seconds'], migration: '20261231100000-interval-attendance.js' },
+  { table: 'hr_profiles', columns: ['interval_agreed_at'], migration: '20261231100000-interval-attendance.js' },
+  { table: 'attendance_locations', columns: ['location_id', 'recorded_at'], migration: '20261231100000-interval-attendance.js' },
 ]);
 async function assertPlatformStorageReady(sequelize) {
   const schema = sequelize.options.schema || sequelize.schema;

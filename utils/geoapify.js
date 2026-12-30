@@ -10,7 +10,7 @@ const buildLocationLabel = ({ city, state, country } = {}) => {
 
 const isGeoapifyConfigured = () => Boolean(String(process.env.GEOAPIFY_API_KEY || "").trim());
 
-const requestReverseGeocode = async (latitude, longitude) => {
+const requestReverseGeocode = async (latitude, longitude, timeout = GEOAPIFY_TIMEOUT_MS) => {
   const apiKey = String(process.env.GEOAPIFY_API_KEY || "").trim();
   if (!apiKey) return null;
 
@@ -21,7 +21,7 @@ const requestReverseGeocode = async (latitude, longitude) => {
   url.searchParams.set("lon", String(longitude));
   url.searchParams.set("apiKey", apiKey);
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(GEOAPIFY_TIMEOUT_MS) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeout) });
   if (!response.ok) throw new Error(`Geoapify reverse geocoding returned ${response.status}`);
   const payload = await response.json();
   const feature = payload.features?.[0] || null;
@@ -43,8 +43,8 @@ const normalizeGeoapifyAddress = (address) => {
   };
 };
 
-const reverseGeocode = async (latitude, longitude) => {
-  const result = await requestReverseGeocode(latitude, longitude);
+const reverseGeocode = async (latitude, longitude, timeout) => {
+  const result = await requestReverseGeocode(latitude, longitude, timeout);
   return normalizeGeoapifyAddress(result?.properties);
 };
 
@@ -67,7 +67,23 @@ const distanceInKilometers = (firstLatitude, firstLongitude, secondLatitude, sec
   return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 };
 
+// A PNG with a numbered marker on each place and a line through `path`, or null without an API key. The key stays on the
+// server. Geoapify and OpenStreetMap are credited on the image itself, as the free plan requires.
+const staticMap = async (places, path) => {
+  const apiKey = String(process.env.GEOAPIFY_API_KEY || "").trim();
+  if (!apiKey) return null;
+  const url = new URL("https://maps.geoapify.com/v1/staticmap"), at = ({ longitude, latitude }) => `${longitude},${latitude}`;
+  for (const [key, value] of Object.entries({ style: "osm-bright", width: 800, height: 500, format: "png", apiKey })) url.searchParams.set(key, String(value));
+  url.searchParams.set("marker", places.map((place) => `lonlat:${at(place)};type:material;color:#8b0000;size:large;text:${place.number};whitecircle:no`).join("|"));
+  if (places.length > 1) url.searchParams.set("geometry", `polyline:${path.map(at).join(",")};linewidth:4;linecolor:#8b0000;lineopacity:0.7`);
+  if (places.length === 1) { url.searchParams.set("center", `lonlat:${at(places[0])}`); url.searchParams.set("zoom", "16"); }
+  const response = await fetch(url, { signal: AbortSignal.timeout(GEOAPIFY_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`Geoapify static map returned ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+};
+
 module.exports = {
+  staticMap,
   buildLocationLabel,
   distanceInKilometers,
   isGeoapifyConfigured,

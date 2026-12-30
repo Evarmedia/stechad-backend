@@ -40,9 +40,11 @@ async function lockJobMember(organizationId, userId, transaction) {
   return role ? { user_id: userId, role } : null;
 }
 async function reconcileTenantAttendance(value) {
+  const { closeSession, purge, tellClosed } = require("../services/intervalAttendance"), { personalFeaturePath } = require("./roleUtils");
   let absent = 0;
   for (const organization of await jobOrganizations()) {
     const organizationId = organization.organization_id;
+    await purge(organizationId).catch((error) => console.error("Deleting old attendance locations failed:", error.message));
     const now = getWorkforceMoment(value);
     const closedThrough = now.clone().subtract(isAttendanceDayClosed(now) ? 0 : 1, "day").format("YYYY-MM-DD");
     const eligible = { organization_id: organizationId, clock_out: null, status: { [Op.notIn]: ["absent", "cancelled"] }, [Op.or]: [{ auto_clock_out_at: { [Op.lte]: now.toDate() } }, { work_date: { [Op.lte]: closedThrough } }] };
@@ -60,13 +62,15 @@ async function reconcileTenantAttendance(value) {
             values = { auto_clock_out_at: null, ...(!["absent", "cancelled"].includes(entry.status) ? { status: "cancelled", punctuality: null, clock_out_source: null } : {}) };
             action = "attendance.cancelled";
           } else if (entry.auto_clock_out_at && new Date(entry.auto_clock_out_at) <= now.toDate() && new Date(entry.clock_in) <= new Date(entry.auto_clock_out_at)) {
-            values = { clock_out: entry.auto_clock_out_at, clock_out_source: "automatic", status: "completed" };
+            values = entry.sessions ? closeSession(entry) : { clock_out: entry.auto_clock_out_at, clock_out_source: "automatic", status: "completed" };
             action = "attendance.automatic_clock_out";
           } else if (entry.work_date <= closedThrough) {
             values = { status: "absent" }; action = "attendance.absent"; count++;
           } else continue;
           await entry.update(values, { transaction, audit: false });
-          await recordAudit({ organizationId, action, target_type: "Attendance", target_id: entry.attendance_id, changes: { user_id, ...values } }, transaction);
+          const { sessions, ...changes } = values;
+          await recordAudit({ organizationId, action, target_type: "Attendance", target_id: entry.attendance_id, changes: { user_id, ...changes } }, transaction);
+          if (sessions?.at(-1).by === "interval" && entry.work_date === now.format("YYYY-MM-DD")) await tellClosed(entry, personalFeaturePath(member, "attendance"), transaction);
         }
         return count;
       });

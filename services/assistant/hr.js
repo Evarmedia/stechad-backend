@@ -22,7 +22,14 @@ const sharesLocation = async (actor) => {
   const user = await require('../hrModels').User.findByPk(actor.user_id, { attributes: ['location_sharing_enabled'] });
   return ['Location', user?.location_sharing_enabled ? 'Sent, as with the button' : 'Not sent (location sharing is off)']; // the panel sends it on the button's rule: sharing on
 };
-const today = async (actor) => (await workforce.attendance(actor)).summary.today;
+const today = async (actor) => (await workforce.attendance(actor)).summary;
+// Interval check-in needs a location and an agreement the person gives on the page, never through the Assistant.
+const intervalReady = async (actor, clock) => {
+  if (clock.dayEnded) throw fail(`Work ended at ${clock.workEnd} today. The person can clock in again tomorrow.`);
+  if (!clock.agreed) throw fail('This organization uses Interval check-in. The person must first clock in from their Attendance page, where it explains how that works and asks them to agree.');
+  const user = await require('../hrModels').User.findByPk(actor.user_id, { attributes: ['location_sharing_enabled', 'location_permission_status'] });
+  if (!user?.location_sharing_enabled || user.location_permission_status !== 'granted') throw fail('Location is off, and this organization needs it to clock in. The person can turn it on from their Attendance page.');
+};
 
 const actions = [
   {
@@ -57,7 +64,7 @@ const actions = [
     allowed: async (actor) => !isSuperAdmin(actor), // as the attendance routes
     run: async (actor) => {
       const { entries, summary } = await workforce.attendance(actor);
-      const day = ({ date, clockIn, clockOut, status, punctuality, workedDuration, workLog }) => ({ date, clockIn, clockOut, status, arrival: punctuality, workedDuration, workLog });
+      const day = ({ date, clockIn, clockOut, status, punctuality, workedDuration, workLog, sessions }) => ({ date, clockIn, clockOut, status, arrival: punctuality, workedDuration, workLog, ...(sessions && { sessions: sessions.length }) });
       return { data: { today: summary.today && day(summary.today), currentStatus: summary.currentStatus, thisMonth: { attendanceRate: summary.attendanceRate, daysLogged: summary.daysLogged, absentDays: summary.absentDays, expectedDays: summary.expectedDays }, last7Days: recent(entries, 7).map(day) } };
     },
   },
@@ -154,8 +161,10 @@ const actions = [
     input: none,
     allowed: async (actor) => !isSuperAdmin(actor), // as the clock-in route
     propose: async (actor) => {
-      if ((await today(actor))?.clockIn) throw fail('The person has already clocked in today.');
-      return { title: 'Clock in', lines: [['When', `Now (${require('../../utils/attendanceScheduler').getWorkforceMoment().format('HH:mm')})`], await sharesLocation(actor)], confirm: 'Clock in', done: 'You\'re clocked in.', request: { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true } };
+      const { today: entry, clock } = await today(actor), back = Boolean(entry?.sessions && !entry.isOpen);
+      if (entry?.clockIn && !back) throw fail(entry.isOpen ? 'The person is already clocked in.' : 'The person has already clocked in today.');
+      if (clock.type === 'interval') await intervalReady(actor, clock);
+      return { title: back ? 'Clock back in' : 'Clock in', lines: [['When', `Now (${require('../../utils/attendanceScheduler').getWorkforceMoment().format('HH:mm')})`], await sharesLocation(actor)], confirm: back ? 'Clock back in' : 'Clock in', done: 'You\'re clocked in.', request: { method: 'post', path: 'staff/attendance/clock-in', body: {}, location: true } };
     },
   },
   {
@@ -166,9 +175,9 @@ const actions = [
     propose: async (actor, { work_summary }) => {
       const summary = work_summary.trim();
       if (!summary) throw fail('A work summary is required: ask the person what they worked on today.');
-      const entry = await today(actor);
+      const { today: entry } = await today(actor);
       if (!entry?.clockIn) throw fail('The person has not clocked in today.');
-      if (!entry.isOpen) throw fail('The person has already clocked out today.');
+      if (!entry.isOpen) throw fail(entry.sessions ? 'The person is not clocked in right now.' : 'The person has already clocked out today.');
       return { title: 'Clock out', lines: [['Clocked in', entry.clockIn], ['Work summary', summary], await sharesLocation(actor)], confirm: 'Clock out', done: 'You\'re clocked out and your work summary is saved.', request: { method: 'post', path: 'staff/attendance/clock-out', body: { work_log: summary }, location: true } };
     },
   },

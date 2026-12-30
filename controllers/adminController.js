@@ -37,6 +37,7 @@ const sequelize = require("../config/database");
 const { reviewApproval } = require("../services/workforceActions");
 const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
+const { KEY: ATTENDANCE_PLAN, startProblem } = require("../services/attendanceType");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
 const { WORKDAY_DEFAULTS, workdayProblem, isDate, refreshMarks } = require("../utils/punctuality");
@@ -1483,7 +1484,8 @@ const updateSettings = async (req, res) => {
         (typeof settings.EMPLOYEE_ID_PREFIX !== "string" || !EMPLOYEE_ID_PREFIX_PATTERN.test(settings.EMPLOYEE_ID_PREFIX))) {
       return res.status(400).json({ success: false, message: "Employee ID prefix must contain 1–10 uppercase letters or digits, starting with a letter" });
     }
-    const problem = workdayProblem(settings);
+    if (settings[ATTENDANCE_PLAN] !== undefined) return res.status(400).json({ success: false, message: "Change the attendance type at /admin/attendance-type" });
+    const problem = workdayProblem(settings) || (settings.WORK_START_TIME !== undefined && await startProblem(settings.WORK_START_TIME));
     if (problem) return res.status(400).json({ success: false, message: problem });
 
     for (const [key, value] of Object.entries(settings)) {

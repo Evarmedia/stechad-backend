@@ -2,7 +2,9 @@ const { Op, fn, col } = require("sequelize");
 const { User, Role, Department, Attendance, AuditLog, Notification, NotificationBroadcast } = require("../services/hrModels");
 const sequelize = require("../config/database");
 const { ROLE_INCLUDE, directoryWhere, requireDirectoryTarget } = require("../utils/roleUtils");
-const { pagination, pageInfo, requireUuid } = require("../utils/http");
+const { pagination, pageInfo, requireUuid, sendMap } = require("../utils/http");
+const { formatAttendance, attendanceTrail, attendanceMap } = require("../services/workforceActions");
+const { isMonth, monthRecord } = require("../services/attendanceMonth");
 const { catalog, normalizeGrants } = require("../utils/permissions");
 const lifecycle = require("../utils/userLifecycle");
 const { validateEmployeeId } = require("../utils/employeeId");
@@ -60,9 +62,14 @@ function dateRange(query, field, defaults = false) {
 }
 async function getAttendance(req, res) {
   const id = requireUuid(req.params.id);
-  const person = await User.findByPk(id, { paranoid: false, attributes: ["user_id", "first_name", "last_name", "email", "deleted_at"] });
+  const person = await User.findByPk(id, { paranoid: false, attributes: ["user_id", "first_name", "last_name", "email", "job_title", "employee_id", "deleted_at"] });
   requireDirectoryTarget(person);
   await reconcileUnclosedAttendance();
+  if (req.query.month !== undefined) { // the record page: one calendar month, worked out as on the person's own page
+    if (!isMonth(req.query.month)) throw Object.assign(new Error("Give the month as YYYY-MM"), { status: 400 });
+    const { rows, ...record } = await monthRecord(id, req.query.month);
+    return res.json({ success: true, data: { user: person, ...record, entries: rows.map(formatAttendance) } });
+  }
   const { page, limit, offset } = pagination(req.query);
   const where = { user_id: id, ...dateRange(req.query, "work_date", true) };
   if (req.query.status) {
@@ -80,11 +87,20 @@ async function getAttendance(req, res) {
   const [result, groups, durations] = await Promise.all([
     Attendance.findAndCountAll({ where, limit, offset, order: [["work_date", "DESC"], ["attendance_id", "DESC"]] }),
     Attendance.findAll({ where, attributes: ["status", [fn("COUNT", col("attendance_id")), "count"]], group: ["status"], raw: true }),
-    Attendance.findAll({ where, attributes: [[fn("SUM", sequelize.literal('EXTRACT(EPOCH FROM ("clock_out" - "clock_in"))')), "seconds"]], raw: true }),
+    Attendance.findAll({ where, attributes: [[fn("SUM", sequelize.literal('COALESCE("worked_seconds", EXTRACT(EPOCH FROM ("clock_out" - "clock_in")))')), "seconds"]], raw: true }),
   ]);
   res.json({ success: true, data: { user: person, entries: result.rows, summary: { totalEntries: result.count, statuses: Object.fromEntries(groups.map((row) => [row.status, Number(row.count)])), workedHours: Number(durations[0]?.seconds || 0) / 3600 }, pagination: pageInfo(result.count, page, limit) } });
 }
 // Corrects the arrival mark, for example for someone who was at a client's site. The clock-in time itself never changes.
+// Where someone was on an Interval check-in day. Only people who can open the record, never line managers.
+async function getAttendanceTrail(req, res) {
+  requireDirectoryTarget(await User.findByPk(requireUuid(req.params.id), { paranoid: false }));
+  res.json({ success: true, data: await attendanceTrail(req.params.id, req.params.attendance_id) });
+}
+async function getAttendanceMap(req, res) {
+  requireDirectoryTarget(await User.findByPk(requireUuid(req.params.id), { paranoid: false }));
+  sendMap(res, await attendanceMap(req.params.id, req.params.attendance_id));
+}
 async function updateAttendance(req, res) {
   const id = requireUuid(req.params.id), attendance_id = requireUuid(req.params.attendance_id), { punctuality } = req.body || {};
   if (!PUNCTUALITY.includes(punctuality)) throw Object.assign(new Error("Choose early, on time or late"), { status: 400 });
@@ -129,4 +145,4 @@ async function broadcast(req, res) {
   });
   res.json({ success: true, data: result });
 }
-module.exports = { updatePermissions, getUsers, deleteUser, permanentlyDeleteUser, restoreUser, updateEmployeeId, getAttendance, updateAttendance, getAuditLogs, broadcast, dateRange };
+module.exports = { updatePermissions, getUsers, deleteUser, permanentlyDeleteUser, restoreUser, updateEmployeeId, getAttendance, getAttendanceTrail, getAttendanceMap, updateAttendance, getAuditLogs, broadcast, dateRange };

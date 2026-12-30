@@ -17,6 +17,8 @@ const HRProfile = sequelize.define('HRProfile', {
   ...employment,
   role_id: { type: DataTypes.UUID, allowNull: false },
   date_of_birth: birthdayAttribute(DataTypes),
+  // When the person agreed to Interval check-in and its location trail (services/intervalAttendance.js).
+  interval_agreed_at: { type: DataTypes.DATE, allowNull: true },
   archived_at: { type: DataTypes.DATE, allowNull: true },
 }, { tableName: 'hr_profiles', createdAt: 'created_at', updatedAt: 'updated_at', indexes: [
   { unique: true, fields: ['organization_id', 'user_id'] },

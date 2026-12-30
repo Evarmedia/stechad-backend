@@ -5,6 +5,7 @@ const moment = require('moment');
 const { Op } = require('sequelize');
 const { getWorkforceMoment } = require('../../utils/attendanceScheduler');
 const { hasHRCapability } = require('../../utils/permissions');
+const { workedSeconds } = require('../intervalAttendance');
 const { isSuperAdmin } = require('../../utils/personalWorkforce');
 
 const RULES = { late: 3, forgotten: 2, shortHours: 4, longHours: 12 };
@@ -35,9 +36,10 @@ function review({ rows, from, to, today, holidays = new Set(), leave = new Set()
     if (row.punctuality === 'late') late.push(date); // marked at clock-in, or corrected by an admin
     if (moment(date).isoWeekday() > 5 || holidays.has(date)) offDays.push(date);
     // A day closed without a clock-out is marked absent by the nightly job; today may still be open.
-    if (row.clock_out_source === 'automatic' || (!row.clock_out && date !== today)) { forgotten.push(date); continue; }
+    // An interval that ends by itself is how Interval check-in works, not a clock-out someone forgot.
+    if ((row.clock_out_source === 'automatic' && !row.sessions) || (!row.clock_out && date !== today)) { forgotten.push(date); continue; }
     if (!row.clock_out) continue;
-    const hours = (new Date(row.clock_out) - new Date(row.clock_in)) / 36e5;
+    const hours = workedSeconds(row) / 3600;
     if (hours < RULES.shortHours) short.push(date); else if (hours > RULES.longHours) long.push(date);
   }
   const absent = [];
@@ -80,7 +82,7 @@ async function pick(actor, person) {
 async function records(ids, { from, to }) {
   const { Attendance, Holiday, LeaveRequest } = require('../hrModels');
   const [rows, holidays, leaves] = await Promise.all([
-    Attendance.findAll({ where: { user_id: ids, work_date: { [Op.between]: [from, to] } }, attributes: ['user_id', 'work_date', 'clock_in', 'clock_out', 'clock_out_source', 'status', 'punctuality', 'work_log'], order: [['work_date', 'ASC']] }),
+    Attendance.findAll({ where: { user_id: ids, work_date: { [Op.between]: [from, to] } }, attributes: ['user_id', 'work_date', 'clock_in', 'clock_out', 'clock_out_source', 'status', 'punctuality', 'work_log', 'sessions', 'worked_seconds'], order: [['work_date', 'ASC']] }),
     Holiday.findAll({ where: { date: { [Op.between]: [from, to] } }, attributes: ['date'] }),
     LeaveRequest.findAll({ where: { user_id: ids, status: 'approved', start_date: { [Op.lte]: to }, end_date: { [Op.gte]: from } }, attributes: ['user_id', 'start_date', 'end_date'] }),
   ]);
@@ -118,7 +120,7 @@ async function summaries(actor, { person, month } = {}) {
   const target = await pick(actor, person);
   const { rows } = await records([target.id], when);
   const worked = rows.filter((row) => row.status !== 'cancelled'); // a forgotten clock-out still counts as a day worked
-  const hours = worked.filter((row) => row.clock_out).reduce((total, row) => total + (new Date(row.clock_out) - new Date(row.clock_in)) / 36e5, 0);
+  const hours = worked.reduce((total, row) => total + workedSeconds(row), 0) / 3600;
   const written = worked.filter((row) => row.work_log?.trim());
   const each = Math.max(200, Math.floor(SUMMARY_BUDGET / Math.max(1, written.length))); // keeps the whole month inside one result
   return {
