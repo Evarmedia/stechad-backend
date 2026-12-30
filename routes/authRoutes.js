@@ -20,6 +20,7 @@ const {
 const { authenticate, authenticateIdentity } = require('../middleware/auth');
 const { validateRegistration, validateLogin, validateEmail } = require('../middleware/validation');
 
+const codeAttemptLimit = require('../middleware/codeAttemptLimit');
 const passport = require('passport');
 
 const router = express.Router();
@@ -427,6 +428,12 @@ router.post('/send-otp', validateEmail, sendOtp);
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Error'
+ *       429:
+ *         description: Five wrong codes for this account in 15 minutes (CODE_ATTEMPTS_LIMITED)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
  *       500:
  *         description: OTP verification failed
  *         content:
@@ -434,7 +441,7 @@ router.post('/send-otp', validateEmail, sendOtp);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/verify-email', validateEmail, verifyEmail);
+router.post('/verify-email', validateEmail, codeAttemptLimit, verifyEmail);
 
 /**
  * @swagger
@@ -450,10 +457,15 @@ router.post('/verify-email', validateEmail, verifyEmail);
  *           schema:
  *             type: object
  *             required:
+ *               - email
  *               - otp
  *               - new_password
  *               - confirm_password
  *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: ada@example.com
  *               otp:
  *                 type: string
  *                 example: "123456"
@@ -485,6 +497,12 @@ router.post('/verify-email', validateEmail, verifyEmail);
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Error'
+ *       429:
+ *         description: Five wrong codes for this account in 15 minutes (CODE_ATTEMPTS_LIMITED)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
  *       500:
  *         description: Password reset failed
  *         content:
@@ -492,7 +510,7 @@ router.post('/verify-email', validateEmail, verifyEmail);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/reset-password', resetPassword);
+router.post('/reset-password', validateEmail, codeAttemptLimit, resetPassword);
 
 /**
  * @swagger

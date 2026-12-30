@@ -18,7 +18,7 @@ All security tables are global, are excluded from tenant ownership/backfill and 
 - `POST /api/auth/logout` revokes the current managed session. A legacy session has no device identity, so logout invalidates its account version.
 - `POST /api/auth/logout-all` invalidates all sessions and legacy tokens for that global identity.
 - `POST /api/auth/refresh-token` retains `{refresh_token}` input and `data.token`/`data.refreshToken` output, adding session metadata.
-- Password recovery locks the account, consumes the existing valid OTP once, changes its password, increments session version and revokes sessions in one transaction. Password changes revoke older sessions and issue one replacement.
+- Password recovery (`POST /api/auth/reset-password`) takes `{email,otp,new_password,confirm_password}`. Five wrong codes for one email in 15 minutes, counted together with `/verify-email`, answer `429 CODE_ATTEMPTS_LIMITED`; a new code does not reset the count. It locks the account, consumes the existing valid OTP once, changes its password, increments session version and revokes sessions in one transaction. Password changes revoke older sessions and issue one replacement.
 
 Session revocation publishes Socket.IO disconnects after commit to `session_<session_id>`. Each socket action verifies the original access credential and live session again, including expiry. Tenant room membership checks continue independently.
 
