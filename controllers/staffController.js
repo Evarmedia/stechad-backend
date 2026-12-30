@@ -298,14 +298,7 @@ const submitExpense = async (req, res) => {
           success: false,
           message: "Expense category and a positive amount are required",
         });
-    if (!req.file)
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "A receipt image or PDF is required",
-        });
-    const { objectName } = await uploadToGCP(
+    const uploaded = req.file && await uploadToGCP(
       req.file,
       req.user.user_id,
       "expense-receipts",
@@ -317,8 +310,8 @@ const submitExpense = async (req, res) => {
       currency: String(currency).toUpperCase(),
       description: description || null,
       expense_date: expense_date || moment().format("YYYY-MM-DD"),
-      receipt_object_name: objectName,
-      receipt_original_name: req.file.originalname,
+      receipt_object_name: uploaded?.objectName,
+      receipt_original_name: req.file?.originalname,
     });
     const requesterName =
       `${req.user.first_name || ""} ${req.user.last_name || ""}`.trim() ||
