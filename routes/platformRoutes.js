@@ -62,6 +62,11 @@ protectedRoute('post', '/sales/requests/:requestId/ai/triage', 'platform.sales.m
 const aiAdmin = require('../services/ai/admin');
 protectedRoute('get', '/ai', 'platform.ai.read', () => aiAdmin.platformView());
 protectedRoute('put', '/ai', 'platform.ai.manage', aiAdmin.platformUpdate);
+const publicHolidays = require('../services/publicHolidays');
+protectedRoute('get', '/holidays', 'platform.holidays.read', () => publicHolidays.list());
+protectedRoute('post', '/holidays', 'platform.holidays.manage', publicHolidays.add, 201);
+protectedRoute('patch', '/holidays/:holidayId', 'platform.holidays.manage', publicHolidays.update);
+protectedRoute('delete', '/holidays/:holidayId', 'platform.holidays.manage', publicHolidays.remove);
 const payrollSettings = require('../services/payroll/settings');
 protectedRoute('get', '/payroll', 'platform.payroll.read', () => payrollSettings.platformView());
 protectedRoute('put', '/payroll', 'platform.payroll.manage', payrollSettings.platformUpdate);

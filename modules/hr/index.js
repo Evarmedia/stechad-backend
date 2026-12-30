@@ -16,6 +16,7 @@ function initializeRealtime(app, io) {
   require('../../utils/chatSocket').initializeChatSocket(io);
 }
 function startSchedulers() {
+  require('../../services/publicHolidays').startScheduler();
   require('../../utils/holidayNotifications').startHolidayNotificationScheduler();
   void require('../../utils/attendanceScheduler').startAttendanceCloseScheduler();
 }

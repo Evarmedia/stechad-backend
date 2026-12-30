@@ -11,6 +11,9 @@ Holiday.init(
     type: { type: DataTypes.STRING, allowNull: false, defaultValue: "Public holiday" },
     region: { type: DataTypes.STRING, allowNull: true },
     description: { type: DataTypes.TEXT, allowNull: true },
+    // The platform's public holiday this was copied from, until the organization changes it; expected = date not confirmed yet.
+    public_holiday_id: { type: DataTypes.UUID, allowNull: true },
+    expected: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     created_by: { type: DataTypes.UUID, allowNull: true },
     created_at: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },
     updated_at: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },

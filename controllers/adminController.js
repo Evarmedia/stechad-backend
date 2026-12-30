@@ -39,7 +39,7 @@ const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
-const { WORKDAY_DEFAULTS, workdayProblem } = require("../utils/punctuality");
+const { WORKDAY_DEFAULTS, workdayProblem, isDate, refreshMarks } = require("../utils/punctuality");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
 const { ROLE_INCLUDE, getRoleKey, findRoleByIdentifier, findRoleByKey, isWorkforceRole, directoryWhere, requireDirectoryTarget, personalFeaturePath } = require("../utils/roleUtils");
 
@@ -583,8 +583,12 @@ const reviewWorkforceApproval = respond((req) => reviewApproval(req.user, req.pa
 const createHoliday = async (req, res) => {
   try {
     const { name, date, type = "Public holiday", region, description } = req.body;
-    if (!name || !date) return res.status(400).json({ success: false, message: "Holiday name and date are required" });
-    const holiday = await Holiday.create({ name, date, type, region: region || null, description: description || null, created_by: req.user.user_id });
+    if (!name || !isDate(date)) return res.status(400).json({ success: false, message: "Enter the holiday's name and date" });
+    const holiday = await sequelize.transaction(async (transaction) => {
+      const created = await Holiday.create({ name, date, type, region: region || null, description: description || null, created_by: req.user.user_id }, { transaction });
+      await refreshMarks([date], { actor: req.user, transaction });
+      return created;
+    });
     const recipients = await User.findAll({ where: { is_active: true }, attributes: ["user_id", "role_id"], include: [ROLE_INCLUDE] });
     await Notification.bulkCreate(recipients.map((user) => ({ user_id: user.user_id, title: "Holiday calendar updated", message: `${name} has been added for ${date}.`, type: "info", action_url: personalFeaturePath(user, "holidays"), metadata: { holiday_id: holiday.holiday_id } })));
     return res.status(201).json({ success: true, message: "Holiday created successfully", data: holiday });
@@ -599,7 +603,14 @@ const updateHoliday = async (req, res) => {
     if (!holiday) return res.status(404).json({ success: false, message: "Holiday not found" });
     const fields = ["name", "date", "type", "region", "description"];
     const updates = Object.fromEntries(fields.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field] || null]));
-    await holiday.update(updates);
+    if (["name", "type"].some((field) => updates[field] === null) || (updates.date !== undefined && !isDate(updates.date))) return res.status(400).json({ success: false, message: "Enter the holiday's name and date" });
+    const before = holiday.date;
+    holiday.set(updates);
+    // The organization's own version now: STECHAD's later changes to this public holiday leave it alone.
+    if (holiday.changed()) await sequelize.transaction(async (transaction) => {
+      await holiday.set({ public_holiday_id: null, expected: false }).save({ transaction });
+      await refreshMarks([before, holiday.date], { actor: req.user, transaction });
+    });
     return res.json({ success: true, message: "Holiday updated successfully", data: holiday });
   } catch (error) {
     return res.status(500).json({ success: false, message: "Failed to update holiday", error: error.message });
@@ -610,7 +621,10 @@ const deleteHoliday = async (req, res) => {
   try {
     const holiday = await Holiday.findByPk(req.params.holiday_id);
     if (!holiday) return res.status(404).json({ success: false, message: "Holiday not found" });
-    await holiday.destroy();
+    await sequelize.transaction(async (transaction) => {
+      await holiday.destroy({ transaction });
+      await refreshMarks([holiday.date], { actor: req.user, transaction });
+    });
     return res.json({ success: true, message: "Holiday deleted successfully" });
   } catch (error) {
     return res.status(500).json({ success: false, message: "Failed to delete holiday", error: error.message });

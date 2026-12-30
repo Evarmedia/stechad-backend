@@ -149,7 +149,7 @@ components:
         name: { type: string, example: Independence Day }
         date: { type: string, format: date, example: '2026-10-01' }
         type: { type: string, example: Public holiday }
-        region: { type: string, nullable: true, example: Nigeria }
+        region: { type: string, nullable: true, example: Lagos, description: Leave empty for the whole organization. }
         description: { type: string, nullable: true }
     KpiCriterion:
       type: object
@@ -475,7 +475,7 @@ paths:
     post:
       tags: [Workforce Admin]
       summary: Add a holiday
-      description: Adds a company holiday and sends an in-app notification to active workforce users.
+      description: Adds a company holiday and sends an in-app notification to active workforce users. A holiday for the whole organization (type other than Optional or Regional, and no region) clears that day's arrival marks and is not a working day in the attendance percentage.
       requestBody:
         required: true
         content:
@@ -496,7 +496,7 @@ paths:
     put:
       tags: [Workforce Admin]
       summary: Update a holiday
-      description: Updates any supplied holiday fields.
+      description: Updates any supplied holiday fields. Arrival marks on the old and new dates are worked out again. A public holiday that was filled in automatically becomes the organization's own, so STECHAD's later corrections no longer change it (public_holiday_id becomes null and expected false).
       parameters:
         - in: path
           name: holiday_id
@@ -513,7 +513,7 @@ paths:
     delete:
       tags: [Workforce Admin]
       summary: Delete a holiday
-      description: Removes a holiday from the company calendar.
+      description: Removes a holiday from the company calendar and works out that day's arrival marks again from the clock-in times. A public holiday that was filled in automatically does not come back.
       parameters:
         - in: path
           name: holiday_id
@@ -945,7 +945,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get company holidays
-      description: Returns upcoming holidays by default. Pass all=true to include past holidays.
+      description: Returns upcoming holidays by default. Pass all=true to include past holidays. expected is true while the government has not confirmed the date. Nigerian public holidays are filled in automatically up to the end of next year.
       parameters:
         - in: query
           name: all

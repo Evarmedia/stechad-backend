@@ -251,6 +251,25 @@ else {
     assert.equal((await patch(`${own}/${first.id}`, 'on_time')).status, 200); assert.deepEqual(await late(), []);
     const audits = await models.AuditLog.findAll({ where: { action: 'attendance.arrival_corrected' } });
     assert.deepEqual(audits.map((row) => [row.organization_id, row.actor_user_id, row.changes]), [[b.organization_id, bAdministrator.user_id, { user_id: employee.user_id, work_date: '2026-11-02', punctuality: { from: 'late', to: 'on_time' } }]]);
+
+    // Holidays for everyone take the marks away; what an admin changes becomes the organization's own.
+    const marks = async () => Object.fromEntries((await month('2026-11')).body.data.entries.map((entry) => [entry.date.slice(8), entry.punctuality]));
+    const holiday = async (method, id, body) => { const result = await request(`/admin/holidays${id}`, b, { method, ...(body ? { body: JSON.stringify(body) } : {}) }, bAdministrator); assert.ok([200, 201].includes(result.status), JSON.stringify(result.body)); return result.body.data; };
+    assert.equal((await month('2026-11')).body.data.summary.expectedDays, 4, 'five weekdays so far, one of them a holiday');
+    const optional = await holiday('POST', '', { name: 'Fun day', date: '2026-11-03', type: 'Optional' });
+    assert.deepEqual(await marks(), { '02': 'on_time', '03': 'early', '04': null, '07': null });
+    await models.Holiday.update({ public_holiday_id: a.organization_id, expected: true }, { where: { holiday_id: optional.holiday_id } });
+    await holiday('PUT', `/${optional.holiday_id}`, { name: 'Fun day' });
+    assert.equal((await models.Holiday.findByPk(optional.holiday_id)).expected, true, 'saving without a change keeps it linked');
+    const changed = await holiday('PUT', `/${optional.holiday_id}`, { type: 'Public holiday' });
+    assert.deepEqual([changed.public_holiday_id, changed.expected], [null, false]);
+    assert.deepEqual(await marks(), { '02': 'on_time', '03': null, '04': null, '07': null });
+    assert.equal((await month('2026-11')).body.data.summary.expectedDays, 3);
+    await holiday('PUT', `/${optional.holiday_id}`, { date: '2026-11-02' }); assert.deepEqual(await marks(), { '02': null, '03': 'early', '04': null, '07': null });
+    await holiday('PUT', `/${optional.holiday_id}`, { region: 'Lagos' }); assert.equal((await marks())['02'], 'late', 'one region is not everyone; the mark comes from the clock-in time again');
+    await holiday('PUT', `/${optional.holiday_id}`, { region: '' }); assert.equal((await marks())['02'], null);
+    await holiday('DELETE', `/${optional.holiday_id}`); assert.equal((await marks())['02'], 'late');
+    for (const body of [{ name: 'Day', date: '2026-02-30' }, { date: '2026-11-05' }]) assert.equal((await request('/admin/holidays', b, { method: 'POST', body: JSON.stringify(body) }, bAdministrator)).status, 400);
     await models.Attendance.destroy({ where: { user_id: employee.user_id }, force: true });
   });
   test('becoming the Super Admin cancels attendance only in that organization, promotion to admin keeps it, and preferences remain independent', async () => {
