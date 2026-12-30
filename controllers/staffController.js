@@ -172,12 +172,11 @@ const getDashboard = async (req, res) => {
           },
         ],
         order: [["created_at", "DESC"]],
-        limit: 5,
       }),
       Holiday.findAll({
-        where: { date: { [Op.gte]: moment().format("YYYY-MM-DD") } },
+        where: { date: { [Op.gte]: getWorkforceMoment().startOf("isoWeek").format("YYYY-MM-DD") } }, // from Monday, for "This week"
         order: [["date", "ASC"]],
-        limit: 5,
+        limit: 10,
       }),
       RolePermission.findAll({ order: [["name", "ASC"]] }),
       getLeaveBalance(req.user),
@@ -204,7 +203,7 @@ const getDashboard = async (req, res) => {
           expenseTotals,
           kpiScore: kpiScore === null ? "Not scored" : `${kpiScore}%`,
         },
-        attendance: attendance.entries.slice(0, 5),
+        attendance: attendance.entries.slice(0, 7), // enough for the whole of this week
         attendanceSummary: attendance.summary,
         leave: leaveRows.map(formatLeave),
         leaveBalance,
@@ -232,7 +231,7 @@ const getDashboard = async (req, res) => {
             req.user.location_permission_status === "granted"
               ? formatBrowserLocation(req.user)
               : null,
-          today: moment().format("YYYY-MM-DD"),
+          today: getWorkforceMoment().format("YYYY-MM-DD"), // the attendance day
         },
       },
     });
@@ -251,7 +250,7 @@ const getApprovalQueue = respond((req) => workforce.approvalQueue(req.user), { f
 
 const getDisputedInvoices = respond((req) => workforce.disputedInvoices(req.user), { failure: "Failed to load disputed invoices" });
 
-const getAttendance = respond((req) => workforce.attendance(req.user), { failure: "Failed to load attendance" });
+const getAttendance = respond((req) => req.query.month === undefined ? workforce.attendance(req.user) : workforce.attendanceMonth(req.user, req.query.month), { failure: "Failed to load attendance" });
 
 const clockIn = respond((req) => workforce.clockIn(req.user, req.body), { status: 201, message: "Clocked in successfully" });
 

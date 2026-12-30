@@ -33,8 +33,8 @@ const AREAS = {
   attendance: {
     label: 'Attendance', feature: 'hr.core', from: `{attendance_entries} att ${profile('att')}`, table: 'att', person: 'att.user_id',
     metrics: {
-      days_present: { label: 'Days present', sql: 'COUNT(*)', where: "att.status IN ('present', 'late', 'completed')", date: 'att.work_date' },
-      late_arrivals: { label: 'Late arrivals', sql: 'COUNT(*)', where: "att.status = 'late'", date: 'att.work_date' },
+      days_present: { label: 'Days present', sql: 'COUNT(*)', where: "att.status IN ('present', 'completed')", date: 'att.work_date' },
+      late_arrivals: { label: 'Late arrivals', sql: 'COUNT(*)', where: "att.punctuality = 'late'", date: 'att.work_date' },
       absences: { label: 'Absences', sql: 'COUNT(*)', where: "att.status = 'absent'", date: 'att.work_date' },
     },
     dimensions: { department, status: { label: 'Status', sql: label('att.status') } },

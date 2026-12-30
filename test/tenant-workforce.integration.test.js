@@ -160,7 +160,7 @@ else {
     const home = await make('dash-home'), away = await make('dash-away');
     const sales = await models.Department.create({ organization_id: home.org.organization_id, name: 'Sales', code: 'SAL' });
     const boss = await home.add('boss', 'super_admin');
-    await home.add('manager', 'admin', { attendance: 'late' });
+    await home.add('manager', 'admin', { attendance: 'present' });
     await home.add('seller', 'staff', { department: sales, attendance: 'completed' });
     await home.add('absentee', 'staff', { department: sales, attendance: 'absent' });
     await home.add('earlier', 'staff', { department: sales, attendance: 'present', day: yesterday, old: true }); // an old account that joined last
@@ -197,6 +197,54 @@ else {
     const none = await request('/admin/dashboard', empty, {}, boss); assert.equal(none.status, 200, JSON.stringify(none.body));
     assert.deepEqual(none.body.data.people, { total: 0, inactive: 0, active: 0, present: 0, departments: [], newest: [] });
     assert.deepEqual(none.body.data.applications, { pending: 0, in_progress: 0, accepted: 0, rejected: 0 });
+  });
+  test('arrivals are marked early, on time or late from the organization\'s own start time, and an admin can correct someone else\'s', async (t) => {
+    const put = (org, settings, who) => request('/admin/settings', org, { method: 'PUT', body: JSON.stringify({ settings }) }, who);
+    for (const settings of [{ WORK_START_TIME: '9:00' }, { WORK_START_TIME: '24:00' }, { LATE_AFTER_MINUTES: -1 }, { LATE_AFTER_MINUTES: 1.5 }, { LATE_AFTER_MINUTES: '15' }]) assert.equal((await put(b, settings, bAdministrator)).status, 400, JSON.stringify(settings));
+    const defaults = (await request('/admin/settings', b, {}, bAdministrator)).body.data;
+    assert.deepEqual([defaults.WORK_START_TIME, defaults.LATE_AFTER_MINUTES], ['09:00', 15]);
+    assert.equal((await put(b, { WORK_START_TIME: '08:00', LATE_AFTER_MINUTES: 0 }, bAdministrator)).status, 200);
+
+    // Lagos time: 2 November 2026 is a Monday.
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T09:05:00+01:00') });
+    const at = (time) => t.mock.timers.setTime(new Date(`${time}+01:00`).getTime());
+    const clockIn = async (org, time) => { at(time); const result = await request('/staff/attendance/clock-in', org, { method: 'POST', body: '{}' }, employee); assert.equal(result.status, 201, JSON.stringify(result.body)); return result.body.data; };
+    const first = await clockIn(b, '2026-11-02T08:01:00'); assert.deepEqual([first.status, first.punctuality], ['Present', 'late'], 'B starts at 08:00 with nothing allowed after it');
+    assert.equal((await clockIn(a, '2026-11-02T09:15:59')).punctuality, 'on_time', 'A keeps the default start');
+    const out = await request('/staff/attendance/clock-out', b, { method: 'POST', body: JSON.stringify({ work_log: 'Stock count' }) }, employee);
+    assert.deepEqual([out.body.data.status, out.body.data.punctuality], ['Completed', 'late'], 'clocking out keeps the mark');
+    assert.equal((await clockIn(b, '2026-11-03T07:44:00')).punctuality, 'early');
+    await models.Holiday.create({ organization_id: b.organization_id, name: 'Founders day', date: '2026-11-04' });
+    assert.equal((await clockIn(b, '2026-11-04T11:00:00')).punctuality, null, 'nobody was due on a holiday');
+    assert.equal((await clockIn(a, '2026-11-04T11:00:00')).punctuality, 'late', 'B\'s holiday is not A\'s');
+    assert.equal((await clockIn(b, '2026-11-07T11:00:00')).punctuality, null, 'nor on a Saturday');
+
+    // The month view: that month only, with its holidays and the leave that touches it.
+    await models.LeaveRequest.bulkCreate([['2026-10-30', '2026-11-02', 'approved'], ['2026-10-01', '2026-10-02', 'approved'], ['2026-11-20', '2026-11-20', 'rejected'], ['2027-01-04', '2027-01-05', 'pending']].map(([start_date, end_date, status]) => ({ organization_id: b.organization_id, user_id: employee.user_id, leave_type: 'Annual leave', start_date, end_date, status })));
+    const month = (value) => request(`/staff/attendance?month=${value}`, b, {}, employee);
+    const november = (await month('2026-11')).body.data;
+    assert.deepEqual(november.entries.map((entry) => entry.date), ['2026-11-07', '2026-11-04', '2026-11-03', '2026-11-02']);
+    assert.deepEqual([november.first, november.today, november.workday], ['2026-11-02', '2026-11-07', { start: '08:00', lateAfterMinutes: 0 }]);
+    assert.deepEqual(november.holidays.filter((holiday) => holiday.date < '2026-12').map((holiday) => holiday.name), ['Founders day']);
+    assert.deepEqual(november.leave.map((leave) => leave.startDate), ['2026-10-30', '2027-01-04'], 'leave in the month and still to come; never rejected or past');
+    assert.deepEqual((await month('2026-10')).body.data.entries, []);
+    for (const value of ['2026-13', 'november', '']) assert.equal((await month(value)).status, 400);
+
+    // An admin's view, filter and correction.
+    const own = `/admin/users/${employee.user_id}/attendance`, patch = (path, punctuality, who = bAdministrator, org = b) => request(path, org, { method: 'PATCH', body: JSON.stringify({ punctuality }) }, who);
+    const late = async () => (await request(`${own}?punctuality=late`, b, {}, bAdministrator)).body.data.entries.map((entry) => entry.attendance_id);
+    assert.deepEqual(await late(), [first.id]);
+    assert.equal((await request(`${own}?punctuality=never`, b, {}, bAdministrator)).status, 400);
+    assert.equal((await patch(`${own}/${first.id}`, 'absent')).status, 400);
+    assert.equal((await patch(`${own}/${first.id}`, 'on_time', employee)).status, 403, 'staff cannot correct marks');
+    assert.equal((await patch(`${own}/${first.id}`, 'on_time', shared, a)).status, 404, 'nor can another organization\'s admin');
+    assert.equal((await patch(`/admin/users/${shared.user_id}/attendance/${first.id}`, 'on_time')).status, 404, 'a record belongs to its own person');
+    assert.equal((await patch(`/admin/users/${bAdministrator.user_id}/attendance/${first.id}`, 'on_time')).status, 403, 'nobody corrects their own');
+    assert.equal((await patch(`${own}/${november.entries[0].id}`, 'late')).status, 409, 'a Saturday has no mark');
+    assert.equal((await patch(`${own}/${first.id}`, 'on_time')).status, 200); assert.deepEqual(await late(), []);
+    const audits = await models.AuditLog.findAll({ where: { action: 'attendance.arrival_corrected' } });
+    assert.deepEqual(audits.map((row) => [row.organization_id, row.actor_user_id, row.changes]), [[b.organization_id, bAdministrator.user_id, { user_id: employee.user_id, work_date: '2026-11-02', punctuality: { from: 'late', to: 'on_time' } }]]);
+    await models.Attendance.destroy({ where: { user_id: employee.user_id }, force: true });
   });
   test('becoming the Super Admin cancels attendance only in that organization, promotion to admin keeps it, and preferences remain independent', async () => {
     const staffRole = await models.Role.create({ organization_id: a.organization_id, role_key: 'staff', name: 'Staff', is_system: true });

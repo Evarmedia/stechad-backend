@@ -638,7 +638,7 @@ else {
     const lastMonth = getWorkforceMoment().subtract(1, 'month').startOf('month');
     const weekdays = Array.from({ length: 28 }, (_, index) => lastMonth.clone().add(index, 'days')).filter((day) => day.isoWeekday() <= 5).slice(0, 4);
     for (const [index, day] of weekdays.entries()) {
-      await m.Attendance.create({ organization_id: org.organization_id, user_id: rae.user_id, work_date: day.format('YYYY-MM-DD'), clock_in: day.clone().hour(index < 3 ? 10 : 8).toDate(), clock_out: day.clone().hour(17).toDate(), status: 'completed', work_log: index === 3 ? '' : `Built payroll export step ${index + 1}`, latitude: 6.5, longitude: 3.4 });
+      await m.Attendance.create({ organization_id: org.organization_id, user_id: rae.user_id, work_date: day.format('YYYY-MM-DD'), clock_in: day.clone().hour(index < 3 ? 10 : 8).toDate(), clock_out: day.clone().hour(17).toDate(), status: 'completed', punctuality: index < 3 ? 'late' : 'early', work_log: index === 3 ? '' : `Built payroll export step ${index + 1}`, latitude: 6.5, longitude: 3.4 });
     }
     const month = lastMonth.format('YYYY-MM');
     const [mia, raeSelf, boss] = await Promise.all([as(member), as(rae), as(admin)]);

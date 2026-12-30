@@ -11,6 +11,7 @@ const { hasPermission } = require("../middleware/auth");
 const { notOwnedBy } = require("../utils/approvalQueue");
 const { notifyPermissionHolders } = require("../utils/workforceNotification");
 const { getWorkforceMoment, isAttendanceDayClosed, reconcileUnclosedAttendance, isAfterAutoClockOut, autoClockOutDeadline } = require("../utils/attendanceScheduler");
+const { workday, punctualityFor } = require("../utils/punctuality");
 const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
@@ -129,6 +130,7 @@ const formatAttendance = (entry) => ({
   clockOut: formatTime(entry.clock_out),
   workLog: entry.work_log || "",
   status: titleCase(entry.status),
+  punctuality: entry.punctuality || null,
   isOpen: !entry.clock_out && !["absent", "cancelled"].includes(entry.status),
   location:
     entry.latitude && entry.longitude
@@ -265,6 +267,23 @@ const getLeaveBalance = async (user) => {
 
 const attendance = (actor) => getAttendanceData(actor.user_id);
 
+// One calendar month for the Attendance page: its records, holidays and leave, with what is still to come, and
+// `first`, the first day ever recorded, so the page knows how far back it can go.
+async function attendanceMonth(actor, month) {
+  if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw fail(400, "Give the month as YYYY-MM");
+  const { summary } = await getAttendanceData(actor.user_id);
+  const start = `${month}-01`, end = moment(start).endOf("month").format("YYYY-MM-DD"), today = getWorkforceMoment().format("YYYY-MM-DD");
+  const mine = { user_id: actor.user_id };
+  const [entries, first, holidays, leave, hours] = await Promise.all([
+    Attendance.findAll({ where: { ...mine, work_date: { [Op.between]: [start, end] } }, order: [["work_date", "DESC"]] }),
+    Attendance.findOne({ where: mine, attributes: ["work_date"], order: [["work_date", "ASC"]] }),
+    Holiday.findAll({ where: { [Op.or]: [{ date: { [Op.between]: [start, end] } }, { date: { [Op.gte]: today } }] }, order: [["date", "ASC"]] }),
+    LeaveRequest.findAll({ where: { ...mine, status: { [Op.in]: ["pending", "approved"] }, [Op.or]: [{ start_date: { [Op.lte]: end }, end_date: { [Op.gte]: start } }, { end_date: { [Op.gte]: today } }] }, order: [["start_date", "ASC"]] }),
+    workday(),
+  ]);
+  return { month, today, first: first?.work_date || null, summary, entries: entries.map(formatAttendance), holidays, leave: leave.map(formatLeave), workday: hours };
+}
+
 // Browser location is used only when the person shares it (same rules as before); `input` may carry latitude, longitude, accuracy.
 const locationFor = async (actor, input) => {
   const snapshot = await User.findByPk(actor.user_id);
@@ -287,7 +306,7 @@ async function clockIn(actor, input = {}) {
       if (user.auto_clock_out_enabled && isAfterAutoClockOut(now)) throw fail(409, "Disable automatic clock-out in Settings before clocking in after 5 PM");
       if (await Attendance.findOne({ where: { user_id: user.user_id, work_date: now.format("YYYY-MM-DD") }, transaction })) throw fail(409, "Attendance has already been started for today");
       const consent = consents(user, snapshot);
-      const row = await Attendance.create({ user_id: user.user_id, work_date: now.format("YYYY-MM-DD"), clock_in: now.toDate(), status: now.hour() >= 9 ? "late" : "present", auto_clock_out_at: user.auto_clock_out_enabled ? autoClockOutDeadline(now) : null,
+      const row = await Attendance.create({ user_id: user.user_id, work_date: now.format("YYYY-MM-DD"), clock_in: now.toDate(), status: "present", punctuality: await punctualityFor(now, transaction), auto_clock_out_at: user.auto_clock_out_enabled ? autoClockOutDeadline(now) : null,
         latitude: consent ? normalized.value?.browser_latitude ?? null : null, longitude: consent ? normalized.value?.browser_longitude ?? null : null, location_accuracy: consent ? normalized.value?.browser_location_accuracy ?? null : null }, { transaction });
       if (consent && enriched) await user.update(enriched, { transaction });
       return row;
@@ -412,7 +431,7 @@ async function reviewApproval(actor, type, requestId, { action, notes = "" } = {
 }
 
 module.exports = {
-  attendance, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, disputedInvoices, reviewApproval,
+  attendance, attendanceMonth, clockIn, clockOut, leave, requestLeave, kpis, holidays, approvalQueue, disputedInvoices, reviewApproval,
   // helpers the staff controller still uses
   titleCase, normalizeBrowserLocation, enrichBrowserLocation, formatLeave, formatKpi, notifyAdmins, getAttendanceData, getLeaveBalance,
 };

@@ -39,6 +39,7 @@ const { presentToday, peopleOverview } = require("../services/peopleOverview");
 const respond = require("../utils/actionResponse");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { buildLocationLabel } = require("../utils/geoapify");
+const { WORKDAY_DEFAULTS, workdayProblem } = require("../utils/punctuality");
 const { generateUniqueEmployeeId, DEFAULT_EMPLOYEE_ID_PREFIX, EMPLOYEE_ID_PREFIX_PATTERN } = require("../utils/employeeId");
 const { ROLE_INCLUDE, getRoleKey, findRoleByIdentifier, findRoleByKey, isWorkforceRole, directoryWhere, requireDirectoryTarget, personalFeaturePath } = require("../utils/roleUtils");
 
@@ -1421,7 +1422,7 @@ const getSettings = async (req, res) => {
   try {
     const settings = await Setting.findAll();
 
-    const settingsObject = { EMPLOYEE_ID_PREFIX: DEFAULT_EMPLOYEE_ID_PREFIX };
+    const settingsObject = { EMPLOYEE_ID_PREFIX: DEFAULT_EMPLOYEE_ID_PREFIX, ...WORKDAY_DEFAULTS };
     settings.forEach((setting) => {
       let value = setting.value;
 
@@ -1468,6 +1469,8 @@ const updateSettings = async (req, res) => {
         (typeof settings.EMPLOYEE_ID_PREFIX !== "string" || !EMPLOYEE_ID_PREFIX_PATTERN.test(settings.EMPLOYEE_ID_PREFIX))) {
       return res.status(400).json({ success: false, message: "Employee ID prefix must contain 1–10 uppercase letters or digits, starting with a letter" });
     }
+    const problem = workdayProblem(settings);
+    if (problem) return res.status(400).json({ success: false, message: problem });
 
     for (const [key, value] of Object.entries(settings)) {
       let type = "string";

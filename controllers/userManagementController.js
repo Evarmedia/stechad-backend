@@ -7,6 +7,8 @@ const { catalog, normalizeGrants } = require("../utils/permissions");
 const lifecycle = require("../utils/userLifecycle");
 const { validateEmployeeId } = require("../utils/employeeId");
 const { getWorkforceMoment, reconcileUnclosedAttendance } = require("../utils/attendanceScheduler");
+const { PUNCTUALITY } = require("../utils/punctuality");
+const { recordAudit } = require("../utils/audit");
 async function getUsers(req, res) {
   const { page, limit, offset } = pagination(req.query);
   const status = req.query.status || "current";
@@ -64,8 +66,12 @@ async function getAttendance(req, res) {
   const { page, limit, offset } = pagination(req.query);
   const where = { user_id: id, ...dateRange(req.query, "work_date", true) };
   if (req.query.status) {
-    if (!["present", "late", "completed", "absent", "cancelled"].includes(req.query.status)) throw Object.assign(new Error("Invalid attendance status"), { status: 400 });
+    if (!["present", "completed", "absent", "cancelled"].includes(req.query.status)) throw Object.assign(new Error("Invalid attendance status"), { status: 400 });
     where.status = req.query.status;
+  }
+  if (req.query.punctuality) {
+    if (!PUNCTUALITY.includes(req.query.punctuality)) throw Object.assign(new Error("Invalid arrival mark"), { status: 400 });
+    where.punctuality = req.query.punctuality;
   }
   if (req.query.source) {
     if (!["manual", "automatic"].includes(req.query.source)) throw Object.assign(new Error("Invalid clock-out source"), { status: 400 });
@@ -77,6 +83,24 @@ async function getAttendance(req, res) {
     Attendance.findAll({ where, attributes: [[fn("SUM", sequelize.literal('EXTRACT(EPOCH FROM ("clock_out" - "clock_in"))')), "seconds"]], raw: true }),
   ]);
   res.json({ success: true, data: { user: person, entries: result.rows, summary: { totalEntries: result.count, statuses: Object.fromEntries(groups.map((row) => [row.status, Number(row.count)])), workedHours: Number(durations[0]?.seconds || 0) / 3600 }, pagination: pageInfo(result.count, page, limit) } });
+}
+// Corrects the arrival mark, for example for someone who was at a client's site. The clock-in time itself never changes.
+async function updateAttendance(req, res) {
+  const id = requireUuid(req.params.id), attendance_id = requireUuid(req.params.attendance_id), { punctuality } = req.body || {};
+  if (!PUNCTUALITY.includes(punctuality)) throw Object.assign(new Error("Choose early, on time or late"), { status: 400 });
+  if (id === req.user.user_id) throw Object.assign(new Error("Someone else must correct your own attendance"), { status: 403 });
+  requireDirectoryTarget(await User.findByPk(id, { paranoid: false }));
+  const entry = await sequelize.transaction(async (transaction) => {
+    const current = await Attendance.findOne({ where: { attendance_id, user_id: id }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!current) throw Object.assign(new Error("Attendance record not found"), { status: 404 });
+    if (!current.punctuality) throw Object.assign(new Error("This day has no arrival mark to correct"), { status: 409 });
+    const from = current.punctuality;
+    if (from === punctuality) return current;
+    await current.update({ punctuality }, { transaction, audit: false });
+    await recordAudit({ actor: req.user, action: "attendance.arrival_corrected", target_type: "Attendance", target_id: attendance_id, changes: { user_id: id, work_date: current.work_date, punctuality: { from, to: punctuality } } }, transaction);
+    return current;
+  });
+  res.json({ success: true, data: { entry } });
 }
 async function getAuditLogs(req, res) {
   const { page, limit, offset } = pagination(req.query);
@@ -104,4 +128,4 @@ async function broadcast(req, res) {
   });
   res.json({ success: true, data: result });
 }
-module.exports = { updatePermissions, getUsers, deleteUser, permanentlyDeleteUser, restoreUser, updateEmployeeId, getAttendance, getAuditLogs, broadcast, dateRange };
+module.exports = { updatePermissions, getUsers, deleteUser, permanentlyDeleteUser, restoreUser, updateEmployeeId, getAttendance, updateAttendance, getAuditLogs, broadcast, dateRange };
