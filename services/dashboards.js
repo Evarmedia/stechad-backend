@@ -13,7 +13,7 @@ const starts = (at, unit) => getWorkforceMoment(at).startOf(unit === 'week' ? 'i
 // How many of `dates` fall in each of the last `length` weeks or months, this one included, in Lagos time.
 function perPeriod(dates, unit, length) {
   const periods = Array.from({ length }, (_, index) => ({ from: starts(undefined, unit).subtract(length - 1 - index, unit).format('YYYY-MM-DD'), count: 0 }));
-  for (const date of dates) { const row = periods.find(({ from }) => from === starts(date, unit).format('YYYY-MM-DD')); if (row) row.count += 1; }
+  for (const date of dates) { const start = starts(date, unit).format('YYYY-MM-DD'), row = periods.find(({ from }) => from === start); if (row) row.count += 1; }
   return periods;
 }
 

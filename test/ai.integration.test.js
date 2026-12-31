@@ -675,6 +675,13 @@ else {
     assert.equal(organization.scope, 'organization');
     assert.deepEqual(organization.people.map((entry) => entry.name), ['Rae Report'], 'the organization view lists people who track attendance, most flags first');
     assert.equal((await within(boss, () => review.check(boss.actor, { person: 'Rae', month }))).late.flagged, true, 'an HR admin checks anyone');
+
+    const talentRole = await m.Role.create({ organization_id: org.organization_id, name: 'Talent', role_key: 'talent', is_system: true });
+    await m.HRProfile.update({ role_id: talentRole.role_id }, { where: { organization_id: org.organization_id, user_id: rae.user_id } });
+    await assert.rejects(within(mia, () => review.check(mia.actor, { everyone: true, month })), { status: 409, message: /who clock in/ }, 'talents don\'t clock in, so they are never reported absent');
+    await assert.rejects(within(boss, () => review.check(boss.actor, { person: 'Rae', month })), { status: 409, message: /doesn't clock in/ });
+    assert.equal((await within(mia, () => review.summaries(mia.actor, { person: 'Rae', month }))).days_worked, 4, 'old work summaries stay readable');
+    await m.HRProfile.update({ role_id: staffRole.role_id }, { where: { organization_id: org.organization_id, user_id: rae.user_id } });
   });
 
   test('work report email: an AI draft from your own summaries, a PDF you can preview, sent to your manager with you copied, 5 a month', async () => {
