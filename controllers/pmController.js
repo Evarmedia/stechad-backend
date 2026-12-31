@@ -11,196 +11,46 @@ const { uploadToGCP, deleteFromGCP } = require("../middleware/upload");
 const { getV4ReadSignedUrl } = require("../config/gcpStorage");
 const { formatUserResponse } = require("../modules/hr/identity");
 const { Op } = require("sequelize");
+const { ifInPlan, applicationFigures, upcomingInterviews, runningProjects } = require("../services/dashboards");
+const { personalWork } = require("./staffController");
+const { hasHRCapability } = require("../utils/permissions");
+const { getWorkforceMoment } = require("../utils/attendanceScheduler");
 
-// Get project manager dashboard
+// A manager's dashboard: their jobs, applicants, interviews and projects, then their own week and requests.
+// `recruitment` and `projects` are null when the plan or the role leaves them out.
 const getDashboard = async (req, res) => {
-  const now = new Date();
-  const last30Days = new Date();
-  last30Days.setDate(now.getDate() - 30);
-
-  const previous30Days = new Date();
-  previous30Days.setDate(now.getDate() - 60);
   try {
-    const projectManager = await ProjectManager.findOne({
-      where: { user_id: req.user.user_id },
-      include: [{ model: User, paranoid: false, as: "user" }],
-    });
+    const { user_id } = req.user;
+    const projectManager = await ProjectManager.findOne({ where: { user_id } });
+    if (!projectManager) return res.status(404).json({ success: false, message: "Your project profile was not found" });
+    const { project_managers_id } = projectManager;
+    const [canRecruit, canManage] = await Promise.all(["hr.recruitment", "hr.projects.manage_assigned"].map((key) => hasHRCapability(req.user, key, ["project_manager"])));
 
-    if (!projectManager) {
-      return res.status(404).json({
-        success: false,
-        message: "Your project profile was not found",
-      });
-    }
-
-    const pmId = projectManager.project_managers_id;
-
-    /* ===============================
-       JOB STATS (PM ONLY)
-       =============================== */
-    const totalJobsCount = await Job.count({
-      where: { posted_by: req.user.user_id },
-    });
-
-    const activeJobsCount = await Job.count({
-      where: {
-        posted_by: req.user.user_id,
-        status: "active",
-      },
-    });
-
-    /* ===============================
-       APPLICATION STATS (PM JOBS)
-       =============================== */
-    const totalApplicationsCount = await Application.count({
-      include: [
-        {
-          model: Job,
-          as: "job",
-          where: { posted_by: req.user.user_id },
-        },
-      ],
-      distinct: true,
-    });
-
-    /* ===============================
-       PROJECT STATS
-       =============================== */
-    const pmProjectFilter = { project_managers_id: pmId };
-
-    const activeProjects = await Project.findAll({
-      where: {
-        ...pmProjectFilter,
-        status: ["planning", "in_progress", "on_hold"],
-      },
-    });
-
-    const totalProjectsCount = await Project.count({
-      where: {
-        ...pmProjectFilter,
-        status: "completed",
-      },
-      distinct: true,
-    });
-
-    const completedProjectsCount = await Project.count({
-      where: {
-        ...pmProjectFilter,
-        status: "completed",
-      },
-      distinct: true,
-    });
-
-    const totalProjectsAllTime = await Project.count({
-      where: pmProjectFilter,
-      distinct: true,
-    });
-
-    const successRate = totalProjectsAllTime
-      ? Math.round((completedProjectsCount / totalProjectsAllTime) * 100)
-      : 0;
-
-    const completedLast30Days = await Project.count({
-      where: {
-        ...pmProjectFilter,
-        status: "completed",
-        updated_at: {
-          [Op.gte]: last30Days,
-        },
-      },
-      distinct: true,
-    });
-
-    const completedPrevious30Days = await Project.count({
-      where: {
-        ...pmProjectFilter,
-        status: "completed",
-        updated_at: {
-          [Op.between]: [previous30Days, last30Days],
-        },
-      },
-      distinct: true,
-    });
-
-    let successRateChange = 0;
-
-    if (completedPrevious30Days > 0) {
-      successRateChange =
-        ((completedLast30Days - completedPrevious30Days) /
-          completedPrevious30Days) *
-        100;
-    }
-
-    successRateChange = Math.round(successRateChange);
-
-    /* ===============================
-       RECENT APPLICATIONS
-       =============================== */
-    const recentApplications = await Application.findAll({
-      limit: 5,
-      order: [["created_at", "DESC"]],
-      include: [
-        {
-          model: Job,
-          as: "job",
-          where: { posted_by: req.user.user_id },
-          include: [
-            {
-              model: User, paranoid: false,
-              as: "poster",
-              attributes: ["first_name", "last_name"],
-            },
-          ],
-        },
-        {
-          model: Talent,
-          as: "applicant",
-          include: [
-            {
-              model: User, paranoid: false,
-              as: "user",
-              attributes: ["first_name", "last_name", "email"],
-            },
-          ],
-        },
-      ],
-    });
-
-    /* ===============================
-       RECENT JOBS
-       =============================== */
-    const recentJobs = await Job.findAll({
-      where: { posted_by: req.user.user_id },
-      limit: 3,
-      order: [["created_at", "DESC"]],
-    });
-
-    res.json({
-      success: true,
-      data: {
-        projectManager,
-        statistics: {
-          activeProjectsCount: activeProjects.length,
-          totalApplicationsCount,
-          totalJobsCount,
-          activeJobsCount,
-          totalProjectsCount,
-          successRate: `${successRate}%`,
-          successRateChange: `${successRateChange >= 0 ? "+" : "-"}${successRateChange}%`,
-        },
-        recentApplications,
-        recentJobs,
-        activeProjects,
-      },
-    });
+    const recruitment = async () => {
+      const jobs = await Job.findAll({ where: { posted_by: user_id }, attributes: ["jobs_id", "title", "status", "posted_at", "created_at"], order: [["created_at", "DESC"]] });
+      const mine = { job_id: jobs.map((job) => job.jobs_id) }, shown = jobs.slice(0, 5);
+      const [figures, perJob, latest, interviews] = await Promise.all([
+        applicationFigures(mine, "week", 8),
+        Application.count({ where: { job_id: shown.map((job) => job.jobs_id) }, group: ["job_id"] }),
+        Application.findAll({ where: mine, order: [["created_at", "DESC"]], limit: 5, include: [{ model: Talent, as: "applicant", include: [{ model: User, paranoid: false, as: "user", attributes: ["first_name", "last_name"] }] }] }),
+        upcomingInterviews({ interviewer_id: project_managers_id }),
+      ]);
+      const nameOf = ({ applicant, talent_name }) => `${applicant?.user?.first_name || ""} ${applicant?.user?.last_name || ""}`.trim() || talent_name || "Unnamed applicant";
+      return {
+        applications: { ...figures, latest: latest.map((row) => ({ id: row.applications_id, name: nameOf(row), job_title: row.job_title, status: row.status, at: row.created_at })) },
+        interviews,
+        jobs: { active: jobs.filter((job) => job.status === "active").length, list: shown.map((job) => ({ id: job.jobs_id, title: job.title, status: job.status, posted_at: job.posted_at || job.created_at, applications: Number(perJob.find((row) => row.job_id === job.jobs_id)?.count || 0) })) },
+      };
+    };
+    const [recruiting, projects, own] = await Promise.all([
+      canRecruit ? ifInPlan(recruitment()) : null,
+      canManage ? ifInPlan(Project.findAll({ where: { project_managers_id } }).then(runningProjects)) : null,
+      personalWork(req.user),
+    ]);
+    res.json({ success: true, data: { user: { name: `${req.user.first_name || ""} ${req.user.last_name || ""}`.trim() || req.user.email, today: getWorkforceMoment().format("YYYY-MM-DD") }, recruitment: recruiting, projects, ...own } });
   } catch (error) {
     console.error("Failed to get dashboard data:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "Failed to get dashboard data",
-      error: error.message,
-    });
+    res.status(500).json({ success: false, message: "Failed to get dashboard data", error: error.message });
   }
 };
 

@@ -40,7 +40,7 @@ async function lockJobMember(organizationId, userId, transaction) {
   return role ? { user_id: userId, role } : null;
 }
 async function reconcileTenantAttendance(value) {
-  const { closeSession, purge, tellClosed } = require("../services/intervalAttendance"), { personalFeaturePath } = require("./roleUtils");
+  const { closeSession, purge, tellClosed } = require("../services/intervalAttendance"), { personalFeaturePath } = require("./roleUtils"), { tracksAttendance } = require("./personalWorkforce");
   let absent = 0;
   await purge().catch((error) => console.error("Deleting old attendance locations failed:", error.message));
   for (const organization of await jobOrganizations()) {
@@ -70,7 +70,7 @@ async function reconcileTenantAttendance(value) {
           await entry.update(values, { transaction, audit: false });
           const { sessions, ...changes } = values;
           await recordAudit({ organizationId, action, target_type: "Attendance", target_id: entry.attendance_id, changes: { user_id, ...changes } }, transaction);
-          if (sessions?.at(-1).by === "interval" && entry.work_date === now.format("YYYY-MM-DD")) await tellClosed(entry, personalFeaturePath(member, "attendance"), transaction);
+          if (tracksAttendance(member) && sessions?.at(-1).by === "interval" && entry.work_date === now.format("YYYY-MM-DD")) await tellClosed(entry, personalFeaturePath(member, "attendance"), transaction);
         }
         return count;
       });

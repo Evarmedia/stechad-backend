@@ -18,7 +18,7 @@ const { recordAudit } = require("../utils/audit");
 const { planFor } = require("./attendanceType");
 const { isMonth, monthRecord } = require("./attendanceMonth");
 const { WARN_MINUTES, workEnd, openSession, renewSession, closeSession, workedSeconds, addPoint, trail, map } = require("./intervalAttendance");
-const { requirePersonalWorkforce } = require("../utils/personalWorkforce");
+const { requireAttendance } = require("../utils/personalWorkforce");
 const { getKpiCriteria, getKpiPeriod, formatKpiAppraisal } = require("../utils/kpiUtil");
 const { distanceInKilometers, reverseGeocode } = require("../utils/geoapify");
 
@@ -292,7 +292,7 @@ async function startSession(actor, input, plan) {
   const { snapshot, normalized, enriched } = await locationFor(actor, input);
   const entry = await sequelize.transaction(async (transaction) => {
     const user = await lockedUser(actor, transaction), now = getWorkforceMoment();
-    requirePersonalWorkforce(user);
+    requireAttendance(user);
     const ends = workEnd(now, plan);
     if (!now.isBefore(ends)) throw fail(409, `Work ended at ${ends.format("h:mm A")}. You can clock in again tomorrow.`, { code: "DAY_ENDED" });
     const row = await dayOf(user, now, transaction);
@@ -320,7 +320,7 @@ async function stillWorking(actor, input = {}) {
   const plan = await planFor(), { snapshot, normalized, enriched } = await locationFor(actor, input);
   const entry = await sequelize.transaction(async (transaction) => {
     const user = await lockedUser(actor, transaction), now = getWorkforceMoment();
-    requirePersonalWorkforce(user);
+    requireAttendance(user);
     const row = await dayOf(user, now, transaction), left = row?.auto_clock_out_at && (new Date(row.auto_clock_out_at) - now) / 60_000;
     if (!row?.sessions || row.clock_out || row.status === "cancelled" || left <= 0) throw fail(409, "You're no longer clocked in. Clock back in to continue.", { code: "CLOCKED_OUT" });
     if (row.sessions.at(-1).ends === "day" || left > WARN_MINUTES + 0.5) throw fail(409, `You can do this in the last ${WARN_MINUTES} minutes of your interval`, { code: "TOO_EARLY" }); // half a minute for clocks that differ
@@ -366,7 +366,7 @@ async function clockIn(actor, input = {}) {
   try {
     const entry = await sequelize.transaction(async (transaction) => {
       const user = await lockedUser(actor, transaction);
-      requirePersonalWorkforce(user);
+      requireAttendance(user);
       const now = getWorkforceMoment();
       if (isAttendanceDayClosed(now)) throw fail(409, "The attendance day has closed");
       if (user.auto_clock_out_enabled && isAfterAutoClockOut(now)) throw fail(409, "Disable automatic clock-out in Settings before clocking in after 5 PM");
@@ -390,7 +390,7 @@ async function clockOut(actor, input = {}) {
   const { snapshot, normalized, enriched } = await locationFor(actor, input);
   const entry = await sequelize.transaction(async (transaction) => {
     const user = await lockedUser(actor, transaction);
-    requirePersonalWorkforce(user);
+    requireAttendance(user);
     const row = await dayOf(user, getWorkforceMoment(), transaction);
     if (!row) throw fail(404, "Clock in before attempting to clock out");
     const consent = consents(user, snapshot);

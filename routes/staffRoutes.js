@@ -5,7 +5,7 @@ const staffController = require("../controllers/staffController");
 const adminController = require("../controllers/adminController");
 
 const router = express.Router();
-const { denySuperAdminPersonalWorkforce } = require("../utils/personalWorkforce");
+const { denySuperAdminPersonalWorkforce, denyWithoutAttendance } = require("../utils/personalWorkforce");
 
 router.use(authenticate);
 
@@ -15,14 +15,14 @@ router.get("/dashboard", (req, res, next) => process.env.PRODUCT_ACCESS_ENFORCED
 router.get("/approvals", authorizeAnyPermission("approve_leave", "approve_expenses", "verify_receipts", "approve_invoices"), staffController.getApprovalQueue);
 router.get("/approvals/disputed", authorizePermission("approve_invoices"), staffController.getDisputedInvoices);
 router.put("/approvals/:type/:request_id", authorizeApprovalAction, adminController.reviewWorkforceApproval);
-router.get("/attendance", denySuperAdminPersonalWorkforce, staffController.getAttendance);
-router.post("/attendance/clock-in", denySuperAdminPersonalWorkforce, staffController.clockIn);
-router.post("/attendance/still-working", denySuperAdminPersonalWorkforce, staffController.stillWorking);
-router.get("/attendance/:attendance_id/trail", denySuperAdminPersonalWorkforce, staffController.getAttendanceTrail);
-router.get("/attendance/:attendance_id/map", denySuperAdminPersonalWorkforce, staffController.getAttendanceMap);
-router.post("/attendance/clock-out", denySuperAdminPersonalWorkforce, staffController.clockOut);
+router.get("/attendance", denyWithoutAttendance, staffController.getAttendance);
+router.post("/attendance/clock-in", denyWithoutAttendance, staffController.clockIn);
+router.post("/attendance/still-working", denyWithoutAttendance, staffController.stillWorking);
+router.get("/attendance/:attendance_id/trail", denyWithoutAttendance, staffController.getAttendanceTrail);
+router.get("/attendance/:attendance_id/map", denyWithoutAttendance, staffController.getAttendanceMap);
+router.post("/attendance/clock-out", denyWithoutAttendance, staffController.clockOut);
 // Improve with AI on the clock-out forms: gives the text back, saves nothing (services/ai/tasks/workSummary.js).
-router.post("/attendance/ai/summary", denySuperAdminPersonalWorkforce, async (req, res) => {
+router.post("/attendance/ai/summary", denyWithoutAttendance, async (req, res) => {
   try { res.json({ success: true, data: await require("../services/ai/tasks/workSummary").improve({ organizationId: req.tenant?.organizationId, userId: req.identity.user_id, body: req.body }) }); }
   catch (error) {
     if (!error.status) console.error("Work summary improvement failed:", error.name, error.message);
@@ -74,8 +74,8 @@ const workReport = (action, label) => async (req, res) => {
  *       409: { description: No work summaries that month, or no line manager and no address }
  *       429: { description: 5 reports already sent this month }
  */
-router.post("/attendance/work-report/preview", denySuperAdminPersonalWorkforce, workReport("preview", "Work report preview"));
-router.post("/attendance/work-report", denySuperAdminPersonalWorkforce, workReport("send", "Work report email"));
+router.post("/attendance/work-report/preview", denyWithoutAttendance, workReport("preview", "Work report preview"));
+router.post("/attendance/work-report", denyWithoutAttendance, workReport("send", "Work report email"));
 router.get("/leave", staffController.getLeaveRequests);
 router.post("/leave", staffController.submitLeave);
 router.get("/expenses", denySuperAdminPersonalWorkforce, staffController.getExpenses);

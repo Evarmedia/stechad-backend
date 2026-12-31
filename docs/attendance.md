@@ -2,6 +2,8 @@
 
 Each organization records attendance in one of two ways. Admins choose it in HR Settings, on every plan.
 
+Everyone in the organization clocks in except super admins and talents (`tracksAttendance` in `utils/personalWorkforce.js`). Their requests are refused with 403, and attendance recorded before 31 December 2026 is kept. To give talents clocking back, take `"talent"` out there and in the frontend's `tracksAttendance` (`hr/lib/permissions.ts`).
+
 | | Standard (default) | Interval check-in |
 |---|---|---|
 | A day | One clock-in, one clock-out | Any number of sessions; the time continues after each one |

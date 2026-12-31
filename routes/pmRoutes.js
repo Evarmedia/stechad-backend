@@ -20,21 +20,12 @@ router.use(authenticate, authorize('project_manager'));
  * @swagger
  * /pm/dashboard:
  *   get:
- *     summary: Get project manager dashboard data
+ *     summary: The manager's own dashboard
+ *     description: Applications to their jobs by stage and by week with the latest five, upcoming interviews, jobs, running projects, and their own attendance, leave and claims. `recruitment` and `projects` are null when the plan or the role leaves them out.
  *     tags: [Project Managers]
  *     responses:
- *       200:
- *         description: Dashboard data retrieved successfully
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Success'
- *       500:
- *         description: Server error
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
+ *       200: { description: "{ user, recruitment, projects, attendance, attendanceSummary, leave, expenses, holidays }" }
+ *       404: { description: No manager profile in this organization. }
  */
 router.get('/dashboard', pmController.getDashboard);
 

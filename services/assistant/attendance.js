@@ -5,8 +5,9 @@ const moment = require('moment');
 const { Op } = require('sequelize');
 const { getWorkforceMoment } = require('../../utils/attendanceScheduler');
 const { hasHRCapability } = require('../../utils/permissions');
+const { ROLE_INCLUDE } = require('../../utils/roleUtils');
 const { workedSeconds } = require('../intervalAttendance');
-const { isSuperAdmin } = require('../../utils/personalWorkforce');
+const { tracksAttendance } = require('../../utils/personalWorkforce');
 
 const RULES = { late: 3, forgotten: 2, shortHours: 4, longHours: 12 };
 const ORGANIZATION_TOP = 10, TEAM_MAX = 50, SUMMARY_BUDGET = 6000; // the AI reads at most 8000 characters per result
@@ -62,13 +63,13 @@ const fullName = (user) => `${user.first_name || ''} ${user.last_name || ''}`.tr
 async function reachable(actor) {
   const { User } = require('../hrModels');
   const admin = await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']);
-  const users = await User.findAll({ where: admin ? { is_active: true } : { is_active: true, reports_to_user_id: actor.user_id }, attributes: ['user_id', 'first_name', 'last_name'] });
-  return { admin, people: users.map((user) => ({ id: user.user_id, name: fullName(user) })) };
+  const users = await User.findAll({ where: admin ? { is_active: true } : { is_active: true, reports_to_user_id: actor.user_id }, attributes: ['user_id', 'first_name', 'last_name', 'role_id'], include: [ROLE_INCLUDE] });
+  return { admin, people: users.map((user) => ({ id: user.user_id, name: fullName(user), tracks: tracksAttendance(user) })) };
 }
 async function pick(actor, person) {
   const wanted = String(person || '').trim().toLowerCase();
   if (!wanted || ['me', 'myself', 'i', 'mine', fullName(actor).toLowerCase()].includes(wanted)) {
-    if (isSuperAdmin(actor)) throw fail('You don\'t track attendance in this organization.');
+    if (!tracksAttendance(actor)) throw fail('You don\'t track attendance in this organization.');
     return { id: actor.user_id, name: fullName(actor), self: true };
   }
   const { people } = await reachable(actor);
@@ -98,18 +99,19 @@ async function check(actor, { person, everyone, month } = {}) {
   const header = { month: when.label, so_far: when.soFar, rules: 'Late: marked late against the organization\'s start time on 3+ days. Forgotten clock-outs: 2+ automatic or never closed. Absences: weekdays with no record, not a holiday or approved leave. Short under 4 hours, long over 12. Weekend or holiday work is a note.' };
   if (everyone) {
     const { admin, people } = await reachable(actor);
-    const others = people.filter((entry) => entry.id !== actor.user_id);
-    if (!others.length) throw fail(admin ? 'Nobody else is active in this organization.' : 'Only people who administer HR or have direct reports can check everyone. You can check your own attendance.');
+    const others = people.filter((entry) => entry.tracks && entry.id !== actor.user_id);
+    if (!others.length) throw fail(admin ? 'Nobody else in this organization clocks in.' : 'Only people who administer HR or have direct reports who clock in can check everyone. You can check your own attendance.');
     const data = await records(others.map((entry) => entry.id), when);
     const reviews = others.map((entry) => {
       const rows = data.rows.filter((row) => row.user_id === entry.id);
       return { name: entry.name, rows: rows.length, ...review({ rows, ...when, holidays: data.holidays, leave: data.leave.get(entry.id) }) };
-    }).filter((entry) => !admin || entry.rows > 0) // the organization view skips people who don't track attendance
+    }).filter((entry) => !admin || entry.rows > 0) // the organization view skips people with no records
       .sort((a, b) => b.flags - a.flags || a.name.localeCompare(b.name));
     const shown = reviews.slice(0, admin ? ORGANIZATION_TOP : TEAM_MAX).map(({ rows, ...entry }) => counts(entry));
     return { ...header, scope: admin ? 'organization' : 'your direct reports', people_checked: reviews.length, people_with_flags: reviews.filter((entry) => entry.flags).length, people: shown, counts_only: 'Day counts per person; ask about one person for the dates.' };
   }
   const target = await pick(actor, person);
+  if (target.tracks === false) throw fail(`${target.name} doesn't clock in, so there is no attendance to check.`);
   const data = await records([target.id], when);
   return { ...header, person: target.self ? 'you' : target.name, ...review({ rows: data.rows, ...when, holidays: data.holidays, leave: data.leave.get(target.id) }) };
 }

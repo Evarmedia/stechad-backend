@@ -44,7 +44,7 @@ else {
     activeB = await models.Job.create({ ...job, title: 'B role', organization_id: orgB.organization_id, show_on_talent_page: true });
     const express = require('express'); const app = express(); app.use(express.json());
     app.use('/jobs', require('../routes/jobsRoutes'));
-    for (const [prefix, name] of [['projects', 'project'], ['talents', 'talent'], ['interviews', 'interview'], ['applications', 'application'], ['pm', 'pm']]) app.use(`/${prefix}`, require(`../routes/${name}Routes`));
+    for (const [prefix, name] of [['projects', 'project'], ['talents', 'talent'], ['interviews', 'interview'], ['applications', 'application'], ['pm', 'pm'], ['staff', 'staff']]) app.use(`/${prefix}`, require(`../routes/${name}Routes`));
     server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
   });
   after(async () => { if (server) await new Promise((resolve) => server.close(resolve)); await db.dropSchema(schema, { cascade: true }); await db.close(); });
@@ -150,5 +150,43 @@ else {
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser, 'PATCH', { status: 'cancelled' })).status, 200);
     const history = await privateRequest('/talents/applications', orgB, talentUser);
     assert.equal(history.data.applications.length, 0, JSON.stringify(history));
+  });
+  test('manager and talent dashboards count only their own work, and talents have no attendance', async () => {
+    const org = await models.Organization.create({ slug: 'boards', name: 'Boards' }), own = { organization_id: org.organization_id }, ago = (days) => new Date(Date.now() - days * 864e5);
+    const join = async (user, role_key) => {
+      const role = await models.Role.create({ ...own, role_key, name: role_key, is_system: true }), membership = await models.OrganizationMembership.create({ ...own, user_id: user.user_id });
+      await models.HRProfile.create({ ...own, membership_id: membership.membership_id, user_id: user.user_id, role_id: role.role_id });
+    };
+    await join(pmUser, 'project_manager'); await join(talentUser, 'talent'); await join(shared, 'admin');
+    const manager = await models.ProjectManager.create({ ...own, user_id: pmUser.user_id }), talent = await models.Talent.create({ ...own, user_id: talentUser.user_id, is_onboarded: true, specialization: ['Welding'] });
+    const posting = { ...own, company: 'Co', location: 'Lagos', description: 'x' };
+    const mine = await models.Job.create({ ...posting, title: 'Mine', status: 'active', posted_by: pmUser.user_id }), theirs = await models.Job.create({ ...posting, title: 'Theirs', status: 'active', posted_by: shared.user_id });
+    for (const [job, status, days] of [[mine, 'pending', 0], [mine, 'shortlisted', 0], [mine, 'rejected', 200], [theirs, 'accepted', 0]]) await models.Application.create({ ...own, job_id: job.jobs_id, job_title: job.title, talent_id: talent.talent_id, status, created_at: ago(days) });
+    for (const [days, status] of [[-2, 'scheduled'], [-1, 'rescheduled'], [-3, 'cancelled'], [1, 'scheduled']]) await models.Interview.create({ ...own, candidate_id: talent.talent_id, candidate_name: 'Talent', candidate_email: 't@example.test', interviewer_id: manager.project_managers_id, interviewer_email: 'pm@example.test', job_id: mine.jobs_id, job_title: 'Mine', date_time: ago(days), status });
+    for (const [title, status, days] of [['Late', 'in_progress', 3], ['Open', 'planning', null], ['Next', 'on_hold', -5], ['Done', 'completed', 9]]) { const project = await models.Project.create({ ...own, title, status, project_managers_id: manager.project_managers_id, deadline: days === null ? null : ago(days) }); if (title !== 'Next') await project.addTalent(talent, { through: own }); }
+    for (const [index, [currency, amount, status]] of [['NGN', 1000, 'paid'], ['NGN', 500, 'paid'], ['USD', 20, 'paid'], ['USD', 5, 'approved'], ['USD', 7, 'disputed']].entries()) await models.Invoice.create({ ...own, invoice_number: `B-${index}`, submitted_by: talentUser.user_id, invoice_type: 'talent', period: 'x', currency, amount, status });
+
+    const pm = await privateRequest('/pm/dashboard', org, pmUser); assert.equal(pm.status, 200, JSON.stringify(pm));
+    const { recruitment, projects, attendanceSummary, leave } = pm.data;
+    assert.deepEqual(recruitment.applications.stages, { pending: 1, in_progress: 1, accepted: 0, rejected: 1 }, "someone else's job is not counted");
+    assert.deepEqual([recruitment.applications.over_time.length, recruitment.applications.over_time.reduce((sum, week) => sum + week.count, 0)], [8, 2], 'an old application is outside the eight weeks');
+    assert.equal(recruitment.applications.latest.length, 3); assert.deepEqual(recruitment.jobs, { active: 1, list: [{ ...recruitment.jobs.list[0], title: 'Mine', status: 'active', applications: 3 }] });
+    assert.equal(recruitment.interviews.count, 2); assert.ok(recruitment.interviews.next[0].at < recruitment.interviews.next[1].at, 'the soonest first; cancelled and past ones are left out');
+    assert.deepEqual([projects.active, projects.overdue, projects.completed, projects.list.map((row) => row.title)], [3, 1, 1, ['Late', 'Next', 'Open']]);
+    assert.equal(attendanceSummary.today, null); assert.deepEqual(leave, []);
+
+    const home = await privateRequest('/talents/dashboard', org, talentUser); assert.equal(home.status, 200, JSON.stringify(home));
+    assert.deepEqual(home.data.recruitment.applications.stages, { pending: 1, in_progress: 1, accepted: 1, rejected: 1 }); assert.equal(home.data.recruitment.applications.over_time.length, 6);
+    assert.deepEqual(home.data.projects.list.map((row) => row.title), ['Late', 'Open']); assert.equal(home.data.projects.completed, 1);
+    assert.deepEqual(home.data.invoices, { paid: [{ currency: 'NGN', amount: 1500 }, { currency: 'USD', amount: 20 }], waiting: 1, disputed: 1 });
+    assert.deepEqual(home.data.profile, { skills: ['Welding'], availability: 'available', missing: ['CV', 'Years of experience', 'Photo', 'Phone number'] });
+
+    const usage = require('../services/billing/subscriptions'), { requireAccess } = usage;
+    usage.requireAccess = async (id, product, { feature } = {}) => { if (['hr.recruitment', 'hr.projects'].includes(feature)) throw Object.assign(new Error('Not in the plan'), { status: 403, code: 'FEATURE_NOT_ENTITLED' }); };
+    try { for (const [path, user] of [['/pm/dashboard', pmUser], ['/talents/dashboard', talentUser]]) { const small = await privateRequest(path, org, user); assert.equal(small.status, 200, JSON.stringify(small)); assert.deepEqual([small.data.recruitment, small.data.projects], [null, null], path); } }
+    finally { usage.requireAccess = requireAccess; }
+
+    for (const [path, method] of [['/staff/attendance', 'GET'], ['/staff/attendance/clock-in', 'POST'], ['/staff/attendance/clock-out', 'POST']]) assert.equal((await privateRequest(path, org, talentUser, method, method === 'POST' ? { work_log: 'x' } : undefined)).status, 403, path);
+    assert.equal((await privateRequest('/staff/attendance/clock-in', org, pmUser, 'POST', {})).status, 201); assert.equal((await privateRequest('/staff/expenses', org, talentUser)).status, 200, 'talents still claim expenses');
   });
 }

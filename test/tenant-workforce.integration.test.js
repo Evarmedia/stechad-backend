@@ -178,24 +178,28 @@ else {
     }
     const result = await request('/admin/dashboard', home.org, {}, boss); assert.equal(result.status, 200, JSON.stringify(result.body));
     const { people, applications, statistics, recentActivity } = result.body.data;
-    const { newest, ...figures } = people;
+    const { newest, working_days, ...figures } = people;
     assert.deepEqual(figures, { total: 5, inactive: 1, active: 4, present: 2, departments: [{ name: 'Sales', total: 3, present: 1 }, { name: 'Unassigned', total: 1, present: 1 }] });
     assert.deepEqual(newest.map((row) => [row.name, row.job_title, row.department, row.present]), [['earlier', 'earlier title', 'Sales', false], ['absentee', 'absentee title', 'Sales', false], ['seller', 'seller title', 'Sales', true], ['manager', 'manager title', 'Unassigned', true]]);
     assert.deepEqual(applications, { pending: 2, in_progress: 2, accepted: 1, rejected: 1 });
+    const weekday = (date) => ![6, 7].includes(getWorkforceMoment(`${date}T12:00:00Z`).isoWeekday());
+    assert.equal(working_days.length, 10); assert.ok(working_days.every((row) => weekday(row.date)), 'no weekends');
+    assert.deepEqual(working_days.filter((row) => row.present), [[yesterday, 1], [today, 2]].filter(([date]) => weekday(date)).map(([date, present]) => ({ date, present })), 'absences, talents and other organizations are not counted');
+    const byWeek = result.body.data.applicationsByWeek; assert.deepEqual([byWeek.length, byWeek.at(-1).count], [8, 6]);
     assert.equal(statistics.totalApplications, 6); assert.equal(statistics.newApplicationsThisMonth, 6); assert.equal(statistics.totalJobs, 2); assert.equal(statistics.openJobs, 1);
     assert.equal(recentActivity.recentJobs.length, 2);
     const usage = require('../services/billing/subscriptions'), { requireAccess } = usage;
     usage.requireAccess = async (id, product, { feature } = {}) => { if (['hr.recruitment', 'hr.projects'].includes(feature)) throw Object.assign(new Error('Not in the plan'), { status: 403, code: 'FEATURE_NOT_ENTITLED' }); };
     try {
       const limited = await request('/admin/dashboard', home.org, {}, boss); assert.equal(limited.status, 200, JSON.stringify(limited.body));
-      assert.equal(limited.body.data.people.present, 2); assert.equal(limited.body.data.applications, null); assert.equal(limited.body.data.statistics.totalJobs, null); assert.equal(limited.body.data.statistics.totalProjects, null); assert.deepEqual(limited.body.data.recentActivity, { recentTalents: [], recentJobs: [], recentProjects: [] });
+      assert.equal(limited.body.data.people.present, 2); assert.equal(limited.body.data.applications, null); assert.equal(limited.body.data.applicationsByWeek, null); assert.equal(limited.body.data.statistics.totalJobs, null); assert.equal(limited.body.data.statistics.totalProjects, null); assert.deepEqual(limited.body.data.recentActivity, { recentTalents: [], recentJobs: [], recentProjects: [] });
     } finally { usage.requireAccess = requireAccess; }
     const empty = await models.Organization.create({ slug: 'dash-empty', name: 'Empty' });
     const role = await models.Role.create({ organization_id: empty.organization_id, role_key: 'super_admin', name: 'Super Admin', is_system: true });
     const membership = await models.OrganizationMembership.create({ organization_id: empty.organization_id, user_id: boss.user_id, membership_role: 'owner' });
     await models.HRProfile.create({ organization_id: empty.organization_id, membership_id: membership.membership_id, user_id: boss.user_id, role_id: role.role_id });
     const none = await request('/admin/dashboard', empty, {}, boss); assert.equal(none.status, 200, JSON.stringify(none.body));
-    assert.deepEqual(none.body.data.people, { total: 0, inactive: 0, active: 0, present: 0, departments: [], newest: [] });
+    { const { working_days: days, ...nobody } = none.body.data.people; assert.deepEqual(nobody, { total: 0, inactive: 0, active: 0, present: 0, departments: [], newest: [] }); assert.ok(days.every((row) => row.present === 0)); }
     assert.deepEqual(none.body.data.applications, { pending: 0, in_progress: 0, accepted: 0, rejected: 0 });
   });
   test('arrivals are marked early, on time or late from the organization\'s own start time, and an admin can correct someone else\'s', async (t) => {

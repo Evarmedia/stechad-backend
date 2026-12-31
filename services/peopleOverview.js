@@ -1,15 +1,28 @@
 const { Op } = require("sequelize");
-const { User, Department, Attendance } = require("./hrModels");
+const { User, Department, Attendance, Holiday } = require("./hrModels");
 const { HRProfile } = require("../models"); // hrModels has no HRProfile; its one query here names the organization
 const { peekTenantContext } = require("./tenantContext");
 const { ROLE_INCLUDE, directoryWhere } = require("../utils/roleUtils");
 const { getWorkforceMoment } = require("../utils/attendanceScheduler");
+const { EVERYONE_OFF } = require("../utils/punctuality");
 
 // Everyone who clocked in on the current attendance day, the Lagos day clock-ins are saved under.
 const presentToday = async () => new Set((await Attendance.findAll({
   where: { work_date: getWorkforceMoment().format("YYYY-MM-DD"), status: { [Op.notIn]: ["absent", "cancelled"] } },
   attributes: ["user_id"],
 })).map((entry) => entry.user_id));
+
+// How many of these people clocked in on each of the last ten working days: weekdays that weren't a holiday for everyone.
+async function lastWorkingDays(ids) {
+  const now = getWorkforceMoment(), days = Array.from({ length: 35 }, (_, back) => now.clone().subtract(back, "day")).filter((day) => day.isoWeekday() < 6).map((day) => day.format("YYYY-MM-DD"));
+  const since = { [Op.between]: [days.at(-1), days[0]] };
+  const [holidays, entries] = await Promise.all([
+    Holiday.findAll({ where: { ...EVERYONE_OFF, date: since }, attributes: ["date"] }),
+    Attendance.findAll({ where: { work_date: since, status: { [Op.notIn]: ["absent", "cancelled"] } }, attributes: ["user_id", "work_date"], raw: true }),
+  ]);
+  const off = new Set(holidays.map((row) => row.date));
+  return days.filter((date) => !off.has(date)).slice(0, 10).reverse().map((date) => ({ date, present: entries.filter((entry) => entry.work_date === date && ids.has(entry.user_id)).length }));
+}
 
 // The People page's directory in figures: no super admins or talents. Only active people are expected to clock in.
 async function peopleOverview() {
@@ -43,6 +56,7 @@ async function peopleOverview() {
     active: active.length,
     present: rows.reduce((sum, row) => sum + row.present, 0),
     departments: rows,
+    working_days: await lastWorkingDays(new Set(people.map((person) => person.user_id))),
     newest: active.slice(0, 4).map((person) => ({
       id: person.user_id,
       name: `${person.first_name || ""} ${person.last_name || ""}`.trim() || person.email,

@@ -767,7 +767,7 @@ paths:
     get:
       tags: [Staff]
       summary: Get attendance history and monthly summary
-      description: Available to authenticated workforce roles, including Managers. Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets. Each entry has punctuality (early, on_time, late, or null on weekends, holidays and cancelled days) beside its status (Present, Completed, Absent, Cancelled). With month, returns that calendar month instead, with holidays, the caller's pending and approved leave (both also include what is still to come), first (the first day ever recorded), workday (start and lateAfterMinutes), type (standard or interval) and stats, the month's figures as on the admin's record page. The summary's clock says how today is recorded, with type, intervalMinutes, workEnd, warnMinutes, agreed, dayEnded and now (the server's time). On Interval check-in days an entry has sessions, endsWith and workedSeconds (docs/attendance.md).
+      description: Available to everyone who clocks in, which leaves out super admins and talents (403). Reconciles stale open sessions, then returns up to 60 attendance entries and the current-month summary used by attendance dashboards and widgets. Each entry has punctuality (early, on_time, late, or null on weekends, holidays and cancelled days) beside its status (Present, Completed, Absent, Cancelled). With month, returns that calendar month instead, with holidays, the caller's pending and approved leave (both also include what is still to come), first (the first day ever recorded), workday (start and lateAfterMinutes), type (standard or interval) and stats, the month's figures as on the admin's record page. The summary's clock says how today is recorded, with type, intervalMinutes, workEnd, warnMinutes, agreed, dayEnded and now (the server's time). On Interval check-in days an entry has sessions, endsWith and workedSeconds (docs/attendance.md).
       parameters:
         - { in: query, name: month, required: false, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: 2026-12 } }
       responses:
@@ -776,11 +776,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Success' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /staff/attendance/clock-in:
     post:
       tags: [Staff]
       summary: Clock in for the current workforce day
-      description: Creates today's attendance entry for the authenticated workforce user and marks the arrival early, on_time or late against the organization's WORK_START_TIME and LATE_AFTER_MINUTES settings; weekends and holidays get no mark. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the Manager dashboard clock widget.
+      description: Creates today's attendance entry for the authenticated workforce user and marks the arrival early, on_time or late against the organization's WORK_START_TIME and LATE_AFTER_MINUTES settings; weekends and holidays get no mark. Coordinates are stored only when location sharing has been enabled. This endpoint also powers the clock on the staff, Manager and admin dashboards. Super admins and talents get 403.
       requestBody:
         required: false
         content:
@@ -795,6 +796,7 @@ paths:
       responses:
         '201': { description: "Clock-in recorded successfully. Under Interval check-in also for clocking back in on the same day." }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "Attendance was already started or the attendance day is closed. Under Interval check-in, code is LOCATION_REQUIRED, AGREEMENT_REQUIRED, DAY_ENDED or ALREADY_CLOCKED_IN." }
   /staff/attendance/still-working:
     post:
@@ -808,6 +810,7 @@ paths:
             schema: { $ref: '#/components/schemas/CoordinatesRequest' }
       responses:
         '200': { description: The day's entry with its new end. }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "code is CLOCKED_OUT, TOO_EARLY or LOCATION_REQUIRED." }
   /staff/attendance/{attendance_id}/trail:
     get:
@@ -818,6 +821,7 @@ paths:
         - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
       responses:
         '200': { description: "places, stops, kept_days and expired." }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /staff/attendance/{attendance_id}/map:
     get:
@@ -827,13 +831,14 @@ paths:
         - { in: path, name: attendance_id, required: true, schema: { type: string, format: uuid } }
       responses:
         '200': { description: A PNG drawn by Geoapify. }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '502': { description: Geoapify did not answer. }
   /staff/attendance/clock-out:
     post:
       tags: [Staff]
       summary: Clock out and submit the daily work summary
-      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. Under Interval check-in, when the interval has just ended by itself only the work log is saved. This endpoint also powers the Manager dashboard clock widget.
+      description: Closes today's active attendance entry for the authenticated workforce user. A non-empty work log is required. Under Interval check-in, when the interval has just ended by itself only the work log is saved. This endpoint also powers the clock on the staff, Manager and admin dashboards. Super admins and talents get 403.
       requestBody:
         required: true
         content:
@@ -842,6 +847,7 @@ paths:
       responses:
         '200': { description: Clock-out recorded successfully. }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: The session is already closed or was marked absent. }
   /staff/attendance/ai/summary:
@@ -860,7 +866,7 @@ paths:
       responses:
         '200': { description: "`{ text }`, the improved summary." }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { description: "The plan has no AI, or the organization turned it off." }
+        '403': { description: "The plan has no AI, the organization turned it off, or the caller is a super admin or talent, who don't clock in." }
         '409': { description: "The organization's AI requests for this period are used up (AI_QUOTA_EXHAUSTED, with retry_at)." }
         '502': { description: The answer could not be used. }
         '503': { description: AI is paused or unavailable. }

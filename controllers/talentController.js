@@ -5,10 +5,11 @@ const {
   Job,
   Application,
   Project,
-  Interview,
+  Invoice,
   ProjectManager,
 } = require("../services/hrModels");
-const { Op } = require("sequelize");
+const { ifInPlan, applicationFigures, upcomingInterviews, runningProjects } = require("../services/dashboards");
+const { getWorkforceMoment } = require("../utils/attendanceScheduler");
 const { uploadToGCP, deleteFromGCP } = require("../middleware/upload");
 const { getV4ReadSignedUrl } = require("../config/gcpStorage");
 const { toInt, toTextArray, toBool } = require("../utils/helpers");
@@ -356,103 +357,37 @@ const getTalents = async (req, res) => {
 // Get talent dashboard
 const getDashboard = async (req, res) => {
   try {
-    /* ===============================
-       GET TALENT PROFILE
-       =============================== */
-    const talent = await Talent.findOne({
-      where: { user_id: req.user.user_id },
-      include: [{ model: User, as: "user" }],
-    });
+    const { user_id } = req.user;
+    const talent = await Talent.findOne({ where: { user_id }, include: [{ model: User, as: "user" }] });
+    if (!talent) return res.status(404).json({ success: false, message: "Your profile was not found" });
+    const { talent_id, user } = talent;
+    const recruitment = async () => {
+      const [figures, latest, interviews] = await Promise.all([
+        applicationFigures({ talent_id }, "month", 6),
+        Application.findAll({ where: { talent_id }, order: [["created_at", "DESC"]], limit: 5 }),
+        upcomingInterviews({ candidate_id: talent_id }),
+      ]);
+      return { applications: { ...figures, latest: latest.map((row) => ({ id: row.applications_id, job_title: row.job_title, status: row.status, at: row.created_at })) }, interviews };
+    };
+    const [recruiting, projects, invoices] = await Promise.all([
+      ifInPlan(recruitment()),
+      ifInPlan(Project.findAll({ include: [{ model: Talent, as: "talents", attributes: [], required: true, where: { talent_id }, through: { attributes: [] } }] }).then(runningProjects)),
+      Invoice.findAll({ where: { submitted_by: user_id }, attributes: ["currency", "amount", "status"] }),
+    ]);
+    const invoicesIn = (...statuses) => invoices.filter((row) => statuses.includes(row.status)), paid = new Map();
+    for (const { currency, amount } of invoicesIn("paid")) paid.set(currency, (paid.get(currency) || 0) + Number(amount)); // amounts in different currencies are never added together
+    // What a recruiter looks for and this profile doesn't have yet. All of it is filled in on the profile page.
+    const missing = [["CV", talent.cv_object_name], ["Skills", talent.specialization?.length], ["Years of experience", talent.years_of_experience !== null], ["Photo", user?.avatar_object_name], ["Phone number", user?.phone_number]].filter(([, there]) => !there).map(([name]) => name);
 
-    if (!talent) {
-      return res.status(404).json({
-        success: false,
-        message: "Your profile was not found",
-      });
-    }
-
-    /* ===============================
-       APPLICATION STATS
-       =============================== */
-    const totalApplicationsCount = await Application.count({
-      where: { talent_id: talent.talent_id },
-    });
-
-    const recentApplications = await Application.findAll({
-      where: { talent_id: talent.talent_id },
-      include: [{ model: Job, as: "job" }],
-      limit: 5,
-      order: [["created_at", "DESC"]],
-    });
-
-    const recentApplicationsCount = recentApplications.length;
-
-    /* ===============================
-       PROJECT STATS (M2M FIX)
-       =============================== */
-    const allProjects = await Project.findAll({
-      include: [{ model: Talent, as: 'talents', attributes: [], required: true, where: { talent_id: talent.talent_id }, through: { attributes: [] } }],
-    });
-
-    const activeProjects = allProjects.filter((p) =>
-      ["planning", "in_progress"].includes(p.status)
-    );
-
-    const completedProjectsCount = allProjects.filter(
-      (p) => p.status === "completed"
-    ).length;
-
-    const totalProjectsCount = allProjects.length;
-    const activeProjectsCount = activeProjects.length;
-
-    /* ===============================
-       INTERVIEW STATS
-       =============================== */
-    const interviewCount = await Interview.count({
-      where: { candidate_id: talent.talent_id },
-    });
-
-    const scheduledInterviewCount = await Interview.count({
-      where: {
-        candidate_id: talent.talent_id,
-        status: "scheduled",
-      },
-    });
-
-    /* ===============================
-       FORMAT USER
-       =============================== */
-    const formattedUser = await formatUserResponse(talent.user);
-
-    /* ===============================
-       RESPONSE
-       =============================== */
-    return res.json({
-      success: true,
-      data: {
-        user: formattedUser,
-        talent,
-        statistics: {
-          totalApplicationsCount,
-          recentApplicationsCount,
-          interviewCount,
-          scheduledInterviewCount,
-          totalProjectsCount,
-          activeProjectsCount,
-          completedProjectsCount,
-        },
-        recentApplications,
-        activeProjects,
-      },
-    });
+    return res.json({ success: true, data: {
+      user: { name: `${user?.first_name || ""} ${user?.last_name || ""}`.trim() || req.user.email, today: getWorkforceMoment().format("YYYY-MM-DD") },
+      recruitment: recruiting, projects,
+      invoices: { paid: [...paid].map(([currency, amount]) => ({ currency, amount })), waiting: invoicesIn("pending", "approved", "accounts_approved").length, disputed: invoicesIn("disputed").length },
+      profile: { skills: talent.specialization || [], availability: talent.availability, missing },
+    } });
   } catch (error) {
     console.error("Talent dashboard error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get dashboard data",
-      error: error.message,
-    });
+    return res.status(500).json({ success: false, message: "Failed to get dashboard data", error: error.message });
   }
 };
 
