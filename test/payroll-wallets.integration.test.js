@@ -242,10 +242,11 @@ else {
 
   test('bad values are refused and never repeated', async () => {
     const officer = as(people.officer, org), { revision } = await ok(officer.view());
-    const today = new Date(), young = `${today.getUTCFullYear() - 18}-12-31`;
+    // Turns 18 in two days, not one, so a run that crosses midnight still sends someone too young.
+    const soon = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10), young = `${soon.slice(0, 4) - 18}${soon.slice(4)}`;
     const wrong = [
       ...[{ legal_name: 'x'.repeat(201) }, { legal_name: 7 }, { legal_name: undefined }, { rc_number: 'RC_1' }, { rc_number: '1'.repeat(21) }, { tin: '1234567' }, { tin: 'ABCDEFGHI' }, { address: 'x'.repeat(501) }, { expected_payroll_minor: 0 }, { expected_payroll_minor: 1.5 }, { expected_payroll_minor: '100' }, { expected_payroll_minor: 1000000000001 }].map((change) => ({ company: company(change) })),
-      ...[{ first_name: 'x'.repeat(101) }, { phone: '0801234567' }, { phone: '+2348012345678' }, { email: 'nobody' }, { date_of_birth: '1985-02-30' }, { date_of_birth: '31/01/1985' }, { date_of_birth: young === today.toISOString().slice(0, 10) ? '2020-01-01' : young }, { bvn: '2221234567' }, { bvn: 22212345678 }, { nin: '3339876543a' }, { consent: 'yes' }].map((change) => ({ director: chief(change) })),
+      ...[{ first_name: 'x'.repeat(101) }, { phone: '0801234567' }, { phone: '+2348012345678' }, { email: 'nobody' }, { date_of_birth: '1985-02-30' }, { date_of_birth: '31/01/1985' }, { date_of_birth: young }, { bvn: '2221234567' }, { bvn: 22212345678 }, { nin: '3339876543a' }, { consent: 'yes' }].map((change) => ({ director: chief(change) })),
       { company: null }, { director: 'x' },
       // Characters the database can't store, or that don't belong in a name.
       ...['Kora\u0000Ltd', 'Kora\ud800', 'Kora\u0007', 'Kora\nLtd'].map((legal_name) => ({ company: company({ legal_name }) })), { company: company({ address: '1 Marina\u0000' }) }, { director: chief({ email: 'a\u0000@kora.example.test' }) }, { director: chief({ last_name: '\udc00' }) },
