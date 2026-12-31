@@ -277,50 +277,12 @@ router.post('/ai/cv', authorize('talent'), require('../services/ai/document').si
  * @swagger
  * /talents/dashboard:
  *   get:
- *     summary: Get talent dashboard data with statistics and recent activities
+ *     summary: The talent's own dashboard
+ *     description: Applications by stage and by month with the latest five, upcoming interviews, running projects, invoice totals per currency, and what their profile still misses. `recruitment` and `projects` are null when the plan leaves them out.
  *     tags: [Talents]
  *     responses:
- *       200:
- *         description: Dashboard data retrieved successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: true
- *                 data:
- *                   type: object
- *                   properties:
- *                     talent:
- *                       $ref: '#/components/schemas/Talent'
- *                     statistics:
- *                       type: object
- *                       properties:
- *                         totalApplications:
- *                           type: integer
- *                           example: 25
- *                         activeProjects:
- *                           type: integer
- *                           example: 3
- *                         completedProjects:
- *                           type: integer
- *                           example: 12
- *                         rating:
- *                           type: number
- *                           format: decimal
- *                           example: 4.5
- *                     recentApplications:
- *                       type: array
- *                       items:
- *                         $ref: '#/components/schemas/Application'
- *       500:
- *         description: Failed to get dashboard data
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
+ *       200: { description: "{ user, recruitment, projects, invoices, profile }" }
+ *       404: { description: No talent profile in this organization. }
  */
 router.get('/dashboard', authorize('talent'), getDashboard);
 

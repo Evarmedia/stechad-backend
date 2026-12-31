@@ -6,7 +6,7 @@ const { Op } = require('sequelize');
 const { getWorkforceMoment } = require('../../utils/attendanceScheduler');
 const { hasHRCapability } = require('../../utils/permissions');
 const { workedSeconds } = require('../intervalAttendance');
-const { isSuperAdmin } = require('../../utils/personalWorkforce');
+const { tracksAttendance } = require('../../utils/personalWorkforce');
 
 const RULES = { late: 3, forgotten: 2, shortHours: 4, longHours: 12 };
 const ORGANIZATION_TOP = 10, TEAM_MAX = 50, SUMMARY_BUDGET = 6000; // the AI reads at most 8000 characters per result
@@ -68,7 +68,7 @@ async function reachable(actor) {
 async function pick(actor, person) {
   const wanted = String(person || '').trim().toLowerCase();
   if (!wanted || ['me', 'myself', 'i', 'mine', fullName(actor).toLowerCase()].includes(wanted)) {
-    if (isSuperAdmin(actor)) throw fail('You don\'t track attendance in this organization.');
+    if (!tracksAttendance(actor)) throw fail('You don\'t track attendance in this organization.');
     return { id: actor.user_id, name: fullName(actor), self: true };
   }
   const { people } = await reachable(actor);

@@ -57,11 +57,7 @@ const sanitizeKpiCriteria = (criteria) => {
     });
 };
 
-// Recruitment and projects can be outside the plan. The rest of the dashboard still loads without them.
-const ifInPlan = (query, otherwise = null) => query.catch((error) => {
-  if (error.code === "FEATURE_NOT_ENTITLED") return otherwise;
-  throw error;
-});
+const { ifInPlan, applicationFigures } = require("../services/dashboards");
 
 // Get admin dashboard overview
 const getDashboard = async (req, res) => {
@@ -125,22 +121,17 @@ const getDashboard = async (req, res) => {
       where: { created_at: { [Op.gte]: thirtyDaysAgo } },
     }));
 
-    const [openJobs, newApplicationsThisMonth, byStatus, people] = await Promise.all([
+    const [openJobs, newApplicationsThisMonth, received, people] = await Promise.all([
       ifInPlan(Job.count({ where: { status: "active" } })),
       ifInPlan(Application.count({ where: { created_at: { [Op.gte]: thirtyDaysAgo } } })),
-      ifInPlan(Application.count({ group: ["status"] })),
+      ifInPlan(applicationFigures({}, "week", 8)),
       peopleOverview(),
     ]);
-    const applicationsIn = (...statuses) => byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + Number(row.count), 0);
 
     const dashboardData = {
       people,
-      applications: byStatus && {
-        pending: applicationsIn("pending"),
-        in_progress: applicationsIn("reviewed", "shortlisted"),
-        accepted: applicationsIn("accepted"),
-        rejected: applicationsIn("rejected"),
-      },
+      applications: received && received.stages,
+      applicationsByWeek: received && received.over_time,
       statistics: {
         totalUsers,
         softDeletedUsers,

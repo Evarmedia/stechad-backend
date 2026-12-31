@@ -10,7 +10,7 @@ const { getWorkforceMoment } = require('../utils/attendanceScheduler');
 const { workday } = require('../utils/punctuality');
 const { recordAudit } = require('../utils/audit');
 const { ROLE_INCLUDE, personalFeaturePath } = require('../utils/roleUtils');
-const { isSuperAdmin } = require('../utils/personalWorkforce');
+const { tracksAttendance } = require('../utils/personalWorkforce');
 
 const KEY = 'ATTENDANCE_PLAN';
 const STANDARD = Object.freeze({ type: 'standard', interval_minutes: 180, work_end: '17:00' });
@@ -50,7 +50,7 @@ const read = async () => view(await saved());
 // Everyone who clocks in hears about a change, or that it was called off.
 async function tellEveryone(title, message, transaction) {
   const { organizationId } = peekTenantContext();
-  const people = (await User.findAll({ where: { is_active: true }, attributes: ['user_id', 'role_id'], include: [ROLE_INCLUDE], transaction })).filter((user) => !isSuperAdmin(user) && user.role?.role_key !== 'talent');
+  const people = (await User.findAll({ where: { is_active: true }, attributes: ['user_id', 'role_id'], include: [ROLE_INCLUDE], transaction })).filter((user) => tracksAttendance(user));
   await models.Notification.bulkCreate(people.map((user) => ({ organization_id: organizationId, user_id: user.user_id, title, message, type: 'info', action_url: personalFeaturePath(user, 'attendance'), metadata: { type: 'attendance_type' } })), { transaction });
 }
 

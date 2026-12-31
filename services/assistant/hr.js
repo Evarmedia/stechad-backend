@@ -9,7 +9,7 @@
 const moment = require('moment');
 const workforce = require('../workforceActions');
 const { hasPermission, hasHRCapability } = require('../../utils/permissions');
-const { isSuperAdmin } = require('../../utils/personalWorkforce');
+const { tracksAttendance } = require('../../utils/personalWorkforce');
 
 const none = { type: 'object', additionalProperties: false, properties: {} };
 const recent = (rows, count) => rows.slice(0, count);
@@ -61,7 +61,7 @@ const actions = [
     name: 'my_attendance', label: 'your attendance',
     description: 'The person\'s attendance: today\'s status, this month\'s summary and their last 7 days (clock-in and clock-out times, arrival early, on_time or late, hours worked, work summary).',
     input: none, suggestion: 'Am I clocked in?',
-    allowed: async (actor) => !isSuperAdmin(actor), // as the attendance routes
+    allowed: async (actor) => tracksAttendance(actor), // as the attendance routes
     run: async (actor) => {
       const { entries, summary } = await workforce.attendance(actor);
       const day = ({ date, clockIn, clockOut, status, punctuality, workedDuration, workLog, sessions }) => ({ date, clockIn, clockOut, status, arrival: punctuality, workedDuration, workLog, ...(sessions && { sessions: sessions.length }) });
@@ -73,7 +73,7 @@ const actions = [
     description: 'Checks attendance in a month against fixed rules: late (marked late against the organization\'s start time) on 3 or more days, 2 or more automatic or forgotten clock-outs, absences (weekdays with no record that are not a holiday or approved leave), days under 4 or over 12 hours, and work on weekends or holidays (a note, not a problem). Leave person empty for the person themselves, or give a name; set everyone to true for their direct reports, or for HR admins the people with the most flags in the organization. month is YYYY-MM, default this month. Explain only what is flagged, plainly and in order of importance; never judge, guess reasons or rate the person.',
     input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, everyone: { type: 'boolean' }, month: { type: 'string', description: 'YYYY-MM' } } },
     suggestion: 'Anything unusual in my attendance this month?',
-    allowed: async (actor) => !isSuperAdmin(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']), // who may be checked is decided per person inside (Q3)
+    allowed: async (actor) => tracksAttendance(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']), // who may be checked is decided per person inside (Q3)
     run: async (actor, input) => ({ data: await require('./attendance').check(actor, input) }),
   },
   {
@@ -81,14 +81,14 @@ const actions = [
     description: 'A month of the daily work summaries written at clock-out, for a recap (default last month; month is YYYY-MM). Leave person empty for the person themselves, or give the name of a direct report (HR admins: anyone). Write: days worked and total hours, then 3 to 5 bullets of the main work and themes, then the days with no work summary. Neutral and factual; never rate or judge performance. Use the third person about someone else.',
     input: { type: 'object', additionalProperties: false, properties: { person: { type: 'string' }, month: { type: 'string', description: 'YYYY-MM' } } },
     suggestion: 'Summarise my work last month',
-    allowed: async (actor) => !isSuperAdmin(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']),
+    allowed: async (actor) => tracksAttendance(actor) || await hasHRCapability(actor, 'hr.admin', ['admin', 'super_admin']),
     run: async (actor, input) => ({ data: await require('./attendance').summaries(actor, input) }),
   },
   {
     name: 'email_work_report', label: 'emailing your work report',
     description: 'Changes: drafts the person\'s own monthly work report from their work summaries and shows a Confirm card to email it as a PDF to their line manager, or to an address they give (the manager is then copied); they are always copied. month is YYYY-MM, default last month. Put any work context the person gave in this conversation (projects, results, things the summaries miss) in notes, in their words; never add your own. to_email only when they give an address. To change the wording, call it again with their request added to notes.',
     input: { type: 'object', additionalProperties: false, properties: { month: { type: 'string', description: 'YYYY-MM' }, notes: { type: 'string', maxLength: 2000 }, to_email: { type: 'string' } } },
-    allowed: async (actor) => !isSuperAdmin(actor),
+    allowed: async (actor) => tracksAttendance(actor),
     propose: (actor, input, ctx) => require('../workReport').draft(actor, input, ctx),
   },
   {
@@ -159,7 +159,7 @@ const actions = [
     name: 'clock_in', label: 'clocking in',
     description: 'Changes: clocks the person in for today. Shows them a Confirm card; nothing happens until they confirm.',
     input: none,
-    allowed: async (actor) => !isSuperAdmin(actor), // as the clock-in route
+    allowed: async (actor) => tracksAttendance(actor), // as the clock-in route
     propose: async (actor) => {
       const { today: entry, clock } = await today(actor), back = Boolean(entry?.sessions && !entry.isOpen);
       if (entry?.clockIn && !back) throw fail(entry.isOpen ? 'The person is already clocked in.' : 'The person has already clocked in today.');
@@ -171,7 +171,7 @@ const actions = [
     name: 'clock_out', label: 'clocking out',
     description: 'Changes: clocks the person out for today with their work summary, which is required: if they have not said what they worked on today, ask them first and use their own words. Shows a Confirm card.',
     input: { type: 'object', additionalProperties: false, required: ['work_summary'], properties: { work_summary: { type: 'string', minLength: 1, maxLength: 2000 } } },
-    allowed: async (actor) => !isSuperAdmin(actor),
+    allowed: async (actor) => tracksAttendance(actor),
     propose: async (actor, { work_summary }) => {
       const said = work_summary.trim();
       if (!said) throw fail('A work summary is required: ask the person what they worked on today.');

@@ -131,36 +131,43 @@ const getExpenseTotals = async (userId) => {
   return rows.map((row) => ({ currency: row.currency, claims: Number(row.claims), amount: Number(row.amount), approved: Number(row.approved) }));
 };
 
+// A person's own week and requests, on the staff and manager dashboards.
+const personalWork = async (user) => {
+  const monday = getWorkforceMoment().startOf("isoWeek"), own = { user_id: user.user_id };
+  const [attendance, leaveRows, leaveThisWeek, expenseRows, holidays] = await Promise.all([
+    getAttendanceData(user.user_id),
+    LeaveRequest.findAll({ where: own, order: [["created_at", "DESC"]], limit: 5 }),
+    LeaveRequest.findAll({ // may have been asked for long before the latest five
+      where: { ...own, status: "approved", start_date: { [Op.lte]: monday.clone().add(6, "days").format("YYYY-MM-DD") }, end_date: { [Op.gte]: monday.format("YYYY-MM-DD") } },
+    }),
+    ExpenseClaim.findAll({ where: own, order: [["created_at", "DESC"]], limit: 5 }),
+    Holiday.findAll({
+      where: { date: { [Op.gte]: monday.format("YYYY-MM-DD") } }, // from Monday, for "This week"
+      order: [["date", "ASC"]],
+      limit: 10,
+    }),
+  ]);
+  return {
+    attendance: attendance.entries.slice(0, 7), // enough for the whole of this week
+    attendanceSummary: attendance.summary,
+    leave: [...leaveRows, ...leaveThisWeek.filter((each) => !leaveRows.some((row) => row.leave_request_id === each.leave_request_id))].map(formatLeave),
+    expenses: await Promise.all(expenseRows.map(formatExpense)),
+    holidays,
+  };
+};
+
 const getDashboard = async (req, res) => {
   try {
     const roleKey = getRoleKey(req.user);
-    const monday = getWorkforceMoment().startOf("isoWeek");
     const [
-      attendance,
-      leaveRows,
-      leaveThisWeek,
-      expenseRows,
+      own,
       invoiceRows,
       kpis,
-      holidays,
       permissions,
       leaveBalance,
       expenseTotals,
     ] = await Promise.all([
-      getAttendanceData(req.user.user_id),
-      LeaveRequest.findAll({
-        where: { user_id: req.user.user_id },
-        order: [["created_at", "DESC"]],
-        limit: 5,
-      }),
-      LeaveRequest.findAll({ // may have been asked for long before the latest five
-        where: { user_id: req.user.user_id, status: "approved", start_date: { [Op.lte]: monday.clone().add(6, "days").format("YYYY-MM-DD") }, end_date: { [Op.gte]: monday.format("YYYY-MM-DD") } },
-      }),
-      ExpenseClaim.findAll({
-        where: { user_id: req.user.user_id },
-        order: [["created_at", "DESC"]],
-        limit: 5,
-      }),
+      personalWork(req.user),
       Invoice.findAll({
         where: { submitted_by: req.user.user_id },
         order: [["created_at", "DESC"]],
@@ -181,17 +188,11 @@ const getDashboard = async (req, res) => {
         ],
         order: [["created_at", "DESC"]],
       }),
-      Holiday.findAll({
-        where: { date: { [Op.gte]: monday.format("YYYY-MM-DD") } }, // from Monday, for "This week"
-        order: [["date", "ASC"]],
-        limit: 10,
-      }),
       RolePermission.findAll({ order: [["name", "ASC"]] }),
       getLeaveBalance(req.user),
       getExpenseTotals(req.user.user_id),
     ]);
     const effective = await require("../utils/permissions").effectivePermissions(req.user);
-    const expenses = await Promise.all(expenseRows.map(formatExpense));
     const scoredKpis = kpis
       .map((kpi) => kpi.appraisals?.[0]?.overall_score)
       .filter((score) => score !== undefined && score !== null)
@@ -206,19 +207,15 @@ const getDashboard = async (req, res) => {
       success: true,
       data: {
         summary: {
-          attendance: `${attendance.summary.attendanceRate}%`,
+          attendance: `${own.attendanceSummary.attendanceRate}%`,
           leaveBalance: `${leaveBalance.remaining} days`,
           expenseTotals,
           kpiScore: kpiScore === null ? "Not scored" : `${kpiScore}%`,
         },
-        attendance: attendance.entries.slice(0, 7), // enough for the whole of this week
-        attendanceSummary: attendance.summary,
-        leave: [...leaveRows, ...leaveThisWeek.filter((each) => !leaveRows.some((row) => row.leave_request_id === each.leave_request_id))].map(formatLeave),
+        ...own,
         leaveBalance,
-        expenses,
         invoices: invoiceRows.map(formatInvoice),
         kpis: kpis.map(formatKpi),
-        holidays,
         permissions: permissions.map((permission) => ({
           key: permission.permission_key,
           name: permission.name,
@@ -899,6 +896,7 @@ const updateLiveLocation = async (req, res) => {
 };
 
 module.exports = {
+  personalWork,
   getDashboard,
   getApprovalQueue,
   getDisputedInvoices,
