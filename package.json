@@ -31,9 +31,9 @@
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
-    "multer": "^1.4.5-lts.1",
+    "multer": "^2.5.0",
     "node-mailjet": "^6.0.11",
-    "nodemailer": "^6.9.8",
+    "nodemailer": "^11.4.1",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "pdfkit": "^0.15.2",
@@ -41,15 +41,31 @@
     "pg-hstore": "^2.3.4",
     "sequelize": "^6.35.2",
     "socket.io": "^4.8.1",
-    "sqlite3": "^5.1.6",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",
-    "umzug": "^2.3.0"
+    "umzug": "^2.3.0",
+    "uuid": "^11.1.1"
   },
   "devDependencies": {
     "nodemon": "^3.0.2",
     "sequelize-cli": "^6.6.3",
     "socket.io-client": "^4.8.4"
   },
-  "packageManager": "npm@11.6.1"
+  "packageManager": "npm@11.6.1",
+  "overrides": {
+    "uuid": "$uuid",
+    "unzipper": "^0.12.5",
+    "archiver-utils@^5": {
+      "glob": "^15.0.21"
+    },
+    "swagger-jsdoc": {
+      "glob": "^15.0.21"
+    },
+    "js-beautify": {
+      "glob": "^15.0.21",
+      "editorconfig": {
+        "minimatch": "^11.0.33"
+      }
+    }
+  }
 }
