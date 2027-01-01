@@ -724,15 +724,15 @@ else {
       assert.equal((await request(base(id) + '/products/hr/trial', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, id)).status, 200);
       const soon = new Date(Date.now() + 2.5 * 86400000);
       await m.BillingSubscription.update({ trial_end: soon, period_end: soon }, { where: { organization_id: id } });
-      const mails = () => invitationMessages.filter(mail => mail.replacements?.organization === 'Keep &lt;b&gt;Co&lt;/b&gt;');
+      const mails = () => invitationMessages.filter(mail => mail.replacements?.organization === 'Keep <b>Co</b>');
       const runner = require('../services/billing/renewals');
       await runner.run(); await runner.run();
       assert.equal(mails().length, 1, 'a reminder is sent once however often the runner runs');
       const reminder = mails()[0];
       assert.equal(reminder.subject, 'Your Fixture Professional trial ends in 3 days');
       assert.deepEqual([...reminder.to].sort(), [owner.email, trialist.email].sort());
-      assert.equal(reminder.replacements.cta_url, `http://127.0.0.1:8080/organization/billing?organization=${id}&amp;keep=1`);
-      assert.match(reminder.replacements.message, /Keep &lt;b&gt;Co&lt;\/b&gt; ends on/);
+      assert.equal(reminder.replacements.cta_url, `http://127.0.0.1:8080/organization/billing?organization=${id}&keep=1`);
+      assert.match(reminder.replacements.message, /Keep <b>Co<\/b> ends on/);
       // Keeping the plan: the quote and the paid period both run to a month after the trial's end.
       const quoted = await request(base(id) + '/products/hr/quote', { plan_id: plan.plan_id, seats: 5 }, 'POST', trialist, id);
       const until = require('../services/billing/domain').monthAfter(soon);

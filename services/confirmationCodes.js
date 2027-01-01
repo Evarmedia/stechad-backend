@@ -5,7 +5,6 @@
 const { createHmac, randomInt, timingSafeEqual } = require('node:crypto');
 const path = require('node:path');
 const { Op } = require('sequelize');
-const escapeHtml = require('../utils/escapeHtml');
 
 const LIFETIME_MS = 10 * 60 * 1000;
 const RESEND_MS = 60 * 1000;
@@ -52,7 +51,7 @@ async function send({ user, code, heading, message, subject }) {
   await require('../utils/sendEmail')({
     to: user.email, subject,
     htmlFilePath: path.join(__dirname, '..', 'templates', 'confirmationCode.html'),
-    replacements: { heading: escapeHtml(heading), firstName: escapeHtml(user.first_name || 'there'), message: escapeHtml(message), code },
+    replacements: { heading, firstName: user.first_name || 'there', message, code },
   });
 }
 

@@ -10,7 +10,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LOG = path.join(__dirname, '..', 'ai-privacy-email.sent.txt');
-const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const list = (names) => names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 // rows: { email, first_name, organization } per active owner membership → one recipient per address,
@@ -45,7 +44,7 @@ async function main() {
     if (!send) { console.log(`would email ${person.email}: ${list(person.organizations)}`); continue; }
     await require('../utils/sendEmail')({
       to: person.email, subject: 'AI features are coming to Stechad', htmlFilePath: path.join(__dirname, '../templates/aiPrivacyUpdate.html'),
-      replacements: { first_name: escape(person.first_name), organizations: escape(list(person.organizations)), privacy_url: escape(privacy) },
+      replacements: { first_name: person.first_name, organizations: list(person.organizations), privacy_url: privacy },
     });
     fs.appendFileSync(LOG, `${person.email}\n`);
     console.log(`emailed ${person.email}`);

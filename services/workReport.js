@@ -145,7 +145,6 @@ function pdf({ organization, me, when, report }) {
   });
 }
 
-const escape = (value) => String(value).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 async function build(actor, body = {}, organizationId) {
   const report = clean(body.report);
   const { when } = await monthOf(actor, body.month);
@@ -166,7 +165,7 @@ async function send(actor, body, organizationId) {
   await require('../utils/sendEmail')({
     to: recipients.to.email, cc: recipients.cc.map((entry) => entry.email), replyTo: recipients.me.email, fromName: `${recipients.me.name} via Stechad`,
     subject: subjectFor(recipients.me, when), htmlFilePath: require('node:path').join(__dirname, '../templates/workReport.html'),
-    replacements: { name: escape(recipients.me.name), month: escape(`${when.label}${when.soFar ? ' (so far)' : ''}`) },
+    replacements: { name: recipients.me.name, month: `${when.label}${when.soFar ? ' (so far)' : ''}` },
     attachments: [{ filename, content: file, contentType: 'application/pdf' }],
   });
   await require('../utils/audit').recordAudit({ action: AUDIT_ACTION, target_type: 'User', target_id: actor.user_id, actor, organizationId, changes: { month: when.month, to: recipients.to.email, cc: recipients.cc.map((entry) => entry.email) } });

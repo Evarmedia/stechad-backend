@@ -2,7 +2,6 @@
 // one that fails never undoes it. They never carry BVN, NIN, dates of birth or account numbers.
 const path = require('node:path');
 const { Op } = require('sequelize');
-const escapeHtml = require('../../utils/escapeHtml');
 const { afterCommit } = require('../../utils/events');
 
 const models = () => require('../../models');
@@ -16,7 +15,7 @@ const hideNumbers = (text) => text.replace(/\d(?:[\s.,/_–—-]{0,5}\d){9,}/g, 
 async function email(user, organizationName, { subject, heading, message, detail }, link) {
   await require('../../utils/sendEmail')({
     to: user.email, subject, htmlFilePath: path.join(__dirname, '..', '..', 'templates', 'organizationStatus.html'),
-    replacements: { heading, firstName: escapeHtml(user.first_name || 'there'), message: escapeHtml(message), detail: escapeHtml(detail), link: escapeHtml(`${require('../talentPreview').appOrigin() || ''}${link}`), organization: escapeHtml(organizationName) },
+    replacements: { heading, firstName: user.first_name || 'there', message, detail, link: `${require('../talentPreview').appOrigin() || ''}${link}`, organization: organizationName },
   }).catch((error) => console.error('Payroll email failed:', error.message));
 }
 

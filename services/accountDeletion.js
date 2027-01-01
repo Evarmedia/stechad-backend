@@ -7,7 +7,6 @@
 const path = require('node:path');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
-const escapeHtml = require('../utils/escapeHtml');
 const { runWithoutTenant } = require('./tenantContext');
 
 const PURGE_DAYS = 30;
@@ -152,7 +151,7 @@ async function notify(row, change) {
   await require('../utils/sendEmail')({
     to: row.email, subject: copy.subject,
     htmlFilePath: path.join(__dirname, '..', 'templates', 'accountStatus.html'),
-    replacements: { heading: copy.heading, firstName: escapeHtml(row.first_name || 'there'), message: escapeHtml(copy.message), detail: escapeHtml(copy.detail), link: escapeHtml(origin || '/') },
+    replacements: { heading: copy.heading, firstName: row.first_name || 'there', message: copy.message, detail: copy.detail, link: origin || '/' },
   }).catch((error) => console.error('Account status email failed:', error.message));
 }
 
