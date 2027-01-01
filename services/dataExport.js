@@ -6,7 +6,6 @@ const path = require('node:path');
 const { finished } = require('node:stream/promises');
 const { Op, QueryTypes } = require('sequelize');
 const { isUUID, runWithoutTenant } = require('./tenantContext');
-const escapeHtml = require('../utils/escapeHtml');
 
 const DAY = 24 * 60 * 60 * 1000;
 const LINK_DAYS = 7;
@@ -343,7 +342,7 @@ async function deliver(row, title) {
       to: user.email,
       subject: organization ? `${organization.name}'s data export is ready` : 'Your data export is ready',
       htmlFilePath: path.join(__dirname, '..', 'templates', 'dataExportReady.html'),
-      replacements: { firstName: escapeHtml(user.first_name || 'there'), title: escapeHtml(title), link: escapeHtml(`${origin}${page}`), expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
+      replacements: { firstName: user.first_name || 'there', title, link: `${origin}${page}`, expiresOn, place: organization ? 'Organization settings' : 'Account settings' },
     }).catch((error) => console.error('Data export email failed:', error.message));
   }
 }

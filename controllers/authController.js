@@ -48,7 +48,12 @@ passport.use(
         if (!user) return done(null, { newGoogleIdentity: { email, first_name, last_name } });
 
         await sequelize.transaction(async (transaction) => {
-          await user.update({ is_verified: true, last_login: new Date() }, { transaction });
+          const current = await User.unscoped().findByPk(user.user_id, { transaction, lock: transaction.LOCK.UPDATE });
+          // Whoever set an unverified account's password never proved they own the email, so it and their sessions go.
+          const unproven = !current.is_verified;
+          await current.update({ is_verified: true, last_login: new Date(), ...(unproven ? { password: null, session_version: current.session_version + 1, reset_password_token: null, reset_password_expires: null } : {}) }, { transaction });
+          if (unproven) await require('../services/authSessions').revokeAllSessions(current.user_id, { transaction, reason: 'google_verified' });
+          user = current;
           await require("../utils/audit").recordAudit({ action: "auth.login", target_type: "User", target_id: user.user_id, actor: user }, transaction);
         });
         // Returning user object
@@ -237,13 +242,10 @@ const sendOtp = async (req, res) => {
   try {
     const { email, purpose } = req.body;
 
+    // The same answer whether or not the account exists, so this can't be used to find out who has one.
+    const sent = { success: true, message: "If this email has an account, we've sent it a code" };
     const user = await User.unscoped().findOne({ where: emailWhere(email) });
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found with this email",
-      });
-    }
+    if (!user) return res.json(sent);
 
     // Generate OTP
     const otp = generateOTP();
@@ -273,17 +275,10 @@ const sendOtp = async (req, res) => {
       lastname: user.last_name,
       resetCode: otp,
     };
-    await sendEmail({
-      to: user.email,
-      subject,
-      htmlFilePath,
-      replacements,
-    });
+    // Not awaited: the time the mail server takes, or its failure, would also show that the account exists.
+    sendEmail({ to: user.email, subject, htmlFilePath, replacements }).catch((error) => console.error("Code email failed:", error.message));
 
-    res.json({
-      success: true,
-      message: "OTP sent to your email",
-    });
+    res.json(sent);
   } catch (error) {
     res.status(500).json({
       success: false,

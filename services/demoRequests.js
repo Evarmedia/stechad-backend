@@ -60,7 +60,7 @@ async function deliver(to, subject, title, intro, rows, cc = []) {
   if (!to?.length) return;
   if (!sending()) { console.log(`[sales email not sent outside production] ${subject}`); return; }
   const details = rows.filter(([, value]) => value).map(([label, value]) => `<tr><td style="padding:4px 12px 4px 0;color:#555;vertical-align:top">${escape(label)}</td><td style="padding:4px 0;white-space:pre-wrap">${escape(value)}</td></tr>`).join('');
-  await require('../utils/sendEmail')({ to, ...(cc.length ? { cc } : {}), subject, htmlFilePath: path.join(__dirname, '../templates/salesRequest.html'), replacements: { title: escape(title), intro: escape(intro), details } });
+  await require('../utils/sendEmail')({ to, ...(cc.length ? { cc } : {}), subject, htmlFilePath: path.join(__dirname, '../templates/salesRequest.html'), replacements: { title, intro }, trustedHtml: { details } });
 }
 const topicLabel = (row) => row.topic === 'demo' ? 'demo' : 'sales question';
 const productLabel = (key) => ({ hr: 'STECHAD HR', crm: 'CRM', finance: 'Finance', projects: 'Projects' }[key] || 'STECHAD');

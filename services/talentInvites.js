@@ -17,7 +17,6 @@ const PAGE_SIZE = 100;
 const SENT = 'talent_pool.invite_sent';
 const hash = (code) => createHash('sha256').update(code).digest('hex');
 const frontend = () => (process.env.NODE_ENV === 'production' ? process.env.FRONTEND_PROD_URL : process.env.FRONTEND_URL) || 'http://localhost:5173';
-const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(' ') || null;
 const validEmail = (email) => typeof email === 'string' && email.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -44,7 +43,7 @@ function deliver(transaction, { organization, inviter, email, code }) {
   const url = `${frontend()}/talent/${encodeURIComponent(organization.slug)}?invite=${encodeURIComponent(code)}`;
   const from = fullName(inviter) ? `${fullName(inviter)} from ${organization.name}` : organization.name;
   const message = `${from} invited you to join ${organization.name}'s talent pool, so they can contact you about roles that fit you. Sign up with this email address (${email}) within 14 days and you'll join straight away.`;
-  transaction.afterCommit(() => require('../utils/sendEmail')({ to: email, subject: `${organization.name} invited you to join their talent pool`, htmlFilePath: require('node:path').join(__dirname, '../templates/workforceNotification.html'), replacements: { title: escape(`Join ${organization.name}'s talent pool`), message: escape(message), url } })
+  transaction.afterCommit(() => require('../utils/sendEmail')({ to: email, subject: `${organization.name} invited you to join their talent pool`, htmlFilePath: require('node:path').join(__dirname, '../templates/workforceNotification.html'), replacements: { title: `Join ${organization.name}'s talent pool`, message, url } })
     .catch((error) => console.error('Talent pool invite email failed:', error.name)));
 }
 // A fresh personal code for a new invite or a resend; the old code stops working.

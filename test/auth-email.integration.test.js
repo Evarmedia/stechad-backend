@@ -43,6 +43,7 @@ if (!databaseUrl) {
     await database.query(`UPDATE "${schema}".users SET email = 'Compassion@stechad.com' WHERE user_id = :id`, { replacements: { id: user.user_id } });
     const app = express();
     app.use(express.json());
+    app.set("trust proxy", 1); // X-Forwarded-For stands in for other addresses in the limit tests
     app.use("/api/auth", require("../routes/authRoutes"));
     server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -123,6 +124,51 @@ if (!databaseUrl) {
     assert.equal((await request("login", { email: victim.email, password: "old-password" })).status, 200);
     await request("send-otp", { email: "bystander@example.com" });
     assert.equal((await request("reset-password", { email: "bystander@example.com", otp: emails.at(-1).replacements.resetCode, ...passwords })).status, 200, "other accounts are unaffected");
+  });
+
+  const from = async (address, path, body) => {
+    const response = await fetch(`${origin}/api/auth/${path}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": address }, body: JSON.stringify(body) });
+    return { status: response.status, ...await response.json() };
+  };
+  // The different statuses seen in this many calls, one after another.
+  const times = async (count, work) => { const seen = new Set(); for (let i = 0; i < count; i++) seen.add((await work(i)).status); return [...seen]; };
+
+  test("asking for a code says the same whether or not the account exists, and is limited by email and by address", async () => {
+    const real = "flooded@example.com";
+    await User.create({ email: real, password: "old-password", role_id: role.role_id });
+    emails.length = 0;
+    assert.deepEqual(await from("10.1.0.1", "send-otp", { email: "nobody@example.com" }), await from("10.1.0.1", "send-otp", { email: real }));
+    assert.deepEqual(emails.map((mail) => mail.to), [real]);
+    assert.deepEqual(await times(4, (i) => from(`10.1.1.${i}`, "send-otp", { email: real })), [200]);
+    const sixth = await from("10.1.0.2", "send-otp", { email: " FLOODED@example.com " });
+    assert.equal(sixth.status, 429); assert.equal(sixth.code, "CODE_EMAILS_LIMITED"); assert.equal(emails.length, 5);
+    assert.deepEqual(await times(30, (i) => from("10.1.0.3", "send-otp", { email: `nobody${i}@example.com` })), [200]);
+    assert.equal((await from("10.1.0.3", "send-otp", { email: "another@example.com" })).status, 429);
+  });
+
+  test("a mail server failure is not shown, because it would reveal the account", async () => {
+    const real = "mail-down@example.com"; await User.create({ email: real, password: "old-password", role_id: role.role_id });
+    emails.push = () => { throw new Error("mail is down"); };
+    try { assert.equal((await from("10.1.0.4", "send-otp", { email: real })).status, 200); } finally { delete emails.push; }
+  });
+
+  test("wrong passwords are limited by account and by address, without counting people who sign in", async () => {
+    const guess = (address, email, password = "wrong-password") => from(address, "login", { email, password });
+    const owner = "guessed@example.com"; await User.create({ email: owner, password: "right-password", role_id: role.role_id });
+    // Unknown emails are limited the same way, so the limit doesn't show which accounts exist.
+    assert.deepEqual(await times(10, () => guess("10.2.0.1", "ghost@example.com")), [401]);
+    assert.equal((await guess("10.2.0.1", "ghost@example.com")).status, 429);
+    const wrong = await Promise.all(Array.from({ length: 11 }, (_, i) => guess("10.2.0.2", i % 2 ? owner : " GUESSED@example.com ")));
+    assert.deepEqual(wrong.map(({ status }) => status).sort(), [...Array(10).fill(401), 429], "guesses sent all at once count too");
+    const blocked = await guess("10.2.0.2", owner, "right-password");
+    assert.equal(blocked.status, 429); assert.equal(blocked.code, "SIGN_IN_LIMITED");
+    assert.equal((await guess("10.2.0.3", owner, "right-password")).status, 200, "the owner can still sign in from elsewhere");
+    assert.equal((await guess("10.2.0.3", [owner], "right-password")).status, 400, "a list of emails would escape the count");
+    // One account from many addresses, then many accounts from one address.
+    assert.deepEqual(await times(50, (i) => guess(`10.2.1.${i}`, "spread@example.com")), [401]);
+    assert.equal((await guess("10.2.1.60", "spread@example.com")).status, 429);
+    assert.deepEqual(await times(100, (i) => guess("10.2.0.4", `ghost${i}@example.com`)), [401]);
+    assert.equal((await guess("10.2.0.4", "one-more@example.com")).status, 429);
   });
 
   test("signup normalizes without removing email dots or plus tags, rejects duplicates and returns field errors", async () => {

@@ -141,6 +141,35 @@ else {
     assert.equal((await request('reset-password', { email: user.email, otp: 'reset-restore', new_password: 'password6', confirm_password: 'password6' })).status, 200);
   });
 
+  test('the first Google sign-in to an unverified account removes the password and sessions of whoever made it', async () => {
+    const { randomBytes, createHash } = require('node:crypto');
+    const strategy = require('passport')._strategy('google'), { getOAuthAccessToken, get } = strategy._oauth2;
+    const google = async (email) => {
+      strategy._oauth2.getOAuthAccessToken = (code, params, done) => done(null, 'fake-access', null, {});
+      strategy._oauth2.get = (url, token, done) => done(null, JSON.stringify({ sub: email, email, email_verified: true, given_name: 'Owner' }));
+      const verifier = randomBytes(32).toString('base64url');
+      const start = await fetch(`${origin}/api/auth/google?code_challenge=${createHash('sha256').update(verifier).digest('base64url')}&return_to=/google-auth/account`, { redirect: 'manual' });
+      const state = new URL(start.headers.get('location')).searchParams.get('state'), cookie = start.headers.get('set-cookie').split(';')[0];
+      const callback = await fetch(`${origin}/api/auth/google/callback?code=fake&state=${state}`, { headers: { cookie }, redirect: 'manual' });
+      return request('oauth/exchange', { code: new URL(callback.headers.get('location'), origin).searchParams.get('code'), code_verifier: verifier });
+    };
+    const signIn = (email) => request('login', { email, password: 'password6' });
+    const me = async (signed) => (await request('me', undefined, signed.data.token, 'GET')).status;
+    try {
+      const planted = await User.create({ email: 'planted@example.com', password: 'password6', role_id: user.role_id });
+      const attacker = await signIn(planted.email); assert.equal(attacker.status, 200);
+      const owner = await google(planted.email); assert.equal(owner.status, 200);
+      assert.equal((await signIn(planted.email)).status, 401, 'the planted password is gone');
+      assert.equal(await me(attacker), 401);
+      assert.equal((await request('refresh-token', { refresh_token: attacker.data.refreshToken })).status, 401);
+      assert.equal((await google(planted.email)).status, 200);
+      assert.equal(await me(owner), 200, 'later Google sign-ins end nothing');
+      const verified = await User.create({ email: 'verified-google@example.com', password: 'password6', role_id: user.role_id, is_verified: true });
+      const before = await signIn(verified.email); assert.equal((await google(verified.email)).status, 200);
+      assert.equal((await signIn(verified.email)).status, 200, 'a verified account keeps its password');
+      assert.equal(await me(before), 200);
+    } finally { Object.assign(strategy._oauth2, { getOAuthAccessToken, get }); }
+  });
   test('Google callback is browser-state-bound and exchanges its code once with PKCE', async () => {
     const crypto = require('node:crypto'); const verifier = 'v'.repeat(64);
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');

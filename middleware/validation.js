@@ -45,7 +45,7 @@ const validateRegistration = [
 
 // User login validation
 const validateLogin = [
-  body('email').customSanitizer(normalizeEmail).isEmail().withMessage('Enter a valid email address'),
+  body('email').customSanitizer(normalizeEmail).isString().withMessage('Enter a valid email address').bail().isEmail().withMessage('Enter a valid email address'),
   body('password').isString().bail().notEmpty().withMessage('Password is required'),
   handleValidationErrors
 ];

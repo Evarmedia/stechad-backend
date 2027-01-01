@@ -68,7 +68,7 @@ else {
     const row = await models.DemoRequest.findOne({ where: { email: body.email } });
     assert.equal(row.status, 'new'); assert.equal(row.company, 'Example Ltd'); assert.match(row.source_hash, /^[0-9a-f]{64}$/);
     assert.deepEqual(sent.map((message) => message.to).sort(), [body.email, 'sales@stechad.example.test'].sort());
-    assert.ok(sent.every((message) => message.replacements.details.includes('Example Ltd')));
+    assert.ok(sent.every((message) => message.trustedHtml.details.includes('Example Ltd')));
   });
 
   test('the form is checked on the server and HTML in it is escaped in emails', async () => {
@@ -78,7 +78,7 @@ else {
     }
     sent.length = 0;
     assert.equal((await call('/public/demo-requests', 'POST', form({ company: '<b>Evil</b> & Co' }))).status, 201);
-    assert.ok(sent.every((message) => message.replacements.details.includes('&lt;b&gt;Evil&lt;/b&gt; &amp; Co')));
+    assert.ok(sent.every((message) => message.trustedHtml.details.includes('&lt;b&gt;Evil&lt;/b&gt; &amp; Co')));
   });
 
   test('the honeypot field stores nothing, and limits stop repeats from one email and one source', async () => {

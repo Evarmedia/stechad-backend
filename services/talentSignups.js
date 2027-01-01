@@ -14,12 +14,11 @@ const PAGE_SIZE = 100;
 const SIGNUPS_PATH = '/organization/talent-page/sign-ups';
 const bucket = () => require('../config/gcpStorage').bucket;
 const frontend = () => (process.env.NODE_ENV === 'production' ? process.env.FRONTEND_PROD_URL : process.env.FRONTEND_URL) || 'http://localhost:5173';
-const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || null;
 
 // Emails go out only after the change is saved; a failed email never undoes it.
 function email(transaction, to, subject, title, message, url) {
-  transaction.afterCommit(() => require('../utils/sendEmail')({ to, subject, htmlFilePath: require('node:path').join(__dirname, '../templates/workforceNotification.html'), replacements: { title: escape(title), message: escape(message), url } })
+  transaction.afterCommit(() => require('../utils/sendEmail')({ to, subject, htmlFilePath: require('node:path').join(__dirname, '../templates/workforceNotification.html'), replacements: { title, message, url } })
     .catch((error) => console.error('Talent pool email failed:', error.name)));
 }
 const deleteCv = (transaction, objectName) => objectName && transaction.afterCommit(() => bucket().file(objectName).delete({ ignoreNotFound: true }).catch(() => undefined));

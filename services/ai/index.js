@@ -184,9 +184,8 @@ async function alertSuperAdmins(level, spent, cap) {
     : `AI spend this month is ${money(spent)} of the ${money(cap)} cap. At 100% AI pauses for every organization until next month.`;
   if (!to.length) return;
   if (process.env.NODE_ENV !== 'production' && process.env.AI_EMAILS_ENABLED !== 'true') { console.log(`[AI email not sent outside production] ${subject} (${to.length} recipient${to.length === 1 ? '' : 's'})`); return; }
-  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const url = `${(process.env.FRONTEND_URL || '').replace(/\/$/, '')}/platform-admin.html?view=ai`;
-  await require('../../utils/sendEmail')({ to, subject, htmlFilePath: path.join(__dirname, '../../templates/billingNotice.html'), replacements: { title: escape(subject), message: escape(message), cta_url: escape(url), cta_label: 'Open AI settings', cta_display: 'block', organization: 'STECHAD' } });
+  await require('../../utils/sendEmail')({ to, subject, htmlFilePath: path.join(__dirname, '../../templates/billingNotice.html'), replacements: { title: subject, message, cta_url: url, cta_label: 'Open AI settings', cta_display: 'block', organization: 'STECHAD' } });
 }
 
 // Usage rows are kept for 12 months.

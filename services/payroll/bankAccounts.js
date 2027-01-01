@@ -8,7 +8,6 @@ const db = require('../../config/database');
 const { fail } = require('../billing/domain');
 const { isUUID } = require('../tenantContext');
 const { recordAudit } = require('../../utils/audit');
-const escapeHtml = require('../../utils/escapeHtml');
 const fairsure = require('./fairsure');
 const { requireOn, notifyHolders, ownerAlone } = require('./access');
 const { payees } = require('./people');
@@ -107,7 +106,7 @@ function notify(transaction, organizationId, person, notice, reason) {
     await require('../../utils/sendEmail')({
       to: person.email, subject: copy.subject,
       htmlFilePath: path.join(__dirname, '..', '..', 'templates', 'organizationStatus.html'),
-      replacements: { heading: copy.heading, firstName: escapeHtml(person.first_name || 'there'), message: escapeHtml(copy.message), detail: escapeHtml(copy.detail), link: escapeHtml(require('../talentPreview').appOrigin() || '/'), organization: escapeHtml(organization.name) },
+      replacements: { heading: copy.heading, firstName: person.first_name || 'there', message: copy.message, detail: copy.detail, link: require('../talentPreview').appOrigin() || '/', organization: organization.name },
     }).catch((error) => console.error('Bank change email failed:', error.message));
   });
 }

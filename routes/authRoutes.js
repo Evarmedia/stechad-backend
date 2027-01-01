@@ -21,6 +21,7 @@ const { authenticate, authenticateIdentity } = require('../middleware/auth');
 const { validateRegistration, validateLogin, validateEmail } = require('../middleware/validation');
 
 const codeAttemptLimit = require('../middleware/codeAttemptLimit');
+const { signInLimits, codeEmailLimits } = require('../middleware/signInLimits');
 const passport = require('passport');
 
 const router = express.Router();
@@ -328,7 +329,7 @@ router.post('/signup', validateRegistration, signup);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/login', validateLogin, login);
+router.post('/login', validateLogin, signInLimits, login);
 
 /**
  * @swagger
@@ -357,7 +358,7 @@ router.post('/login', validateLogin, login);
  *                 example: "password_reset"
  *     responses:
  *       200:
- *         description: OTP sent successfully
+ *         description: Accepted. The answer is the same when the email has no account
  *         content:
  *           application/json:
  *             schema:
@@ -368,9 +369,9 @@ router.post('/login', validateLogin, login);
  *                   example: true
  *                 message:
  *                   type: string
- *                   example: OTP sent to your email
- *       404:
- *         description: User not found
+ *                   example: If this email has an account, we've sent it a code
+ *       429:
+ *         description: Too many codes requested
  *         content:
  *           application/json:
  *             schema:
@@ -382,7 +383,7 @@ router.post('/login', validateLogin, login);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/send-otp', validateEmail, sendOtp);
+router.post('/send-otp', validateEmail, codeEmailLimits, sendOtp);
 
 /**
  * @swagger

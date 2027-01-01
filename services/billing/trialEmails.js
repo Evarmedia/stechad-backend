@@ -11,7 +11,6 @@ const subscriptions = require('./subscriptions');
 // and a failed send is retried on the next run.
 // Outside production nothing is sent unless BILLING_EMAILS_ENABLED=true; the log names no recipient.
 const sending = () => process.env.NODE_ENV === 'production' || process.env.BILLING_EMAILS_ENABLED === 'true';
-const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (minor) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(minor / 100);
 const day = (value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 function billingLink(organizationId, keep) {
@@ -33,7 +32,7 @@ async function deliver(to, notice, organizationName) {
   const link = notice.cta && notice.cta.url;
   await require('../../utils/sendEmail')({
     to, subject: notice.subject, htmlFilePath: path.join(__dirname, '../../templates/billingNotice.html'),
-    replacements: { title: escape(notice.title), message: escape(notice.message), cta_url: escape(link || ''), cta_label: escape(link ? notice.cta.label : ''), cta_display: link ? 'block' : 'none', organization: escape(organizationName) },
+    replacements: { title: notice.title, message: notice.message, cta_url: link || '', cta_label: link ? notice.cta.label : '', cta_display: link ? 'block' : 'none', organization: organizationName },
   });
 }
 function notice(stage, { organization, subscription, plan, free, used }) {

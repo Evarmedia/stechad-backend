@@ -10,7 +10,6 @@
 const path = require('node:path');
 const sequelize = require('../config/database');
 const { fail, requireMembership, audit } = require('./organizationMembership');
-const escapeHtml = require('../utils/escapeHtml');
 
 const models = () => require('../models');
 // Asks FairsurePay whether money would be left behind, so it is called before the transaction that closes.
@@ -189,7 +188,7 @@ async function afterChange(organization, actor, change) {
     await require('../utils/sendEmail')({
       to: member.user.email, subject: copy.subject,
       htmlFilePath: path.join(__dirname, '..', 'templates', 'organizationStatus.html'),
-      replacements: { heading: copy.heading, firstName: escapeHtml(member.user.first_name || 'there'), message: escapeHtml(copy.message), detail: escapeHtml(copy.detail), link: escapeHtml(origin || '/'), organization: escapeHtml(organization.name) },
+      replacements: { heading: copy.heading, firstName: member.user.first_name || 'there', message: copy.message, detail: copy.detail, link: origin || '/', organization: organization.name },
     }).catch((error) => console.error('Organization status email failed:', error.message));
   }
 }

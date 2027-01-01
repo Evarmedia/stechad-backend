@@ -1,4 +1,3 @@
-// Text placed into an HTML email template. sendEmail substitutes values as-is, so anything a
-// customer typed (organization or person names) is escaped first.
+// Text placed into HTML. sendEmail escapes its replacements with this, so its callers must not.
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 module.exports = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ENTITIES[character]);

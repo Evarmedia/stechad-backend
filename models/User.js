@@ -235,7 +235,7 @@ User.beforeUpdate(async (user) => {
   if (user.changed("is_active") && !user.is_active && !user.changed("session_version")) user.session_version = (user.session_version || 0) + 1;
   if (user.changed('password')) {
     if (!user.changed('session_version')) user.session_version = (user.session_version || 0) + 1;
-    user.password = await bcrypt.hash(user.password, 12);
+    if (user.password) user.password = await bcrypt.hash(user.password, 12); // null removes the password
   }
 });
 

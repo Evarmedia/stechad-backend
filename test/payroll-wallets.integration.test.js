@@ -324,7 +324,7 @@ else {
     const row = await application(org);
     assert.deepEqual([row.terms_version, row.submitted_by_user_id], [1, people.manager.user_id]); assert.ok(row.submitted_at);
     await eventually(() => sent.slice(from).map((mail) => mail.to).sort(), [operator.email, second.email].sort());
-    assert.match(sent.at(-1).replacements.link, new RegExp(`view=payroll&amp;application=${row.application_id}$`));
+    assert.match(sent.at(-1).replacements.link, new RegExp(`view=payroll&application=${row.application_id}$`));
 
     for (const attempt of [officer.put({ revision: row.revision, company: company(), director: chief() }), officer.account(), officer.upload('director_id'), officer.remove(done.documents[0].id), owner.submit()]) await refused(attempt, 409, 'PAYROLL_APPLICATION_LOCKED');
     assert.equal(files.size, 3);
@@ -370,7 +370,7 @@ else {
     assert.deepEqual([done.status, done.rejection_reason, done.decided_by.name], ['rejected', reason, 'Ope Rator']);
     await refused(reject(id), 409, 'PAYROLL_APPLICATION_NOT_SUBMITTED'); await refused(approve(id), 409, 'PAYROLL_APPLICATION_NOT_SUBMITTED');
     await eventually(() => sent.slice(from).map((mail) => mail.to).sort(), [people.manager.email, people.owner.email].sort());
-    assert.match(sent.at(-1).replacements.detail, /&lt;b&gt;Check it/);
+    assert.match(sent.at(-1).replacements.detail, /<b>Check it/);
     await eventually(async () => (await m.Notification.findAll({ where: { organization_id: org.organization_id, title: 'Wallet application not approved' } })).map((row) => row.user_id).sort(), [people.manager.user_id, people.owner.user_id].sort());
     const seen = await ok(officer.view());
     assert.deepEqual([seen.status, seen.rejection_reason, seen.director.bvn.set], ['rejected', reason, true]); assert.ok(seen.decided_at);
