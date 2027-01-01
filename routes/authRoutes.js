@@ -212,11 +212,11 @@ router.get('/google/callback', asyncRoute(async (req, res, next) => {
  *                 example: mosimishak@gmail.com
  *               password:
  *                 type: string
- *                 minLength: 6
+ *                 minLength: 8
  *                 example: password123
  *               confirm_password:
  *                 type: string
- *                 minLength: 6
+ *                 minLength: 8
  *                 example: password123
  *               first_name:
  *                 type: string
@@ -472,11 +472,11 @@ router.post('/verify-email', validateEmail, codeAttemptLimit, verifyEmail);
  *                 example: "123456"
  *               new_password:
  *                 type: string
- *                 minLength: 6
+ *                 minLength: 8
  *                 example: newpassword123
  *               confirm_password:
  *                 type: string
- *                 minLength: 6
+ *                 minLength: 8
  *                 example: newpassword123
  *     responses:
  *       200:

@@ -78,7 +78,7 @@ if (!databaseUrl) {
     await request("send-otp", { email: "COMPASSION@stechad.com" });
     const otp = emails.at(-1).replacements.resetCode;
     for (const [password, confirmation, message] of [
-      ["short", "short", /at least 6/],
+      ["seven77", "seven77", /at least 8/],
       ["new-password", "different", /do not match/],
       ["new-password", "new-password", /different from the old/],
     ]) {
@@ -86,8 +86,8 @@ if (!databaseUrl) {
       assert.equal(result.status, 400);
       assert.match(result.message, message);
     }
-    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "valid6", confirm_password: "valid6" })).status, 200);
-    assert.equal((await request("login", { email: "COMPASSION@stechad.com", password: "valid6" })).status, 200);
+    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "valid678", confirm_password: "valid678" })).status, 200);
+    assert.equal((await request("login", { email: "COMPASSION@stechad.com", password: "valid678" })).status, 200);
     await request("send-otp", { email: "compassion@stechad.com" });
     const expiredOtp = emails.at(-1).replacements.resetCode;
     await User.update({ reset_password_expires: new Date(0) }, { where: { user_id: user.user_id } });
@@ -171,8 +171,13 @@ if (!databaseUrl) {
     assert.equal((await guess("10.2.0.4", "one-more@example.com")).status, 429);
   });
 
+  test("a password set under the old, shorter minimum still signs in", async () => {
+    await User.create({ email: "old-rule@example.com", password: "six666", role_id: role.role_id });
+    assert.equal((await from("10.3.0.1", "login", { email: "old-rule@example.com", password: "six666" })).status, 200);
+  });
+
   test("signup normalizes without removing email dots or plus tags, rejects duplicates and returns field errors", async () => {
-    const body = { accept_terms: true, terms_version: require('../services/terms').TERMS_VERSION, email: " Jane.Doe+Team@Gmail.com ", password: "valid6", confirm_password: "valid6", role: "talent" };
+    const body = { accept_terms: true, terms_version: require('../services/terms').TERMS_VERSION, email: " Jane.Doe+Team@Gmail.com ", password: "valid678", confirm_password: "valid678", role: "talent" };
     const created = await request("signup", body);
     assert.equal(created.status, 201);
     assert.equal(created.data.user.email, "jane.doe+team@gmail.com");
@@ -180,7 +185,7 @@ if (!databaseUrl) {
     const invalid = await request("signup", { ...body, email: "bad", password: "short", confirm_password: "other" });
     assert.equal(invalid.status, 400);
     assert.ok(invalid.errors.email);
-    assert.match(invalid.errors.password, /at least 6/);
+    assert.match(invalid.errors.password, /at least 8/);
     assert.match(invalid.errors.confirm_password, /do not match/);
     assert.equal(invalid.errors.undefined, undefined);
     const existing = await request("signup", { ...body, email: "COMPASSION@stechad.com" });
@@ -210,10 +215,10 @@ if (!databaseUrl) {
     });
     const path = `accept-invite/${invitation.token}`;
     assert.equal((await request(path, { new_password: "short", confirm_password: "short" })).status, 400);
-    assert.equal((await request(path, { new_password: "valid6", confirm_password: "valid6" })).status, 201);
-    const login = await request("login", { email: "INVITED@example.com", password: "valid6" });
+    assert.equal((await request(path, { new_password: "valid678", confirm_password: "valid678" })).status, 201);
+    const login = await request("login", { email: "INVITED@example.com", password: "valid678" });
     assert.equal(login.status, 200);
-    const changed = await request("edit-password", { old_password: "valid6", new_password: "changed6", confirm_password: "changed6" }, login.data.token);
+    const changed = await request("edit-password", { old_password: "valid678", new_password: "changed6", confirm_password: "changed6" }, login.data.token);
     assert.equal(changed.status, 200);
     assert.equal((await request("login", { email: "invited@example.com", password: "changed6" })).status, 200);
   });
