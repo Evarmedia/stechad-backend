@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const { normalizeBirthday } = require("../utils/birthday");
 const moment = require("moment");
 const { Op } = require("sequelize");
@@ -871,7 +872,7 @@ const updateLocationSharing = async (req, res) => {
       return current;
     });
     return res.json({ success: true, message: enabled ? "Location sharing enabled" : "Location sharing disabled and stored locations cleared", data: { enabled, permissionStatus, browserLocation: enabled ? formatBrowserLocation(user) : null, user: await require("../modules/hr/identity").formatUserResponse(user) } });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error) }); }
 };
 
 const updateLiveLocation = async (req, res) => {
@@ -892,7 +893,7 @@ const updateLiveLocation = async (req, res) => {
       await user.update(enriched, { transaction });
     });
     return res.json({ success: true, message: "Live work location updated" });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error) }); }
 };
 
 module.exports = {

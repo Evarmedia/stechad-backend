@@ -46,32 +46,15 @@ const passport = require('passport');
 
 const app = express();
 const server = http.createServer(app);
-const io = socketIo(server, {
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST", "PUT", "DELETE", "PATCH"]
-  }
-});
-
-const allowedOrigins = [
+const origin = require('./utils/allowedOrigins')([
   process.env.FRONTEND_URL,
   process.env.FRONTEND_PROD_URL,
   process.env.BACKEND_URL,
   process.env.BACKEND_PROD_URL,
   process.env.RENDER_EXTERNAL_URL, // Render injects this in production
-].filter(Boolean);
-
-const corsOptions = {
-  // Allow same-origin, Postman (no origin), and any explicitly whitelisted origins
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    const allowed = allowedOrigins.some((allowedOrigin) => origin.startsWith(allowedOrigin));
-    return allowed
-      ? callback(null, true)
-      : callback(new Error(`Origin ${origin} not allowed by CORS`));
-  },
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-};
+]);
+const corsOptions = { origin, methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"] };
+const io = socketIo(server, { cors: corsOptions });
 
 // Security middleware
 app.use(
@@ -98,6 +81,7 @@ const limiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.'
 });
 app.use('/api/', limiter);
+app.use('/api', require('./middleware/hideInternalErrors'));
 
 // Body parsing middleware
 app.use('/api/billing/webhooks', require('./routes/billingWebhook'));
@@ -174,11 +158,7 @@ app.get("/api-docs.json", (req, res) => {
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(500).json({ 
-    success: false, 
-    message: 'Something went wrong!',
-    error: process.env.NODE_ENV === 'development' ? err.message : err.message
-  });
+  res.status(500).json({ success: false, message: 'Something went wrong!' });
 });
 
 // 404 handler

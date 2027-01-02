@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const jwt = require('jsonwebtoken');
 const { User, RolePermission } = require('../models');
 const { getRoleKey } = require('../utils/roleUtils');
@@ -13,7 +14,7 @@ const authenticateIdentity = async (req, res, next) => {
     req.identity = result.identity; req.user = result.identity;
     req.authSession = result.session; req.legacySession = result.legacy;
     return require('../services/tenantContext').runWithoutTenant(next);
-  } catch (error) { return res.status(error.status || 401).json({ success: false, message: error.message, code: error.code }); }
+  } catch (error) { return res.status(error.status || 401).json({ success: false, message: publicMessage(error), code: error.code }); }
 };
 const authenticate = (req, res, next) => authenticateIdentity(req, res, async () => {
   const globalAuth = /\/auth$/i.test(req.baseUrl || '') && !/^\/preferences\/?$/i.test(req.path);
@@ -30,7 +31,7 @@ const authenticate = (req, res, next) => authenticateIdentity(req, res, async ()
     const feature = require('../modules/hr/features').featureForRoute(req.baseUrl);
     if (feature) await require('../services/billing/subscriptions').requireAccess(context.organizationId, 'hr', { feature });
     return runWithTenant(context, next);
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code || (error.status === 403 ? 'MEMBERSHIP_UNAVAILABLE' : undefined) }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error), code: error.code || (error.status === 403 ? 'MEMBERSHIP_UNAVAILABLE' : undefined) }); }
 });
 
 // Role-based authorization
@@ -41,7 +42,7 @@ const authorize = (...roles) => {
         const granted = await require('../utils/permissions').effectivePermissions(req.user);
         if (roles.some((role) => granted.includes(`hr.${role}`))) return next();
         return res.status(403).json({ success: false, message: 'Access denied: insufficient HR permissions' });
-      } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
+      } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error), code: error.code }); }
     }
     const roleKey = getRoleKey(req.user);
     // Super admins inherit every endpoint that grants the admin role.

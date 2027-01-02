@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const { emailWhere } = require("../utils/email");
 const { normalizeBirthday } = require("../utils/birthday");
 const {
@@ -474,7 +475,7 @@ const createDepartment = async (req, res) => {
       return row;
     });
     return res.status(201).json({ success: true, data: department });
-  } catch (error) { return res.status(error.status || (error.name === "SequelizeUniqueConstraintError" ? 409 : 500)).json({ success: false, message: error.message }); }
+  } catch (error) { return res.status(error.status || (error.name === "SequelizeUniqueConstraintError" ? 409 : 500)).json({ success: false, message: publicMessage(error) }); }
 };
 const updateDepartment = async (req, res) => {
   try {
@@ -492,7 +493,7 @@ const updateDepartment = async (req, res) => {
       return row;
     });
     return res.json({ success: true, data: department });
-  } catch (error) { return res.status(error.status || (error.name === "SequelizeUniqueConstraintError" ? 409 : 500)).json({ success: false, message: error.message }); }
+  } catch (error) { return res.status(error.status || (error.name === "SequelizeUniqueConstraintError" ? 409 : 500)).json({ success: false, message: publicMessage(error) }); }
 };
 const deleteDepartment = async (req, res) => {
   try {
@@ -506,7 +507,7 @@ const deleteDepartment = async (req, res) => {
       await row.destroy({ transaction });
     });
     return res.json({ success: true, message: "Department deleted" });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error) }); }
 };
 
 const updateWorkforceUser = async (req, res) => {
@@ -1087,7 +1088,7 @@ const deleteTalent = async (req, res) => {
     if (!profile) return res.status(404).json({ success: false, message: "User profile not found" });
     await require("../utils/userLifecycle").deleteUser(profile.user_id, req.user);
     return res.json({ success: true, message: "Account deleted; history preserved" });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, blockers: error.blockers }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error), blockers: error.blockers }); }
 };
 
 // Get all project managers - list
@@ -1371,7 +1372,7 @@ const deleteProjectManager = async (req, res) => {
     if (!profile) return res.status(404).json({ success: false, message: "User profile not found" });
     await require("../utils/userLifecycle").deleteUser(profile.user_id, req.user);
     return res.json({ success: true, message: "Account deleted; history preserved" });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, blockers: error.blockers }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error), blockers: error.blockers }); }
 };
 
 // Get talents pending vetting

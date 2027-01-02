@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const router = require('express').Router();
 const { authenticateIdentity } = require('../middleware/auth');
 const service = require('../services/organizationMembership');
@@ -18,7 +19,7 @@ router.use('/:organizationId', (req, res, next) => {
     if (req.headers['x-organization-id'] !== undefined && req.headers['x-organization-id'] !== req.params.organizationId) throw service.fail('Conflicting organization identifier', 400, 'ORGANIZATION_CONFLICT');
     require('../middleware/organization').validateOrganizationInput(req, { organizationId: req.params.organizationId });
     next();
-  } catch (error) { res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
+  } catch (error) { res.status(error.status || 500).json({ success: false, message: publicMessage(error), code: error.code }); }
 });
 router.use('/:organizationId/talent-page', require('./talentPageRoutes'));
 router.use('/:organizationId/payroll-wallet', require('./payrollOwnerRoutes'));

@@ -147,6 +147,9 @@ else {
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, otherPmUser)).status, 403);
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser)).status, 200);
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, otherPmUser, 'PATCH', { status: 'cancelled' })).status, 403);
+    for (const change of [{ zoom_link: 'https://evil.example' }, { status: 'completed', notes: 'mine' }, { phone_number: '1' }, { duration: 5 }]) assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser, 'PATCH', change)).status, 403, JSON.stringify(change));
+    assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser)).data.zoom_link ?? null, interview.data.zoom_link ?? null, 'the interviewer\'s link is untouched');
+    assert.equal((await privateRequest(`/interviews/${id}`, orgA, pmUser, 'PATCH', { zoom_link: 'https://meet.example/room' })).data.zoom_link, 'https://meet.example/room');
     assert.equal((await privateRequest(`/interviews/${id}`, orgA, talentUser, 'PATCH', { status: 'cancelled' })).status, 200);
     const history = await privateRequest('/talents/applications', orgB, talentUser);
     assert.equal(history.data.applications.length, 0, JSON.stringify(history));

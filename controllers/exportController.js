@@ -1,5 +1,6 @@
 const { User, Talent, ProjectManager, Job, Application, Project } = require('../services/hrModels');
 const { Op } = require('sequelize');
+const { toCsv } = require('../utils/csv');
 
 // Export talents data
 const exportTalents = async (req, res) => {
@@ -82,23 +83,9 @@ const exportTalents = async (req, res) => {
         return res.status(200).send('No data to export');
       }
 
-      const headers = Object.keys(exportData[0]);
-      const csvContent = [
-        headers.join(','),
-        ...exportData.map(row => 
-          headers.map(header => {
-            const value = row[header];
-            if (Array.isArray(value)) {
-              return `"${value.join('; ')}"`;
-            }
-            return `"${value || ''}"`;
-          }).join(',')
-        )
-      ].join('\n');
-
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=talent-pool.csv');
-      return res.send(csvContent);
+      return res.send(toCsv(exportData));
     }
 
     res.json({
@@ -193,23 +180,9 @@ const exportJobs = async (req, res) => {
         return res.status(200).send('No data to export');
       }
 
-      const headers = Object.keys(exportData[0]);
-      const csvContent = [
-        headers.join(','),
-        ...exportData.map(row => 
-          headers.map(header => {
-            const value = row[header];
-            if (Array.isArray(value)) {
-              return `"${value.join('; ')}"`;
-            }
-            return `"${value || ''}"`;
-          }).join(',')
-        )
-      ].join('\n');
-
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=jobs.csv');
-      return res.send(csvContent);
+      return res.send(toCsv(exportData));
     }
 
     res.json({
@@ -317,23 +290,9 @@ const exportApplications = async (req, res) => {
         return res.status(200).send('No data to export');
       }
 
-      const headers = Object.keys(exportData[0]);
-      const csvContent = [
-        headers.join(','),
-        ...exportData.map(row => 
-          headers.map(header => {
-            const value = row[header];
-            if (Array.isArray(value)) {
-              return `"${value.join('; ')}"`;
-            }
-            return `"${value || ''}"`;
-          }).join(',')
-        )
-      ].join('\n');
-
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=applications.csv');
-      return res.send(csvContent);
+      return res.send(toCsv(exportData));
     }
 
     res.json({

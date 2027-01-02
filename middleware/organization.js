@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const { resolveTenantContext, runWithTenant } = require('../services/tenantContext');
 const validateOrganizationInput = (req, context) => {
   for (const source of [req.body, req.query]) {
@@ -14,7 +15,7 @@ const requireOrganization = async (req, res, next) => {
     req.tenant = context;
     return runWithTenant(context, next);
   } catch (error) {
-    return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code || (error.status === 403 ? 'MEMBERSHIP_UNAVAILABLE' : undefined) });
+    return res.status(error.status || 500).json({ success: false, message: publicMessage(error), code: error.code || (error.status === 403 ? 'MEMBERSHIP_UNAVAILABLE' : undefined) });
   }
 };
 module.exports = { requireOrganization, validateOrganizationInput };

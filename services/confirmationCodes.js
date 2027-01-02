@@ -55,4 +55,4 @@ async function send({ user, code, heading, message, subject }) {
   });
 }
 
-module.exports = { issue, consume, send, MAX_ATTEMPTS };
+module.exports = { digest, issue, consume, send, MAX_ATTEMPTS };

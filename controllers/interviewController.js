@@ -237,7 +237,7 @@ async function getMyInterviews(req, res) {
 // Update: cancel | reschedule | complete (+ notes/zoom_link/phone_number/duration)
 // Rules:
 //  - PM/Admin can set any status or reschedule
-//  - Talent can set status to 'completed' or 'cancelled' (their own interview)
+//  - Talent can only set status to 'completed' or 'cancelled' (their own interview)
 async function updateInterview(req, res) {
   try {
     const { interviews_id } = req.params;
@@ -269,6 +269,10 @@ async function updateInterview(req, res) {
       }
       if (date_time) {
         return res.status(403).json({ success: false, message: 'Your role does not include rescheduling interviews' });
+      }
+      // The interviewer opens the link, so only their side sets it.
+      if ([duration, zoom_link, phone_number, notes].some((value) => value !== undefined)) {
+        return res.status(403).json({ success: false, message: 'Only your interviewer can change the interview details' });
       }
     } else if (!(isPM || isAdmin)) {
       return res.status(403).json({ success: false, message: 'Forbidden' });

@@ -1,3 +1,4 @@
+const { publicMessage } = require('../utils/http');
 const { User, Invite, RolePermission } = require("../models");
 const sendEmail = require("../utils/sendEmail");
 const { generateOTP, generateOTPExpiry } = require("../utils/otpGenerator");
@@ -237,6 +238,7 @@ const logout = async (req, res) => {
   }
 };
 
+const codeHash = (user, otp) => require('../services/confirmationCodes').digest(user.user_id, otp);
 // for Forgot password and email verification
 const sendOtp = async (req, res) => {
   try {
@@ -251,9 +253,9 @@ const sendOtp = async (req, res) => {
     const otp = generateOTP();
     const otpExpiry = generateOTPExpiry();
 
-    // Save OTP to user
+    // Only a hash is kept, so reading the database doesn't give anyone a working code.
     await user.update({
-      reset_password_token: otp,
+      reset_password_token: codeHash(user, otp),
       reset_password_expires: otpExpiry,
     });
 
@@ -293,18 +295,16 @@ const verifyEmail = async (req, res) => {
   try {
     const { email, otp } = req.body;
 
-    // A list of codes would match any of them, so only a single text code is looked up.
-    const user = typeof otp === 'string' && await User.unscoped().findOne({
+    const user = await User.unscoped().findOne({
       where: {
         ...emailWhere(email),
-        reset_password_token: otp,
         reset_password_expires: {
           [Sequelize.Op.gt]: new Date(),
         },
       },
     });
 
-    if (!user) {
+    if (!user || user.reset_password_token !== codeHash(user, otp)) {
       res.locals.wrongCode = true;
       return res.status(400).json({
         success: false,
@@ -367,7 +367,7 @@ const resetPassword = async (req, res) => {
         where: { ...emailWhere(email), is_active: true },
         attributes: { include: ['password'] }, transaction, lock: transaction.LOCK.UPDATE,
       });
-      if (!user || user.reset_password_token !== otp || new Date(user.reset_password_expires) <= new Date()) {
+      if (!user || user.reset_password_token !== codeHash(user, otp) || new Date(user.reset_password_expires) <= new Date()) {
         res.locals.wrongCode = true;
         throw Object.assign(new Error('Invalid or expired OTP'), { status: 400 });
       }
@@ -436,7 +436,7 @@ const acceptInvite = async (req, res) => {
   try {
     const data = await require('../services/organizationInvitations').acceptInvitation({ token: req.params.token || req.body.token, input: req.body, identity: req.identity });
     return res.status(201).json({ success: true, message: 'Invitation accepted successfully', data });
-  } catch (error) { return res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: error.message, code: error.code }); }
+  } catch (error) { return res.status(error.status || (error.name === 'SequelizeUniqueConstraintError' ? 409 : 500)).json({ success: false, message: publicMessage(error), code: error.code }); }
 };
 
 // Global session remains available after membership revocation.
@@ -446,7 +446,7 @@ const getMe = async (req, res) => {
     data.current_session_id = req.authSession?.session_id || null;
     res.set('Cache-Control', 'no-store');
     return res.json({ success: true, data });
-  } catch (error) { return res.status(error.status || 500).json({ success: false, message: error.message, code: error.code }); }
+  } catch (error) { return res.status(error.status || 500).json({ success: false, message: publicMessage(error), code: error.code }); }
 };
 
 module.exports = {
