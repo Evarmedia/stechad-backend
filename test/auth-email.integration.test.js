@@ -89,6 +89,8 @@ if (!databaseUrl) {
     assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp, new_password: "valid678", confirm_password: "valid678" })).status, 200);
     assert.equal((await request("login", { email: "COMPASSION@stechad.com", password: "valid678" })).status, 200);
     await request("send-otp", { email: "compassion@stechad.com" });
+    const { reset_password_token: hash } = await User.unscoped().findByPk(user.user_id);
+    assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp: hash, new_password: "next-password", confirm_password: "next-password" })).status, 400, "the stored hash is not a code");
     const expiredOtp = emails.at(-1).replacements.resetCode;
     await User.update({ reset_password_expires: new Date(0) }, { where: { user_id: user.user_id } });
     assert.equal((await request("reset-password", { email: "compassion@stechad.com", otp: expiredOtp, new_password: "next-password", confirm_password: "next-password" })).status, 400);
@@ -101,6 +103,8 @@ if (!databaseUrl) {
     await request("send-otp", { email: victim.email });
     const otp = emails.at(-1).replacements.resetCode;
     assert.match(otp, /^\d{6}$/);
+    const { reset_password_token: stored } = await User.unscoped().findByPk(victim.user_id);
+    assert.match(stored, /^[0-9a-f]{64}$/, "only a hash is stored");
     assert.equal((await request("reset-password", { otp, ...passwords })).status, 400, "the code alone is refused");
     assert.equal((await request("reset-password", { email: "bystander@example.com", otp, ...passwords })).status, 400);
     assert.equal((await request("reset-password", { email: [victim.email], otp, ...passwords })).status, 400, "a list of emails would escape the count");

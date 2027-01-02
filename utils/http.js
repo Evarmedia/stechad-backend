@@ -14,6 +14,13 @@ const asyncRoute = (handler) => async (req, res, next) => {
     res.status(status).json({ success: false, message: status === 500 ? "Unable to complete this request" : error.message, ...(error.status && error.code ? { code: error.code } : {}), ...(error.blockers ? { blockers: error.blockers } : {}) });
   }
 };
+// What a person may be told about an error: ours carry a status, anything else is internal and only logged.
+const publicMessage = (error) => {
+  if (error.status) return error.message;
+  if (error.name === "SequelizeUniqueConstraintError") return "This is already in use";
+  console.error("Request failed:", error);
+  return "Something went wrong. Please try again.";
+};
 // A map shows where someone was, so nothing between the server and the page keeps a copy.
 const sendMap = (res, image) => res.set({ "Content-Type": "image/png", "Cache-Control": "private, no-store" }).send(image);
-module.exports = { sendMap, requireUuid, pagination, pageInfo, asyncRoute };
+module.exports = { publicMessage, sendMap, requireUuid, pagination, pageInfo, asyncRoute };

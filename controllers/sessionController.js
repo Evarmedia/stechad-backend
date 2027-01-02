@@ -1,8 +1,9 @@
+const { publicMessage } = require('../utils/http');
 const sessions = require('../services/authSessions');
 const { Op, col, fn } = require('sequelize');
 const { User, AuthSession } = require('../models');
 const sequelize = require('../config/database');
-const respondError = (res, error) => res.status(error.status || 401).json({ success: false, message: error.message, code: error.code });
+const respondError = (res, error) => res.status(error.status || 401).json({ success: false, message: publicMessage(error), code: error.code });
 const refreshAccessToken = async (req, res) => {
   const token = req.body.refresh_token;
   if (typeof token !== 'string' || !token) return res.status(400).json({ success: false, message: 'A refresh token is required' });

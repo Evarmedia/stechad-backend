@@ -322,7 +322,7 @@ Audit hooks track model mutations after migrations. Account deactivation, soft d
 
 ## Realtime Messaging
 
-REST chat endpoints and Socket.IO run on the same Node server. Socket.IO CORS permits a wildcard for the realtime server while REST CORS is constrained by configured frontend origins.
+REST chat endpoints and Socket.IO run on the same Node server. Both accept browsers only from the configured frontend origins.
 
 The realtime layer supports:
 
