@@ -82,8 +82,8 @@ const jsonBuffer = (rows) => Buffer.from(JSON.stringify(rows, (key, value) => (t
 // The ZIP: per area an .xlsx and a .json, then the files, then README.txt and manifest.json.
 // `openFile(objectName)` returns a readable stream, or null when the file is gone.
 async function writeArchive({ title, areas, files, openFile }, destination) {
-  const archiver = require('archiver');
-  const archive = archiver('zip', { zlib: { level: 6 } });
+  const { ZipArchive } = await import('archiver'); // ES module only
+  const archive = new ZipArchive({ zlib: { level: 6 } });
   const done = finished(destination);
   done.catch(() => {}); // awaited below; a rejection here is also reported through `failed`
   // A storage write error or a stalled upload fails the export instead of holding the queue.
